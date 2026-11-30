@@ -163,6 +163,7 @@ function revealMessageWords(messageId: string): Promise<void> {
     const fragment = document.createDocumentFragment();
     for (const piece of pieces) {
       if (/^\s+$/.test(piece)) { fragment.append(document.createTextNode(piece)); continue; }
+      if (words.length >= 900) { fragment.append(document.createTextNode(piece)); continue; }
       const word = document.createElement('span');
       word.className = 'reveal-word'; word.textContent = piece; fragment.append(word); words.push(word);
     }
