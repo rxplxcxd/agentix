@@ -2,7 +2,16 @@
 
 ## Weiße Seite / kein UI
 
-`index.html` wurde wahrscheinlich per Doppelklick über `file://` geöffnet. Das funktioniert nicht, weil die Browser-Module einen Webserver benötigen. Im Projektordner `start-freiraum.bat` ausführen und `http://127.0.0.1:5173` öffnen.
+Öffne die veröffentlichte PWA unter <https://rxplxcxd.github.io/agentix/>. `index.html` per Doppelklick zu öffnen lädt keine App.
+
+## `start-freiraum.bat` scheint nichts zu tun
+
+1. ZIP-Datei erst vollständig entpacken; die `.bat` nicht im ZIP-Fenster starten.
+2. Node.js 22 oder neuer installieren und danach den entpackten Ordner erneut öffnen.
+3. `start-freiraum.bat` doppelklicken. Bei einem Fehler bleibt jetzt das Fenster mit der Fehlermeldung sichtbar. Die Datei `worker-error.log` unter `%LOCALAPPDATA%\FreiraumAgent` enthält zusätzliche Startdetails.
+4. Wenn das Fenster meldet, dass Port 4318 bereits belegt ist, starte den PC-Dienst in der PWA unter **KI einrichten → PC-Dienst stoppen** und doppelklicke danach erneut auf die Startdatei.
+
+`start-worker.bat` führt denselben Startablauf aus; es ist kein zweiter Dienst und benötigt kein zweites Fenster.
 
 ## `npm ci` scheitert
 
@@ -24,10 +33,15 @@ Prüfe, ob `firestore.rules` veröffentlicht wurde, der Nutzer angemeldet ist un
 
 Prüfe im Workflow, ob alle `VITE_FIREBASE_*` Variablen gesetzt wurden, danach Pages erneut bauen. Änderungen an Actions Variables erfordern einen neuen Build. Die App bleibt mit IndexedDB lokal nutzbar, wenn Firestore nicht erreichbar ist.
 
-## GitHub Pages verbindet sich nicht mit dem Local Worker
+## GitHub Pages verbindet sich nicht mit dem PC-Dienst
 
-Beim Start von `start-worker.bat` die Website-Origin eintragen, zum Beispiel `https://BENUTZER.github.io`. Keine Repository-Pfadendung wie `/freiraum-agent` eintragen. Der Worker muss während der Nutzung auf dem PC laufen. Prüfe außerdem, ob der Browser den lokalen Netzwerkzugriff auf `127.0.0.1` erlaubt.
+1. Prüfe, ob der PC-Dienst gestartet wurde und der PC eingeschaltet ist.
+2. Erlaube in den Website-Einstellungen des Browsers den Zugriff auf **lokale Geräte / lokales Netzwerk** für `rxplxcxd.github.io`. Falls beim ersten Aufruf eine Browserabfrage erschien, muss sie erlaubt werden.
+3. Kehre zur PWA **KI einrichten** zurück und drücke **Verbindung erneut prüfen**. Wenn der Worker erreichbar ist, drücke danach **Diesen PC verbinden**.
+4. In verwalteten Browsern können lokale Netzwerkzugriffe per Richtlinie blockiert sein. Dann teste die aktuelle Chrome-/Edge-Version oder einen nicht verwalteten Browser.
+
+Der Worker lauscht ausschließlich auf `127.0.0.1:4318`; er wird nicht im Internet freigegeben. GitHub Pages darf auf den Worker dieses PCs nur von derselben Browser-Sitzung zugreifen.
 
 ## Nach Schließen des Tabs
 
-Lokale Daten bleiben in IndexedDB. Ein aktiver Agentenlauf wird pausiert gespeichert; öffne Aufgaben und wähle Fortsetzen. Es gibt keinen Browser-unabhängigen Hintergrundprozess.
+Lokale Workspace-Daten bleiben in IndexedDB. Die aktuelle Version hat keinen dauerhaft weiterlaufenden Task-Queue-Prozess außerhalb des Browsers.

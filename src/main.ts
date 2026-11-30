@@ -232,7 +232,7 @@ function renderProviders() {
   const selectedBaseUrl = selectedConfig?.baseUrl ?? '';
   const zipUrl = 'https://github.com/rxplxcxd/agentix/archive/refs/heads/main.zip';
   const runtimeSetup = !workerStatus
-    ? `<div class="notice-card"><div class="notice-icon">⌘</div><div><strong>PC-Dienst ist offline</strong><p>Für lokale Modelle und private API-Keys muss dein PC den PC-Dienst ausführen. Lade den Ordner herunter und starte ihn mit einem Doppelklick.</p><a class="secondary-button" href="${zipUrl}" target="_blank" rel="noreferrer">PC-Startpaket herunterladen</a></div></div>`
+    ? `<div class="notice-card"><div class="notice-icon">⌘</div><div><strong>PC-Dienst ist offline</strong><p>Für lokale Modelle und private API-Keys muss dein PC den PC-Dienst ausführen. Lade den Ordner herunter und starte ihn mit einem Doppelklick.</p><a class="secondary-button" href="${zipUrl}" target="_blank" rel="noreferrer">PC-Startpaket herunterladen</a><button class="small-button" data-action="refresh-worker">Verbindung erneut prüfen</button></div></div>`
     : !workerPaired()
       ? `<div class="notice-card"><div class="notice-icon">⌘</div><div><strong>PC-Dienst erreichbar</strong><p>Verbinde diese Browser-Sitzung mit einem Klick. Es ist kein Code aus einem Terminal nötig.</p><button class="primary-button" data-action="connect-worker">Diesen PC verbinden</button><button class="quiet-button" data-action="stop-worker">PC-Dienst beenden</button></div></div>`
       : !workerStatus.vault?.unlocked
@@ -565,6 +565,7 @@ appRoot.addEventListener('click', async (event) => {
     case 'login': try { await login(); } catch (error) { toast(error instanceof Error ? error.message : 'Google-Anmeldung fehlgeschlagen.'); } break;
     case 'logout': await logout(); break;
     case 'account': if (window.confirm(`Abmelden von ${currentUser()?.email ?? 'Google'}?`)) await logout(); break;
+    case 'refresh-worker': await refreshWorkerData(); toast(workerStatus ? 'PC-Dienst ist erreichbar.' : workerError); break;
     case 'connect-worker': try { await connectWorker(); await refreshWorkerData(); toast('PC verbunden.'); } catch (error) { toast(error instanceof Error ? error.message : 'PC konnte nicht verbunden werden.'); } break;
     case 'lock-worker': try { await lockWorker(); await refreshWorkerData(); toast('Schlüsselspeicher gesperrt.'); } catch (error) { toast(error instanceof Error ? error.message : 'Speicher konnte nicht gesperrt werden.'); } break;
     case 'unpair-worker': try { if (workerPaired()) await lockWorker(); } catch { /* The PC service may already be offline. */ } clearPairing(); providers = []; modelUsage = []; ollamaModels = []; runningOllama = []; await refreshWorkerData(); toast('PC-Verbindung für diese Sitzung getrennt.'); break;

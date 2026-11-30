@@ -20,9 +20,9 @@ Der Push startet GitHub Actions automatisch. Warte auf einen grünen Deploy-Lauf
 
 ## Lokale KI über GitHub Pages
 
-GitHub Pages hostet nur die statische Benutzeroberfläche. Es gibt keinen gehosteten Worker. Für Modellaufrufe muss der eigene Windows-PC eingeschaltet sein und `start-worker.bat` ausführen.
+GitHub Pages hostet nur die statische Benutzeroberfläche. Es gibt keinen gehosteten Worker. Für Modellaufrufe muss der eigene Windows-PC eingeschaltet sein. Lade das ZIP, entpacke den gesamten Ordner, installiere einmal Node.js 22+ und doppelklicke auf `start-freiraum.bat` (oder `start-worker.bat`). Diese starten denselben lokalen Dienst und öffnen die PWA. In **KI einrichten** klickst du auf **Diesen PC verbinden**. Die Website-Origin ist im Launcher bereits vorkonfiguriert; ein Pairing-Code oder Terminal ist nicht nötig.
 
-Beim Start des Workers als erlaubte Website-Origin `https://rxplxcxd.github.io` eingeben. Der Repository-Pfad `/agentix/` gehört nicht zur Origin. Danach in der PWA **Verbindungen einrichten → Worker koppeln** öffnen und den Pairing-Code aus dem Worker-Terminal eingeben. Die PWA greift dann auf den Worker des Geräts zu, auf dem sie im Browser geöffnet ist.
+Wenn der Browser den Dienst als offline anzeigt, erlaube in den Website-Einstellungen den Zugriff auf lokale Geräte / lokales Netzwerk für `rxplxcxd.github.io` und klicke **Verbindung erneut prüfen**. Der Worker lauscht nur auf `127.0.0.1:4318` und ist nicht öffentlich erreichbar.
 
 Ein anderes Gerät kann nicht über Pages den Worker dieses PCs erreichen. Auf diesem Gerät muss ein eigener Worker laufen. Firebase synchronisiert Workspace-Daten, aber keine Modellgewichte, lokalen Dateien oder Worker-Prozesse.
 

@@ -16,7 +16,7 @@ async function request<T>(path: string, init: RequestInit = {}, includeAuth = tr
   if (includeAuth && token) headers.set('Authorization', `Bearer ${token}`);
   let response: Response;
   try { response = await fetch(`${WORKER_URL}${path}`, { ...init, headers, cache: 'no-store' }); }
-  catch { throw new Error('PC-Dienst nicht erreichbar. Öffne den PC-Dienst auf dem Gerät, das die KI ausführen soll.'); }
+  catch { throw new Error('Keine Verbindung zum PC-Dienst unter 127.0.0.1:4318. Prüfe, ob start-freiraum.bat den PC-Dienst gestartet hat. Erlaube außerdem in den Website-Einstellungen deines Browsers den Zugriff auf lokale Geräte oder das lokale Netzwerk für rxplxcxd.github.io und wähle danach „Erneut prüfen“.'); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error ?? `PC-Dienst-Fehler (${response.status}).`);
   return data as T;

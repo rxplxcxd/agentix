@@ -2,11 +2,12 @@ $ErrorActionPreference = 'Stop'
 $siteUrl = 'https://rxplxcxd.github.io/agentix/'
 $origin = 'https://rxplxcxd.github.io'
 $port = 4318
-$dataDir = Join-Path $env:LOCALAPPDATA 'FreiraumAgent'
+$localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
+$dataDir = Join-Path $localAppData 'FreiraumAgent'
 
 function Show-SetupMessage([string]$message, [string]$title = 'Freiraum') {
   Add-Type -AssemblyName System.Windows.Forms
-  [System.Windows.Forms.MessageBox]::Show($message, $title, 'OK', 'Information') | Out-Null
+  [System.Windows.Forms.MessageBox]::Show($message, $title, 'OK', 'Error') | Out-Null
 }
 
 try {
@@ -46,18 +47,26 @@ try {
   $env:FREIRAUM_ALLOWED_ORIGINS = "$origin,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
   $stdoutLog = Join-Path $dataDir 'worker.log'
   $stderrLog = Join-Path $dataDir 'worker-error.log'
-  Start-Process -FilePath $node.Source -ArgumentList @('worker/server.mjs') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog | Out-Null
+  $workerScript = Join-Path $PSScriptRoot 'worker\server.mjs'
+  if (-not (Test-Path -LiteralPath $workerScript -PathType Leaf)) {
+    Show-SetupMessage "Das Worker-Programm fehlt im entpackten Ordner:`n$workerScript`n`nLade das ZIP-Paket erneut von GitHub herunter und entpacke den gesamten Ordner, bevor du startest." 'Paket unvollständig'
+    exit 1
+  }
+  $quotedWorkerScript = '"{0}"' -f $workerScript
+  Start-Process -FilePath $node.Source -ArgumentList $quotedWorkerScript -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog | Out-Null
 
   $ready = $false
-  for ($attempt = 0; $attempt -lt 30; $attempt++) {
-    Start-Sleep -Milliseconds 250
+  for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    Start-Sleep -Milliseconds 500
     try {
       $status = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/status" -Headers $headers -TimeoutSec 2
       if ($status.version -eq '0.3.0') { $ready = $true; break }
     } catch { }
   }
   if (-not $ready) {
-    Show-SetupMessage "Der lokale PC-Dienst konnte nicht gestartet werden. Details stehen in $stderrLog" 'Start fehlgeschlagen'
+    $logDetails = if (Test-Path -LiteralPath $stderrLog) { (Get-Content -LiteralPath $stderrLog -Tail 12 -ErrorAction SilentlyContinue) -join "`n" } else { '' }
+    $details = if ($logDetails) { "`n`nLetzte Fehlermeldung:`n$logDetails" } else { '' }
+    Show-SetupMessage "Der lokale PC-Dienst hat innerhalb von 30 Sekunden nicht geantwortet. Pruefe, ob Node.js 22+ installiert ist und ob Port $port frei ist.`n`nProtokoll: $stderrLog$details" 'Start fehlgeschlagen'
     exit 1
   }
 
