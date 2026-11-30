@@ -1,36 +1,53 @@
-# Anbieter, Speicher und Laufzeit
+# Provider- und Modellunterstützung
 
-Diese Tabelle beschreibt den tatsächlich eingebauten Stand. „Implementiert“ bedeutet nicht, dass ein externes Konto bereits mit echten Zugangsdaten getestet wurde.
+Die Benutzeroberfläche und die Schlüsselverwaltung sind providerneutral. Cloud-Modelle und lokale Modelle sind getrennt: der Provider führt Cloud-Inferenz aus, Ollama lädt lokale Gewichte auf den PC. Modelllisten kommen live vom tatsächlichen Provider-Endpunkt. Der lokale Model Hub durchsucht außerdem Ollamas öffentlichen Katalog und lädt Variantendaten.
 
-| Dienst/Baustein | Was er hier tut | Voraussetzung | Prüfstatus |
+## Unterstützte Provider
+
+| Provider | Adapter | Modelldiscovery | Verwendung |
 |---|---|---|---|
-| GitHub Pages | Liefert die statische PWA unter `https://rxplxcxd.github.io/agentix/` aus. | Öffentliches Repository im GitHub-Free-Tarif; Pages-Quelle GitHub Actions. | Deployment erfolgreich. Pages ist kein Backend und führt keinen Agenten aus. |
-| GitHub Actions | Baut und veröffentlicht die PWA bei Push auf `main`. | Workflow-Berechtigung für Pages. | Automatischer Frontend-Deploy erfolgreich. Der Workflow ist derzeit kein Agenten-Runner. |
-| Firebase Authentication | Google-Anmeldung für persönliche Workspaces. | Google Provider und Domain in Firebase aktivieren. | Clientcode vorhanden; echter Login in diesem Projekt noch nicht bestätigt. |
-| Cloud Firestore | Synchronisiert persönliche Projekte, Chats und Aufgaben per UID. | Firestore und `firestore.rules` in Firebase aktivieren/veröffentlichen. | Regeln im Emulator geladen; echter Firebase-Lese-/Schreibtest steht aus. |
-| Local Runtime (heute `Local Worker` genannt) | Hält Provider-Keys verschlüsselt auf diesem Windows-PC und spricht mit Ollama/API-Anbietern. | Node.js 22; Prozess muss lokal laufen und einmal gekoppelt werden. | Worker-API, Pairing, Verschlüsselung und Origin-Blockierung mit Testdaten geprüft. |
-| Gemini Developer API | Text- und Agentenaufrufe über Gemini. | Eigener Google AI Studio API-Key und exakte Modell-ID. | Adapter implementiert; kein echter persönlicher Key für Ende-zu-Ende-Test vorhanden. |
-| OpenRouter, Groq, DeepSeek, Together AI, Cerebras, Hugging Face Inference Providers | OpenAI-kompatible Chat- und Modelllisten-Adapter im Local Runtime. | Je Anbieter eigener Key, exakte Modell-ID und aktueller Tarif. | Adapter implementiert; keine echten Provider-Aufrufe mit Konten geprüft. |
-| Hugging Face Hub API | Live-Suche des Model Hubs. | Internet und Local Runtime. | Suchabfrage lieferte Ergebnisse. Katalogergebnis ist keine Installationsfreigabe. |
-| Ollama | Lokale Modellliste, Download aus Ollama Library, Test, Start/Stop und Löschen. | Ollama muss auf dem betreffenden PC installiert und gestartet sein. | Worker hat Ollama auf diesem PC nicht gefunden; Installation und Inferenz wurden daher nicht geprüft. |
+| Google AI Studio / Gemini | Gemini `generateContent` | Gemini-Modellliste, nur chatfähige Modelle | API-Key und Modell in der Maske; kann als automatisch abgesicherter Fallback dienen, wenn FREE_ONLY bestätigt ist und kein Limit erkannt wurde. |
+| OpenAI | OpenAI-kompatibel | `/models` | API-Key plus vom Anbieter gemeldete Modell-ID. |
+| OpenRouter | OpenAI-kompatibel | `/models`; unter FREE_ONLY nur `:free`-Modelle | API-Key; `openrouter/free` ist ebenfalls zugelassen. Keine kostenpflichtigen Modell-IDs im Chat. |
+| Groq | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
+| DeepSeek | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
+| Kimi / Moonshot AI | OpenAI-kompatibel, `https://api.moonshot.ai/v1` | `/models` | API-Key und verfügbare Modell-ID. |
+| Together AI | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
+| Cerebras | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
+| Hugging Face Inference Providers | OpenAI-kompatibler Router | `/models` | API-Key und verfügbare Modell-ID; Hugging Face-Zugang wird nicht pauschal als kostenlos gewertet. |
+| Eigener Provider | OpenAI Chat Completions kompatibel | `/models`, sofern vom Endpunkt unterstützt | Benutzerdefinierter Name, öffentliche HTTPS-Basis-URL, API-Key und Modell-ID. Private/Loopback-Ziele und Redirects werden blockiert. |
+| Ollama | Lokale Ollama API | installierte und laufende Modelle | Läuft auf dem PC. Der Model Hub kann Modelle aus der Ollama Library laden, testen, verwenden, stoppen und löschen. |
 
-## Was „Runtime“ bedeutet
+OpenRouter, DeepSeek und Kimi-Endpunkte werden durch die OpenAI-kompatible Abstraktion angesprochen; Gemini verwendet seinen eigenen Adapter. Ein beliebiger API-Key reicht nicht für ein proprietäres, inkompatibles Protokoll: dafür ist ein zusätzlicher Adapter nötig.
 
-Die Runtime ist ein Programm auf dem PC, das tatsächlich Modellaufrufe ausführt, Zugangsdaten verwahrt oder lokale Software bedient. GitHub Pages kann dieses Programm nicht starten. In der heutigen Version kann die PWA nur mit einer Runtime sprechen, die auf dem PC läuft, auf dem der Browser geöffnet ist.
+## Einrichtung in der App
 
-## Was GitHub Actions leisten kann
+1. Starte `start-freiraum.bat` und öffne **KI einrichten**.
+2. Verbinde den PC mit einem Klick und richte den lokalen verschlüsselten Schlüsselspeicher ein.
+3. Wähle den Provider oder „Eigener OpenAI-kompatibler Anbieter“.
+4. Lade die Modellliste vom echten Provider-Endpunkt oder trage die genaue Modell-ID ein.
+5. Gib den Schlüssel ausschließlich im Passwortfeld ein. Er wird lokal mit AES-256-GCM verschlüsselt abgelegt.
+6. Bestätige „kostenlos“ nur, nachdem du die Konditionen für genau diesen Provider, dieses Modell und dein Konto geprüft hast. Ohne Bestätigung bleibt der Provider blockiert.
+7. Öffne **Model Hub → Cloud-Modelle → Modelle synchronisieren** und wähle ein Cloud-Modell für den Chat. Für lokale Modelle öffne **Ollama Store**, suche zum Beispiel nach Qwen oder Llama, lade Varianten, prüfe die Größenangabe und wähle **Installieren**. Der echte Downloadfortschritt erscheint in der App; nach erfolgreichem Pull wird das Modell für den Chat ausgewählt.
 
-Actions übernimmt derzeit Build und Deployment. Ein zusätzlicher Actions-Job könnte einzelne Codeaufgaben ausführen; er ist jedoch ein begrenzter CI-Lauf und kein ständig verfügbares Backend. Bei dem öffentlichen `agentix`-Repository wären Repository-Inhalte und Workflow-Artefakte grundsätzlich öffentlich. Private Aufgaben oder Schlüssel dürfen deshalb nicht einfach als Workflow-Eingaben/Logs in dieses Repository gelangen.
+## Nutzung und Free-Tier-Status
 
-## Cloud-Ausführung als nächster Schritt
+Der PC-Dienst protokolliert keine Prompts oder Antworten. Er zählt Anfragen und, wenn die Antwort es meldet, Input-/Output-Tokens pro Provider und Modell. Ein Provider-Limit (z. B. HTTP 429) pausiert das betroffene Modell; du kannst den Status nach einer manuellen Prüfung beim Provider zurücksetzen.
 
-Damit Provider-Keys direkt in der PWA eingegeben und serverseitig geschützt gespeichert werden, braucht es ein Auth-geschütztes Backend. Damit Aufgaben auch ohne geöffneten Browser weiterlaufen, braucht es zusätzlich eine persistente Queue und einen Hintergrund-Runner. Das ist nicht in GitHub Pages enthalten. Eine Firebase-Cloud-Functions-Variante verlangt derzeit ein verknüpftes Google-Cloud-Billingkonto (Blaze); kostenlose Kontingente sind verfügbar, aber Mehrverbrauch kann Kosten verursachen. Siehe [REQUIREMENTS.md](REQUIREMENTS.md), bevor du ein Billingkonto aktivierst.
+Diese Messung ist **keine** genaue Anzeige des verbleibenden Free-Tiers: Anbieterlimits variieren nach Modell und Projekt, können geändert werden und können auch außerhalb dieser App verbraucht werden. Der Model Hub zeigt gemeldete Eigenschaften und erfindet keine Qualitätseinstufungen. Preise und Kostenstatus bleiben unbekannt, außer ein Provider gibt eine eindeutige Information zurück oder der Anwender bestätigt sie. Gemini-Limits lassen sich in [Google AI Studio](https://aistudio.google.com/rate-limit) ansehen.
 
-## Offizielle Tarif- und Laufzeitinfos
+Wenn ein anderes Modell fehlschlägt, wird Gemini nur dann automatisch als Fallback versucht, wenn ein Gemini-Key gespeichert, Provider und Free-Only-Zugang aktiviert, ein Modell gesetzt und kein Gemini-Limit erkannt wurde. Wenn Gemini selbst ein Limit meldet, wird es pausiert. Die App schaltet nie automatisch auf einen anderen kostenpflichtigen Provider um.
 
-- [GitHub Pages: statisches Hosting und Limits](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
-- [GitHub Pages Limits und zulässige Nutzung](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
-- [GitHub Actions: Billing und öffentliche Standard-Runner](https://docs.github.com/en/actions/concepts/billing-and-usage)
-- [GitHub Actions: maximale Jobdauer](https://docs.github.com/en/actions/reference/limits)
-- [Firebase-Tarife und Blaze-Anforderungen](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)
-- [Firebase Cloud Functions: Abrechnung](https://firebase.google.com/docs/functions/faq-and-troubleshooting)
+## Formatgrenzen
+
+- Cloud-Modelle werden beim gewählten Cloud-Provider ausgeführt; ihre Gewichte werden nicht über den Model Hub auf diesen PC geladen.
+- Hugging Face-Suchergebnisse sind Entdeckungsdaten. Eine Repository-ID beweist weder eine kostenlose Inferenz-API noch lokale Kompatibilität oder eine geeignete Lizenz.
+- Der Local Model Manager durchsucht Ollama.com und installiert gewählte Ollama-Library-Varianten. Größenangaben stammen aus Ollamas Katalog und können variieren; den verfügbaren lokalen Speicher prüfst du vor dem Start. Beliebige GGUF-/Safetensors-Dateien und eine generische `llama.cpp`-Runtime sind noch nicht integriert.
+- Ein OpenAI-kompatibler Endpoint garantiert nicht, dass jedes Modell dieselben Tool-Calling-, Vision- oder Kontextfähigkeiten besitzt. Der Provider muss die Funktion tatsächlich unterstützen.
+
+## Externe technische Referenzen
+
+- [OpenRouter: Free models und Modell-IDs](https://openrouter.ai/collections/free-models)
+- [Kimi/Moonshot: OpenAI-kompatibler API-Endpunkt](https://www.kimi.ai/code/docs/en/kimi-code-cli/configuration/providers)
+- [Google Gemini: Rate Limits](https://ai.google.dev/gemini-api/docs/rate-limits)
+- [Google Gemini: Preise und Free Tier](https://ai.google.dev/gemini-api/docs/pricing)

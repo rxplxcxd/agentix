@@ -1,43 +1,59 @@
-# Was für Freiraum benötigt wird
+# Was Freiraum benötigt
 
-## Bereits erledigt
+## Gewählte Betriebsart
 
-- GitHub-Repository: [`rxplxcxd/agentix`](https://github.com/rxplxcxd/agentix).
-- GitHub Pages ist auf **GitHub Actions** gestellt.
-- PWA ist online: [https://rxplxcxd.github.io/agentix/](https://rxplxcxd.github.io/agentix/).
-- Firebase-Web-App-Konfiguration ist für den Client-Build eingetragen. Sie ist öffentlich sichtbare Firebase-Client-Konfiguration, kein Admin-Schlüssel.
-- Playfair-Display-Schrift wurde eingebaut und ausgerollt.
+**Ohne Backend-Billing – der PC muss laufen.** GitHub Pages hostet die PWA kostenlos. Die Modelle und Provider-Schlüssel werden vom lokalen Windows-PC-Dienst verwendet. Der PC muss während einer Anfrage eingeschaltet sein; die PWA kann von einem anderen Gerät nicht auf `localhost` des PCs zugreifen.
 
-## Wichtig: Es gibt zwei grundsätzlich verschiedene Betriebsarten
+## Einmalig auf dem Windows-PC
 
-### A. Ohne laufende Cloud-Kosten: Ausführung auf deinem PC
+1. Node.js 22 oder neuer installieren: <https://nodejs.org/>.
+2. Das öffentliche Repository als ZIP herunterladen und entpacken.
+3. `start-freiraum.bat` doppelklicken. Das Programm startet den lokalen Dienst verborgen und öffnet die Pages-PWA.
+4. Auf der Seite **KI einrichten → Diesen PC verbinden** wählen und das lokale Speicherpasswort in der Maske festlegen.
+5. API-Keys im Providerformular eingeben. Keys niemals in diesen Chat, in Screenshots oder GitHub schreiben.
 
-Die Website kann von GitHub Pages kommen, aber dein PC ist der Rechner, auf dem die KI und die Programme laufen. Der PC muss eingeschaltet und die Runtime gestartet sein. Ein lokales Modell wie Ollama braucht zusätzlich Speicherplatz und passende Hardware. Agentenaufgaben können nur so lange arbeiten, wie der PC und die Runtime laufen.
+Details: [START_HERE.md](START_HERE.md).
 
-Diese Variante eignet sich für lokale Modelle, private API-Keys sowie Programme wie Python, Git und Blender. Für Unreal Engine müssen Unreal selbst, Speicher und Hardware auf dem PC installiert sein. Von einem anderen Gerät aus ist dein PC nicht erreichbar, solange du keinen sicheren Fernzugriff einrichtest.
+## Provider- und Modellzugänge (optional)
 
-### B. Cloud-Ausführung von jedem Gerät
+Unterstützt sind Google AI Studio/Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Kimi/Moonshot, Together AI, Cerebras, Hugging Face Inference Providers und eigene OpenAI-kompatible HTTPS-Endpunkte. Jeder Cloud-Provider benötigt seinen eigenen Schlüssel und eine tatsächliche Modell-ID. Provider, API-Key und Modell werden separat gespeichert.
 
-Dann müssen Keys und Aufgaben an einen privaten Server gesendet werden. GitHub Pages allein kann das nicht. Firebase Cloud Functions benötigen laut aktueller Firebase-Dokumentation den Blaze-Tarif mit verknüpftem Billingkonto; es gibt kostenlose Kontingente, aber keine absolute Garantie, dass nie Kosten entstehen. Lange Agentenläufe und Software-Runner können diese Kontingente überschreiten.
+Vor der App-Bestätigung prüfe direkt beim Anbieter:
 
-Cloud-Runner können Python und manche headless Tools ausführen. Sie bieten nicht automatisch deinen Windows-Desktop, installierte Unreal Engine oder GPU/VRAM. Für Unreal oder echte Software-Desktop-Automation braucht es wahrscheinlich einen Windows-Rechner oder bezahlte, passende Cloud-Hardware.
+- Ob genau dein Modell für dein Konto kostenlos ist.
+- Ob ein Abrechnungsprofil verknüpft ist.
+- Welches RPM-/TPM-/Tageslimit für dein Projekt gilt.
+- Ob kostenloses Kontingent für API-Aufrufe und nicht nur für die Anbieter-Webseite gilt.
 
-## Zugangsdaten und Einrichtung, die für die Cloud-Variante nötig wären
+Die App startet Cloud-Anfragen erst nach deiner Free-Only-Bestätigung. Für OpenRouter begrenzt sie den Inferenzaufruf zusätzlich auf IDs mit `:free` und `openrouter/free`. Bei Gemini wird auf HTTP 429 ein Limitstatus gesetzt und das Modell pausiert. Die App kann Anbieter-Restkontingente oder Nutzung außerhalb dieser Installation nicht sehen; daher gibt es keine garantierte Restmenge oder automatische Kostenberechnung. Gemini-Fallback wird nur mit aktivierter, als kostenlos bestätigter Gemini-Konfiguration verwendet.
 
-Diese Informationen niemals an ChatGPT schicken. Im aktuellen PC-Modus gibst du Provider-Keys im App-Formular ein, nachdem der PC-Dienst verbunden ist. Die gewünschte Cloud-Maske ist noch nicht bereitgestellt. Dafür wären einmalig folgende Kontozugriffe nötig:
+**Wichtig zum geteilten Gemini-Key:** Das im Chat und Screenshot gepostete Key muss in Google AI Studio widerrufen werden. Erzeuge ein neues Key und gib dieses ausschließlich in der App-Maske ein. Es wird nicht ins Repository übernommen.
 
-1. **Firebase:** Im Projekt `my-own-ai-agent-e5c05` Google Auth, Firestore und die Regeln aus `firestore.rules` aktivieren/veröffentlichen.
-2. **Google Cloud Billing:** Für Functions/Cloud Run Billing aktivieren und Budgetalarme setzen. Firebase weist darauf hin, dass ein Billingkonto das Projekt auf Blaze umstellt. Erst nach dieser Entscheidung sollte die Cloud-Ausführung bereitgestellt werden.
-3. **Cloud-Deploy-Berechtigung:** Ein Google Cloud Service Account mit minimal nötigen Deploy-Rechten. Der private JSON-Key wird von dir selbst als GitHub Actions Secret oder über eine sicherere OIDC-Verbindung eingerichtet; niemals als Datei in Git einchecken.
-4. **KI-Provider:** Mindestens einen eigenen Provider-API-Key erzeugen, zum Beispiel Gemini oder einen anderen Adapter. Den Key anschließend in der App eintragen. Das Gratis-Kontingent und die Nutzungskonditionen direkt beim Provider prüfen.
-5. **Google Domains:** `rxplxcxd.github.io` in Firebase Authentication als autorisierte Domain eintragen.
-6. **Software-Runner je nach gewünschter Arbeit:** Python, Git, Blender und/oder Unreal Engine. Konten, Lizenzbedingungen und Hardware hängen von der jeweiligen Software und dem Runner ab.
+## Lokale Modelle
 
-Der bestehende GitHub-/Pages-Zugang und die Firebase-Webkonfiguration reichen noch nicht aus, um eine sichere Cloud-Task-Engine bereitzustellen. Es fehlen Cloud-Backend und Runner. Derzeitige Provider-Keys werden lokal im PC-Dienst verschlüsselt; die App speichert sie noch nicht in einem Cloud-Vault.
+Für lokale Modelle Ollama Desktop auf demselben PC installieren und starten. Im Model Hub eine konkrete Modell-ID aus der Ollama Library auswählen, herunterladen und testen. Downloads benötigen entsprechend Speicherplatz und unterstützte Hardware. Hugging Face-Suche dient aktuell zur Modellentdeckung; ein beliebiges Hugging Face-Repo wird nicht automatisch installiert.
+
+## Firebase (optional)
+
+Firebase wird nur für Google-Anmeldung und Workspace-Synchronisierung verwendet, nicht für KI-Aufrufe oder Provider-Schlüssel. Für diesen optionalen Sync:
+
+1. Google Authentication im vorhandenen Firebase-Projekt aktivieren.
+2. Cloud Firestore anlegen und die Regeln aus `firestore.rules` veröffentlichen.
+3. `rxplxcxd.github.io` als autorisierte Auth-Domain eintragen.
+
+Realtime Database wird derzeit nicht verwendet. Firebase-Admin-/Service-Account-Schlüssel gehören niemals in Pages oder GitHub.
+
+## Noch nicht enthalten
+
+Die PWA und der aktuelle lokale Agentenlauf sind keine autonome Dauer-Engine. Es fehlen persistente Continuous Task Execution, Queue/Recovery bei Browser- oder PC-Abbruch, Teamrollen, und Runner für Python, Blender, Unreal Engine und GitHub. Installiere diese Programme nicht in der Erwartung, dass sie bereits von der App gesteuert werden.
+
+## Wenn du später Cloud-Ausführung ohne eingeschalteten PC möchtest
+
+Dann ist ein dauerhaft erreichbares Backend mit Aufgaben-Queue erforderlich. GitHub Pages allein kann das nicht. Firebase Cloud Functions/Cloud Run benötigen ein verknüpftes Billingkonto; ein kostenloses Kontingent ist keine Garantie gegen Kosten. Diese Cloud-Variante ist derzeit nicht gewählt.
 
 ## Was du nicht schicken sollst
 
-- Keine Provider-API-Keys, Firebase-Admin-/Service-Account-JSONs, GitHub-PATs, Passwörter oder Pairing-Codes im Chat.
-- Öffentliche Firebase-Web-App-Konfiguration ist kein Admin-Zugriff. Admin- und Provider-Geheimnisse bleiben privat.
+- Keine Provider-API-Keys, Firebase-Admin-/Service-Account-JSONs, GitHub-PATs, Passwörter oder Worker-Tokens im Chat.
+- Die Firebase-Web-Clientkonfiguration ist public by design; sie verleiht keine Admin-Rechte. Schütze Firestore mit Authentifizierung und Security Rules.
 
-Die konkreten Grenzen und Prüfergebnisse stehen in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). Die aktuelle Bedienung des lokalen Modus steht in [START_HERE.md](START_HERE.md).
+Implementierungsstatus: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). Providerdetails: [PROVIDERS.md](PROVIDERS.md).

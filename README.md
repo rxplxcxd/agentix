@@ -6,8 +6,10 @@ Eine lokale-first Progressive Web App als Fundament für einen persönlichen KI-
 
 - Chats und Projekte im Browser anlegen und lokal dauerhaft speichern.
 - Aufgaben mit Status, Aktivitätsjournal und Checkpoints verwalten.
-- Provider-Schlüssel über den lokalen Worker verschlüsselt speichern; aktuell sind Gemini, OpenRouter, Groq, DeepSeek, Together AI, Cerebras und Hugging Face Inference Providers integriert.
-- Hugging Face Hub durchsuchen und lokale Ollama-Modelle verwalten, sofern Ollama installiert ist.
+- Provider-Schlüssel über den lokalen PC-Dienst verschlüsselt speichern; integriert sind Google AI Studio/Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Kimi/Moonshot, Together AI, Cerebras und Hugging Face Inference Providers sowie eigene OpenAI-kompatible HTTPS-Endpunkte.
+- Provider-Modelle über deren echte Modellendpunkte synchronisieren und im Chat auswählen; OpenRouter wird bei FREE_ONLY auf `:free`-Modelle und `openrouter/free` begrenzt.
+- Hugging Face Hub durchsuchen sowie auf dem PC installierte Ollama-Modelle verwalten, aus der Ollama Library laden, testen, verwenden, stoppen und löschen.
+- Anfragen und gemeldete Tokens pro Provider/Modell auf dem lokalen PC zählen; Limitantworten pausieren ein Modell. Das tatsächliche Restkontingent wird als unbekannt angezeigt.
 - Agentenwerkzeuge für Projekt- und Aufgabenverwaltung nutzen. Schreibende Aktionen brauchen eine Freigabe.
 - Workspace als JSON exportieren oder importieren.
 - Optional mit Google anmelden und den Workspace in Firestore synchronisieren.
@@ -18,13 +20,13 @@ Die Schrift ist unter der SIL Open Font License lizenziert; die Lizenz liegt bei
 
 ## Grenzen der ersten Ausbaustufe
 
-GitHub Pages stellt nur die statische Oberfläche bereit. Es gibt keinen Always-on-Worker und keinen Zugriff auf lokale Terminal-, Python-, Blender- oder Unreal-Installationen. Agentenläufe laufen im geöffneten Browser. Ein unterbrochener Lauf wird als pausiert gespeichert und muss nach dem erneuten Öffnen manuell fortgesetzt werden. Der Local Worker muss auf dem PC separat laufen und für die Origin der Pages-Site freigegeben werden.
+GitHub Pages stellt nur die statische Oberfläche bereit. Es gibt keinen Always-on-Worker und keinen Zugriff auf lokale Terminal-, Python-, Blender- oder Unreal-Installationen. Agentenläufe laufen im geöffneten Browser. Ein unterbrochener Lauf wird als pausiert gespeichert und muss nach dem erneuten Öffnen manuell fortgesetzt werden. Auf Windows startet `start-freiraum.bat` den PC-Dienst im Hintergrund; der PC muss eingeschaltet bleiben.
 
-Die App kennt keine Echtzeitkontingente oder genaue Cloud-Kosten. Sie aktiviert keine andere oder bezahlte Ausweichroute. Das kostenlose Kontingent ist weder unbegrenzt noch dauerhaft garantiert. Siehe [LIMITATIONS.md](LIMITATIONS.md).
+Die App kann keine providerweiten Restkontingente oder genauen Cloud-Kosten abrufen. Gemini-Fallback ist nur mit einem aktivierten, bestätigten FREE_ONLY-Zugang möglich; bei erkanntem HTTP-429-Limit wird er pausiert. Die App schaltet nie automatisch auf einen kostenpflichtigen Provider um. Das kostenlose Kontingent ist weder unbegrenzt noch dauerhaft garantiert. Siehe [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Lokal starten
 
-Unter Windows zuerst [START_HERE.md](START_HERE.md) lesen und `start-freiraum.bat` ausführen. `index.html` nicht direkt öffnen. Modellschlüssel werden über **Provider** direkt in den lokalen Worker eingegeben, niemals an ChatGPT oder in das Repository gesendet. Die ausführliche Anleitung steht in [START_HERE.md](START_HERE.md).
+Unter Windows zuerst [START_HERE.md](START_HERE.md) lesen und `start-freiraum.bat` doppelklicken. `index.html` nicht direkt öffnen. Modellschlüssel werden über **KI einrichten** direkt in den lokalen PC-Dienst eingegeben, niemals an ChatGPT oder in das Repository gesendet. Die ausführliche Anleitung steht in [START_HERE.md](START_HERE.md).
 
 ## Deployment
 

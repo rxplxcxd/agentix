@@ -88,13 +88,17 @@ export async function runAgentTask(taskId: string, providerId: string, model: st
       const response = await chatWithModel({ providerId, model, history: live.history, tools: declarations });
       rounds += 1;
       if (!response.text && !response.toolCalls?.length) throw new Error('Das Modell hat keine Antwort geliefert.');
+      if (response.fallbackFrom) {
+        live.journal.push({ id: crypto.randomUUID(), at: now(), kind: 'status', text: `Modell-Fallback: ${response.fallbackFrom.providerId} / ${response.fallbackFrom.model} war nicht verfügbar; diese Runde wurde mit ${response.providerId} / ${response.model} beantwortet.` });
+        callbacks.activity(`Fallback-Modell verwendet: ${response.providerId} / ${response.model}.`);
+      }
       live.history.push({ role: 'assistant', content: response.text ?? '', toolCalls: response.toolCalls, providerData: response.providerData });
       if (response.toolCalls?.length) {
         live.pendingTools = response.toolCalls.map((call) => ({ callId: call.id, name: call.name, args: call.arguments ?? {}, approved: false }));
         await saveWorkspace();
         continue;
       }
-      const text = response.text?.trim() || 'Der Agent hat den Lauf abgeschlossen.';
+      const text = `${response.fallbackNotice ? `${response.fallbackNotice}\n\n` : ''}${response.text?.trim() || 'Der Agent hat den Lauf abgeschlossen.'}`;
       if (live.status !== 'running') { await saveWorkspace(); return; }
       live.result = text;
       live.status = 'completed';

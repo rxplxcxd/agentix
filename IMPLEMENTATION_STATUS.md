@@ -2,51 +2,56 @@
 
 Stand: 30. November 2026
 
-## Tatsächlich implementiert
+## In diesem Stand implementiert
 
-- Responsive PWA-Oberfläche mit Chats, Projekten, Aufgaben, Dateien, Model Hub, Provider-Einrichtung, Ressourcen und Einstellungen.
-- Lokale Speicherung in IndexedDB, Workspace-Export/Import sowie Aufgabenjournal, Checkpoints und manuelle Wiederaufnahme nach einer Unterbrechung.
-- Begrenzte Agenten-Werkzeugschleife für App-eigene Projekte, Notizen und Aufgaben. Schreibende Aktionen fragen nach Freigabe.
-- Google-Login und UID-getrennte Firestore-Synchronisierung sind im Client integriert. Firebase-Webkonfiguration ist im Pages-Workflow vorhanden. Firestore-Regeln liegen in `firestore.rules`.
-- Local Worker für Windows/Node.js mit Pairing, Origin-Allowlist, verschlüsselter Provider-Key-Ablage, Modell- und Providerwahl sowie Gemini, OpenRouter, Groq, DeepSeek, Together AI, Cerebras und Hugging Face Inference Providers.
-- Model Hub mit Live-Suche im Hugging Face Hub sowie Ollama-Verwaltung für Installieren, Auflisten, Laden/Testen, Stoppen und Löschen.
-- `FREE_ONLY` blockiert Cloud-Modellaufrufe, bis der Zugang ausdrücklich als kostenlos bestätigt wurde; OpenRouter ist auf `:free`-Modelle eingeschränkt.
-- Playfair Display aus dem bereitgestellten ZIP ist lokal im Projekt eingebunden. Regular, Italic, Bold, Bold Italic, Black und Black Italic sind verfügbar. Die Font-Dateien und OFL-Lizenz sind im Service-Worker-Offline-Cache enthalten. Die Willkommensüberschrift und das Signet haben dezente Motion; `prefers-reduced-motion` wird berücksichtigt.
-- GitHub-Actions-Workflow baut und deployed die PWA nach GitHub Pages.
+- Responsive PWA mit Chats, Projekten, Aufgaben, Model Hub, Providerverwaltung, Ressourcen und Einstellungen. Playfair Display ist lokal eingebunden; Dark/Light/System und `prefers-reduced-motion` sind unterstützt.
+- GitHub Actions baut und veröffentlicht die statische PWA nach GitHub Pages.
+- Windows-Einstieg per Doppelklick auf `start-freiraum.bat`: prüft Node.js 22+, startet den PC-Dienst verborgen, öffnet die PWA und speichert keine Keys in GitHub. Der lokale Dienst lässt sich in der App stoppen.
+- Ein-Klick-Verbindung zwischen der Pages-Origin und localhost; Provider-Tresor mit Scrypt-Keyableitung und AES-256-GCM. Das Speicherpasswort wird in der PWA eingegeben und nicht in Dateien abgelegt.
+- Provideradapter: Google AI Studio/Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Kimi/Moonshot, Together AI, Cerebras und Hugging Face Inference Providers.
+- Mehrere benutzerdefinierte OpenAI-kompatible Provider mit Name, öffentlicher HTTPS-Basis-URL, API-Key und Modell-ID. Private/Loopback-Ziele und HTTP-Redirects werden blockiert.
+- Provider-Modelllisten aus dem tatsächlichen `/models`- oder Gemini-Model-Endpunkt und Auswahl im Model Hub. Provider, Modell und Key bleiben getrennte Konfigurationen.
+- `FREE_ONLY`: Cloud-Anbieter bleiben bis zur ausdrücklichen Benutzerbestätigung gesperrt. OpenRouter akzeptiert nur `:free` und `openrouter/free`. Es gibt keinen automatischen kostenpflichtigen Providerwechsel.
+- Gemini-Fallback: wird bei Fehlern des ausgewählten anderen Modells nur dann versucht, wenn Gemini gespeichert, aktiviert, als kostenlos bestätigt und für das konfigurierte Modell nicht wegen HTTP 429 pausiert ist.
+- Nutzungserfassung pro Provider/Modell: Anfragezahlen und gemeldete Input-/Output-Tokens, ohne Prompts oder Antworten zu protokollieren. Bei HTTP 429 wird dieses Modell pausiert; die UI verlinkt für Gemini zu AI Studio. Verbleibendes externes Kontingent wird korrekt als unbekannt angezeigt.
+- Ollama-Verwaltung: lokale Modelle erkennen, aus der Ollama Library herunterladen, testen/laden, im Chat verwenden, entladen und entfernen. Hugging Face-Suche dient der Modellentdeckung und behauptet keine lokale Kompatibilität.
+- Ollama Store in der PWA: Ollama-Katalogsuche, Variantenliste mit Größen-/Kontexthinweisen, manuelle Modell-ID als Ausweichweg und echtes Download-Streaming über den lokalen Worker.
+- Google-Login und UID-getrennter Firestore-Workspace-Sync im Client; Firebase-Webkonfiguration ist öffentliche Client-Konfiguration, kein Admin-Key.
+- Lokale Chat-/Projekt-/Aufgabenhaltung, Export/Import und begrenzter Agentenlauf mit App-internen Werkzeugen, Checkpoints und Freigaben.
 
-## Erfolgreich geprüft
+## In diesem Stand tatsächlich geprüft
 
-- `npm run build -- --base=/agentix/` ist erfolgreich. Der Build enthält alle sechs Font-Schnitte; CSS-URLs zeigen auf `/agentix/fonts/...` und funktionieren daher unter dem Pages-Projektpfad.
-- TypeScript-Build sowie Node-Syntaxprüfung des Workers waren erfolgreich.
-- PowerShell-Syntaxprüfung der Windows-Startskripte war erfolgreich.
-- Worker-Isolationstest mit separatem Test-Datenordner: Statusabfrage, Pairing, Provider-Registry, verschlüsselte Speicherung eines Dummy-Keys, Entfernen des Providers, Herkunftsblockierung und `FREE_ONLY`-Blockierung wurden geprüft. Der Dummy-Key wurde nicht in API-Antworten offengelegt und nicht im Klartext im Worker-Zustand gespeichert.
-- Live-Abfrage des Hugging Face Hub lieferte Suchergebnisse.
-- Der Firestore-Emulator hat `firestore.rules` ohne Syntaxfehler geladen. Das ist kein Login- oder Lese-/Schreibtest gegen dein Firebase-Projekt.
-- GitHub-Pages-Build und Deployment waren vor der neuesten Schriftänderung erfolgreich. Das Deployment für die neueste Schriftversion wird nach dem Push im Actions-Lauf geprüft.
+- `npm run build -- --base=/agentix/` erfolgreich (TypeScript und Vite). Es bleibt eine Vite-Warnung wegen eines JavaScript-Bundles über 500 kB.
+- `node --check worker/server.mjs` erfolgreich.
+- Windows-Startskripte mit PowerShell-AST-Parser auf Syntax geprüft.
+- Worker-Katalogintegration gegen Ollama.com erfolgreich: `qwen3.5` gefunden, Tagliste mit 40 Varianten geladen und Größenangaben für konkrete Varianten aus der echten Library-Seite zurückgegeben.
+- Isolierter Worker-Integrationstest mit temporärem Datenspeicher und Dummy-Keys: Version/Status, nicht zugelassene Origin abgewiesen, App-Verbindung, Tresorentsperrung, Registry für OpenAI/Gemini/Kimi/OpenRouter/DeepSeek/Groq/Together/Cerebras/Hugging Face, eigener HTTPS-Provider registriert, OpenRouter-Paid-ID durch `FREE_ONLY` blockiert, Dummy-Keys nicht im API-Resultat oder Klartext gespeichert, App-Shutdown erfolgreich.
+- Tatsächliche lokale Ollama-Verbindung: Worker erkennt Ollama `0.40.19`; Ollama meldet **0 installierte Modelle**. Deshalb konnten Download, Modellstart und Inferenz noch nicht end-to-end geprüft werden.
 
-## Nicht erfolgreich oder nicht geprüft
+## Nicht geprüft oder derzeit nicht verfügbar
 
-- Auf diesem Windows-PC war Ollama nicht installiert. Der Worker meldete Ollama als nicht verfügbar. Deshalb wurden Download, lokaler Modellstart und lokale Inferenz nicht durchlaufen.
-- Es wurde kein echter Provider-Key hinterlegt. Daher ist kein Cloud-Modellaufruf mit einem persönlichen Anbieter-Konto bestätigt.
-- Ein echter Google-Login und Firestore-Sync in deinem Firebase-Projekt sind nicht bestätigt; dafür müssen Google Auth, Domain, Firestore und Regeln in Firebase freigeschaltet sein.
-- Screenshots und Browser-Laufzeitprüfung der neu gestalteten UI sind hier nicht erfolgt. Der Produktionsbuild bestätigt Kompilierung und Assets, aber nicht jeden visuellen Browserzustand.
+- Kein echter Cloud-Provider-Key wurde verwendet. Der Gemini-Key, der im Chattext und Bild veröffentlicht wurde, wurde nicht in das Repository oder den Worker übernommen. Vor Verwendung muss er in AI Studio widerrufen und neu erstellt werden.
+- Keine echte Gemini-, OpenAI-, OpenRouter-, DeepSeek- oder Kimi-Inferenz. Dazu muss ein neuer gültiger Provider-Key lokal in die Maske eingegeben werden; eine isolierte Worker-Prüfung ist kein Nachweis für das Anbieter-Konto.
+- Die Cloud-Provider-Modellkataloge wurden ohne echte Schlüssel nicht live gegen OpenRouter, Gemini, DeepSeek oder Kimi getestet. Ollama-Katalogsuche und Variantenabfrage wurden dagegen live getestet.
+- Keine echte Ollama-Modellinstallation oder Inferenz, weil derzeit 0 Modelle installiert sind.
+- Keine Browser-Visual-QA auf der Produktionsseite und kein echter Google-Login/Firestore-Lese-/Schreibtest gegen Firebase in diesem Lauf.
+- Provider-Restkontingente und tatsächliche Kosten werden nicht von Anbietern abgerufen. Die App misst nur Aufrufe über diesen PC-Dienst; Nutzung außerhalb der App ist unsichtbar. Ein erkanntes Limit wird nicht als konkrete Restmenge dargestellt.
 
-## Noch fehlend gegenüber den Gesamtanforderungen
+## Noch fehlend aus den Gesamtanforderungen
 
-- Persistente autonome Ausführung bei geschlossenem Browser, Continuous Task Queue, Scheduling, Prozess-Recovery und Multiuser-Leases.
-- Runner für Python, Blender, Unreal Engine und GitHub; echte Screenshots, externe Dateivorschauen und Runner-Live-Previews.
-- Gruppen-/Teamkonten, Freigaben, Rollen und Konfliktbehandlung bei paralleler Bearbeitung.
-- Universelle Modell-Runtime. Derzeit sind Ollama und die benannten API-Adapter vorhanden; llama.cpp, beliebige GGUF-/Safetensors-Installation und andere Anbieter brauchen weitere Implementierung.
-- Automatische Modellrouting- und Vergleichslogik, vollständige Modellmetadaten, Hardware-/VRAM-Erkennung und belastbare Kompatibilitätsbewertung.
-- Vollständige Implementierung aller Premium-UI-Anforderungen wie lange virtuelle Aktivitätslisten, echte Streaming-UI, Ergebnisgalerie, Vorher-Nachher-Vergleich und Push-Benachrichtigungen.
+- Persistente autonome Task-Queue, Continuous Task Execution, Browser-übergreifende Recovery, Heartbeat und Prozess-Recovery.
+- Software-Runner für Python, Blender, Unreal Engine und GitHub-Aktionen; echte Screenshots, Live-Preview und Dateivorschauen dieser Runner.
+- Beliebige GGUF-/Safetensors-Installation, llama.cpp-Runtime und automatische Hardware-/VRAM-Kompatibilitätsprüfung.
+- Teamrollen, gemeinsame Projekte und Multiuser-Leases für parallele Agentenläufe. Firebase speichert derzeit persönliche UID-Workspaces, aber keine gemeinsame Agentenlaufzeit.
+- Exakte providerweite Kosten- und Kontingentdaten. Eine Google-AI-Studio-Projektverknüpfung zu Billing oder externe Key-Nutzung ist für die App nicht auslesbar.
+- Durchgängiges Live-Streaming und lange virtualisierte Aktivitätslisten.
 
-## Manuell einmalig einzurichten
+## Manuelle nächste Schritte
 
-1. **PWA:** [https://rxplxcxd.github.io/agentix/](https://rxplxcxd.github.io/agentix/). Nach einem neuen Deployment die Seite hart neu laden, falls eine ältere Service-Worker-Version sichtbar bleibt.
-2. **Windows-PC für lokale KI:** Node.js 22 installieren und `start-worker.bat` ausführen. Beim ersten Start Worker-Passwort festlegen, die Origin `https://rxplxcxd.github.io` freigeben und den Pairing-Code in **Verbindungen einrichten** in der PWA eingeben.
-3. **Provider:** Provider-Key und exakte Modell-ID direkt im Formular der PWA selbst eingeben. Kostenlose Kontingente vor Bestätigung beim Anbieter prüfen. Den Key niemals in diesen Chat oder in GitHub einfügen.
-4. **Lokales Modell:** Ollama auf dem betreffenden PC installieren und starten. Im Model Hub erst danach eine konkrete Ollama-Modell-ID laden. Verfügbare Größe und Geräteressourcen vorher selbst prüfen.
-5. **Google/Firebase:** In Firebase Google als Auth-Provider aktivieren, `rxplxcxd.github.io` als autorisierte Domain freigeben, Cloud Firestore anlegen und Regeln aus `firestore.rules` veröffentlichen. Realtime Database ist derzeit nicht nötig und wird nicht verwendet.
-6. **Weitere Geräte:** Jedes Gerät braucht seinen eigenen erreichbaren Local Worker, wenn es lokal inferieren oder den Worker verwenden soll. Firebase kann persönliche Workspace-Daten zwischen Anmeldungen synchronisieren; es stellt keinen entfernten Zugriff auf den Windows-PC oder dessen Modellgewichte bereit.
+1. In Google AI Studio das geteilte Gemini-Key widerrufen. Neues Key nur in **KI einrichten** eingeben.
+2. ZIP des Repositorys herunterladen, entpacken, Node.js 22+ installieren und `start-freiraum.bat` doppelklicken.
+3. In der PWA den PC verbinden, lokales Speicherpasswort festlegen und gewünschte Provider-Keys in der Maske eingeben. Das kostenlose Kontingent jedes Modells vor der Free-Only-Bestätigung beim Anbieter prüfen.
+4. Für lokale Modellinferenz mindestens ein Ollama-Modell im Model Hub installieren. Auf diesem PC ist Ollama bereits erreichbar, aber die Modellliste ist leer.
+5. Firebase Auth/Firestore-Regeln nur aktivieren und veröffentlichen, wenn Google-Login und Sync gewünscht sind.
 
-Die Web-App-Konfiguration von Firebase ist öffentliche Client-Konfiguration. Firebase-Datenzugriff wird durch Authentication und Security Rules kontrolliert. Admin-/Service-Account-Keys und Provider-Keys gehören niemals in das Frontend oder GitHub.
+Eine vollständige Bedienungsanleitung steht in [START_HERE.md](START_HERE.md). Die Providergrenzen sind in [PROVIDERS.md](PROVIDERS.md) festgehalten.

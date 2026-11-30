@@ -1,3 +1,3 @@
 @echo off
 setlocal
-powershell.exe -NoLogo -NoExit -ExecutionPolicy Bypass -File "%~dp0start-freiraum.ps1"
+powershell.exe -NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%~dp0start-freiraum.ps1"

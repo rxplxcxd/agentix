@@ -1,38 +1,40 @@
 # Freiraum starten und einrichten (Windows)
 
-## Wichtig: `index.html` nicht direkt öffnen
+## Einmalige Vorbereitung
 
-Der Screenshot mit einer leeren weißen Seite entsteht, wenn `index.html` über `file://` geöffnet wird. Die App benötigt einen Webserver, der TypeScript-Module bereitstellt.
+1. Lade den Projektordner als ZIP aus GitHub herunter und entpacke ihn dauerhaft an einen Ort auf deinem PC.
+2. Installiere **Node.js 22 oder neuer** über die offizielle Webseite: <https://nodejs.org/>. Es ist keine Terminal-Eingabe nötig.
+3. Doppelklicke im entpackten Ordner auf **`start-freiraum.bat`**. Die Datei startet den lokalen PC-Dienst im Hintergrund und öffnet die veröffentlichte PWA: <https://rxplxcxd.github.io/agentix/>.
+4. Öffne **KI einrichten → Diesen PC verbinden**. Lege beim ersten Mal ein Speicherpasswort mit mindestens 12 Zeichen an. Das Passwort bleibt auf diesem PC.
+5. Trage API-Keys ausschließlich in der Provider-Maske der App ein. Für jedes Modell musst du beim Anbieter selbst prüfen, ob der verwendete Tarif wirklich kostenlos ist.
 
-1. Installiere Node.js 22 oder neuer: <https://nodejs.org/>.
-2. Öffne im Explorer den Projektordner `ai agent`.
-3. Doppelklicke auf `start-freiraum.bat`. Beim ersten Start installiert das Skript mit `npm ci` die Abhängigkeiten.
-4. Verwende die Browseradresse `http://127.0.0.1:5173`.
-5. Für Modellzugriff starte in einem zweiten Fenster `start-worker.bat`.
-6. Öffne in der App **Provider**, gib beim Worker-Start die Adresse der Website ein (lokal mit Enter bestätigen) und kopiere danach den angezeigten Pairing-Code in **Worker koppeln**.
-7. Füge den eigenen Provider-Schlüssel im Formular auf derselben Seite ein. Wähle Modell-ID und bestätige „kostenlos“ nur dann, wenn du das aktuelle Tarifmodell direkt beim Anbieter geprüft hast.
+> Wenn Windows meldet, dass Port 4318 bereits belegt ist, läuft möglicherweise noch eine ältere PC-Dienst-Version. Schließe deren Fenster einmalig und doppelklicke erneut auf `start-freiraum.bat`. Node- und Worker-Protokolle liegen in `%LOCALAPPDATA%\FreiraumAgent`.
 
-API-Schlüssel, Worker-Passwort und Pairing-Code niemals an ChatGPT senden und niemals in GitHub einchecken. API-Schlüssel werden über die lokale Worker-Verbindung übertragen, im Worker mit AES-256-GCM verschlüsselt und nur im Arbeitsspeicher des Worker-Prozesses entschlüsselt.
+## Anbieter und Modelle
 
-## GitHub Pages mit dem lokalen Worker
+- **OpenRouter, OpenAI, Groq, DeepSeek, Kimi/Moonshot, Together AI, Cerebras und Hugging Face Inference Providers:** eigener API-Key, Modell-ID und je nach API-Protokoll OpenAI-kompatibler Chat-Endpunkt.
+- **Google AI Studio / Gemini:** eigener Gemini-Adapter und dynamische Modellliste.
+- **Weitere OpenAI-kompatible Anbieter:** in **KI einrichten** „Eigener OpenAI-kompatibler Anbieter“ wählen und Anzeigename, öffentliche HTTPS-API-Basis-URL, Modell-ID und Key eintragen.
+- **Ollama:** muss auf demselben PC installiert und gestartet sein. Öffne **Model Hub → Ollama Store**, suche zum Beispiel Qwen, Llama oder GLM, lade die Modellvarianten, prüfe die vom Ollama-Katalog gemeldete Größe und klicke auf **Installieren**. Die App zeigt den realen Downloadfortschritt und wählt das fertige Modell für den Chat aus. Installierte Modelle kannst du laden und testen, stoppen oder löschen.
 
-GitHub Pages stellt nur das Frontend bereit. Der lokale Worker muss auf deinem PC laufen, wenn du über die veröffentlichte Seite ein Modell verwenden möchtest.
+Die Maske verwendet denselben Ablauf für alle Cloud-Provider. Proprietäre APIs ohne OpenAI-Kompatibilität benötigen einen passenden Adapter. In **Model Hub → Cloud-Modelle** lädst du Modell-IDs vom aktiven Provider; Cloud-Modelle werden beim Anbieter ausgeführt und können nicht durch diese App auf den PC heruntergeladen werden. **Ollama Store** ist der lokale Installationskatalog.
 
-1. Veröffentliche die PWA unter `https://BENUTZER.github.io/REPOSITORY/`.
-2. Beim Start von `start-worker.bat` gib als PWA-Origin **nur** `https://BENUTZER.github.io` ein. Der Repository-Pfad gehört nicht zur Origin.
-3. Kopple die App über **Provider → Worker koppeln**. Der Pairing-Code bleibt für die aktuelle Browser-Sitzung im Sitzungsspeicher.
-4. Die Website kann den Worker nur erreichen, solange dein PC eingeschaltet ist, der Worker läuft und der Browser die Verbindung zu localhost freigibt.
+## FREE_ONLY und Kontingentanzeige
 
-Das erlaubt einem Browser-Tab auf der angegebenen Website den Zugriff auf den lokalen Worker dieses PCs. Gib die Origin nur für deine eigene veröffentlichte PWA frei. Eine andere GitHub-Pages-Website erhält keinen Zugriff.
+Ein Provider bleibt blockiert, bis du in der Maske bestätigst, dass die konkrete Kombination aus Modell und Tarif kostenlos ist. OpenRouter ist zusätzlich auf `:free`-Modelle und `openrouter/free` beschränkt. Die App zählt Modellanfragen und gemeldete Token dieses PC-Dienstes. Wenn ein Provider ein Limit mit HTTP 429 meldet, pausiert die App das betreffende Modell.
 
-## Wo welche Daten hingehören
+Die Anwendung kann kein verbleibendes Kontingent vom Anbieter-Konto abrufen und keine Nutzung außerhalb dieser App sehen. Die Oberfläche zeigt das ausdrücklich als unbekannt und verlinkt für Gemini direkt zu [AI Studio Limits](https://aistudio.google.com/rate-limit). Nach Prüfung kann ein erkannter Limitstatus manuell zurückgesetzt werden. Bei konfiguriertem, aktiviertem und als kostenlos bestätigtem Gemini wird bei Fehlern anderer Modelle automatisch der Gemini-Fallback versucht.
 
-- **Provider-API-Schlüssel:** im Provider-Formular der PWA; verschlüsselt lokal im Worker gespeichert.
-- **Worker-Speicherpasswort:** nur im Worker-Terminal. Es wird nicht an die PWA übermittelt.
-- **Pairing-Code:** Worker-Terminal → PWA unter Provider; nicht weitergeben.
-- **GitHub-Anmeldung für Repository-Veröffentlichung:** lokal über `gh auth login` oder GitHub-Webseite. Kein Token in die PWA oder in diesen Chat einfügen.
-- **Firebase-Webkonfiguration:** Die bereitgestellten Werte sind bereits im GitHub-Actions-Workflow und lokal in `.env.local` gesetzt. Sie werden öffentlich in der Client-App verwendet, enthalten aber keine Admin-Berechtigung. Service-Account-Schlüssel gehören niemals in diese Website.
+## Laufzeit und Geräte
 
-## Modelllimits auf diesem PC
+Der PC muss eingeschaltet und der PC-Dienst muss laufen, solange die App lokale Modelle oder lokale Provider-Keys verwenden soll. **KI einrichten → PC-Dienst stoppen** beendet ihn ohne Terminal. Ein zweites Gerät kann nicht auf `localhost` des PCs zugreifen. GitHub Pages liefert die Benutzeroberfläche aus; es führt keine Modelle, Runner oder stundenlangen Aufgaben im Hintergrund aus.
 
-Der Local Worker meldet CPU und RAM. GPU/VRAM werden aktuell nicht erkannt. Vor einem Modell-Download musst du die Ollama-Modellgröße und den freien Speicher prüfen. Ein lokal installiertes Modell benötigt genügend RAM/VRAM und freien Plattenspeicher. Ein kostenloses Cloud-Kontingent ist vom Anbieter, Modell, Konto und Zeitpunkt abhängig und wird nicht garantiert.
+## Sicherheit
+
+- API-Keys niemals an ChatGPT senden, in GitHub einchecken oder in Screenshots teilen.
+- Provider-Keys werden ausschließlich an den lokalen PC-Dienst übertragen und dort mit AES-256-GCM verschlüsselt. Der Entschlüsselungsschlüssel bleibt im Arbeitsspeicher des PC-Dienstes.
+- Der PC-Dienst lauscht nur auf `127.0.0.1`; er ist nicht direkt im Internet erreichbar. Die PWA-Origin wird geprüft; Verbindung und Tresorfreigabe erfolgen über die App.
+- Eigene Anbieter müssen über eine öffentliche HTTPS-Adresse erreichbar sein. Der Worker blockiert lokale/private Zielnetze und Redirects.
+- Das Gemini-Key, das bereits in Chat und Screenshot gepostet wurde, gilt als kompromittiert: widerrufe es in AI Studio und speichere nur ein neu erzeugtes Key in der App.
+
+Mehr zum Implementierungs- und Prüfstatus: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), [PROVIDERS.md](PROVIDERS.md), [REQUIREMENTS.md](REQUIREMENTS.md).
