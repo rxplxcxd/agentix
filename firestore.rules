@@ -1,0 +1,152 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Prototype model used by the current client:
+    // users/{uid}/projects/{projectId}
+    //   { id, name, description, documents: [{id,name,content,updatedAt}], createdAt, updatedAt }
+    // users/{uid}/chats/{chatId}
+    //   { id, title, projectId, messages: [{id,role,text,createdAt}], archived, createdAt, updatedAt }
+    // users/{uid}/tasks/{taskId}
+    //   { id, title, prompt, projectId, chatId, providerId, model, status,
+    //     journal, checkpoints, history, pendingTools, toolIndex, createdAt,
+    //     updatedAt, error?, result? }
+    // users/{uid}/settings/main
+    //   { settings: { providerId, model }, updatedAt }
+    // Every document is private to its path UID. The application has no shared
+    // projects/roles yet. These rules must be reviewed and tested before launch.
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function hasExactKeys(data, required, allowed) {
+      return data is map
+        && data.keys().hasAll(required)
+        && data.keys().hasOnly(allowed);
+    }
+
+    function validText(data, field, minLength, maxLength) {
+      return data[field] is string
+        && data[field].size() >= minLength
+        && data[field].size() <= maxLength;
+    }
+
+    function validOptionalText(data, field, maxLength) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() <= maxLength);
+    }
+
+    function validOptionalId(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= 128);
+    }
+
+    function validDateString(data, field) {
+      return data[field] is string && data[field].size() <= 40;
+    }
+
+    function validList(data, field, maxLength) {
+      return data[field] is list && data[field].size() <= maxLength;
+    }
+
+    function validProject(data, documentId) {
+      return hasExactKeys(
+          data,
+          ['id', 'name', 'description', 'documents', 'createdAt', 'updatedAt'],
+          ['id', 'name', 'description', 'documents', 'createdAt', 'updatedAt'])
+        && data.id == documentId
+        && validText(data, 'id', 1, 128)
+        && validText(data, 'name', 1, 160)
+        && validText(data, 'description', 0, 20000)
+        && validList(data, 'documents', 100)
+        && validDateString(data, 'createdAt')
+        && validDateString(data, 'updatedAt');
+    }
+
+    function validChat(data, documentId) {
+      return hasExactKeys(
+          data,
+          ['id', 'title', 'projectId', 'messages', 'archived', 'createdAt', 'updatedAt'],
+          ['id', 'title', 'projectId', 'messages', 'archived', 'createdAt', 'updatedAt'])
+        && data.id == documentId
+        && validText(data, 'id', 1, 128)
+        && validText(data, 'title', 0, 240)
+        && validOptionalId(data, 'projectId')
+        && validList(data, 'messages', 300)
+        && data.archived is bool
+        && validDateString(data, 'createdAt')
+        && validDateString(data, 'updatedAt');
+    }
+
+    function validTask(data, documentId) {
+      return hasExactKeys(
+          data,
+          ['id', 'title', 'prompt', 'projectId', 'chatId', 'providerId', 'model', 'status',
+           'journal', 'checkpoints', 'history', 'pendingTools', 'toolIndex', 'createdAt', 'updatedAt'],
+          ['id', 'title', 'prompt', 'projectId', 'chatId', 'providerId', 'model', 'status',
+           'journal', 'checkpoints', 'history', 'pendingTools', 'toolIndex', 'createdAt', 'updatedAt', 'error', 'result'])
+        && data.id == documentId
+        && validText(data, 'id', 1, 128)
+        && validText(data, 'title', 0, 240)
+        && validText(data, 'prompt', 0, 100000)
+        && validOptionalId(data, 'projectId')
+        && validOptionalId(data, 'chatId')
+        && validText(data, 'providerId', 0, 80)
+        && validText(data, 'model', 0, 180)
+        && data.status in ['pending', 'running', 'waiting', 'paused', 'failed', 'completed', 'cancelled']
+        && validList(data, 'journal', 500)
+        && data.checkpoints is int
+        && data.checkpoints >= 0
+        && data.checkpoints <= 1000000
+        && validList(data, 'history', 120)
+        && validList(data, 'pendingTools', 50)
+        && data.toolIndex is int
+        && data.toolIndex >= 0
+        && data.toolIndex <= 10000
+        && validDateString(data, 'createdAt')
+        && validDateString(data, 'updatedAt')
+        && validOptionalText(data, 'error', 10000)
+        && validOptionalText(data, 'result', 100000);
+    }
+
+    function validSettings(data) {
+      return hasExactKeys(data, ['providerId', 'model'], ['providerId', 'model'])
+        && validText(data, 'providerId', 0, 80)
+        && validText(data, 'model', 0, 180);
+    }
+
+    match /users/{userId}/{collectionName}/{documentId} {
+      function isKnownDocumentPath() {
+        return collectionName in ['projects', 'chats', 'tasks']
+          || (collectionName == 'settings' && documentId == 'main');
+      }
+
+      function isValidDocument(data) {
+        return (collectionName == 'projects' && validProject(data, documentId))
+          || (collectionName == 'chats' && validChat(data, documentId))
+          || (collectionName == 'tasks' && validTask(data, documentId))
+          || (collectionName == 'settings'
+              && documentId == 'main'
+              && hasExactKeys(data, ['settings', 'updatedAt'], ['settings', 'updatedAt'])
+              && validSettings(data.settings)
+              && validDateString(data, 'updatedAt'));
+      }
+
+      allow read: if isOwner(userId) && isKnownDocumentPath();
+      allow create: if isOwner(userId) && isKnownDocumentPath() && isValidDocument(request.resource.data);
+      allow update: if isOwner(userId)
+        && isKnownDocumentPath()
+        && isValidDocument(request.resource.data)
+        && ((collectionName == 'settings' && documentId == 'main')
+          || (collectionName in ['projects', 'chats', 'tasks']
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.createdAt == resource.data.createdAt));
+      allow delete: if isOwner(userId) && isKnownDocumentPath();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

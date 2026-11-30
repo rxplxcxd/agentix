@@ -1,0 +1,46 @@
+name: Deploy PWA to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build app
+        run: npm run build -- --base="/${{ github.event.repository.name }}/"
+        env:
+          VITE_FIREBASE_API_KEY: "AIzaSyABCcgBMZHPR4vNvUMz5ylGwJ2c_8tHtiI"
+          VITE_FIREBASE_AUTH_DOMAIN: "my-own-ai-agent-e5c05.firebaseapp.com"
+          VITE_FIREBASE_PROJECT_ID: "my-own-ai-agent-e5c05"
+          VITE_FIREBASE_APP_ID: "1:1037392776422:web:3f701efa788dabd4c33f27a"
+          VITE_FIREBASE_MESSAGING_SENDER_ID: "1037392776422"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
