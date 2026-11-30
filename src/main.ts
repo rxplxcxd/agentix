@@ -140,13 +140,40 @@ function renderChat() {
   const empty = !messages.length;
   return `<section class="chat-page ${empty ? 'is-empty' : ''}">
     <div class="chat-toolbar"><div class="chat-context"><span class="context-spark">✳</span><select id="chat-project" aria-label="Projektkontext">${projectOptions}</select></div><div class="chat-tools"><select id="chat-provider" aria-label="KI-Provider">${providerOptions}</select>${modelChooser}<button class="mode-toggle ${agentMode ? 'enabled' : ''}" data-action="toggle-agent"><span class="toggle-indicator"></span> Agent</button>${chat ? `<button class="icon-button" title="Weitere Optionen" data-action="chat-menu">···</button>` : ''}</div></div>
-    ${empty ? `<div class="welcome"><div class="welcome-orb">✳</div><span class="eyebrow">DEIN PRIVATER ARBEITSPLATZ</span><h1>Was möchtest du <em>angehen?</em></h1><p>Frag etwas, entwickle ein Projekt oder lass einen begrenzten Agentenlauf starten.</p>${(!workerPaired() || !providerChoices().length) ? `<article class="notice-card setup-callout"><div class="notice-icon">⌘</div><div><strong>Einrichtung noch nicht abgeschlossen</strong><p>Verbinde den lokalen Worker und trage deinen Provider-Schlüssel selbst ein. Er gehört nicht in den Chat.</p><button class="secondary-button" data-page="providers">Einrichtung öffnen</button></div></article>` : ''}<div class="suggestion-grid"><button data-prompt="Hilf mir, eine Idee in konkrete nächste Schritte zu übersetzen."><span>⌁</span><strong>Eine Idee sortieren</strong><small>Erstelle einen klaren, machbaren Plan.</small></button><button data-prompt="Lege ein Projekt für mein nächstes Vorhaben an. Frage nach dem Namen, falls du ihn nicht kennst."><span>◇</span><strong>Ein Projekt beginnen</strong><small>Struktur und Ziele festhalten.</small></button><button data-action="go-tasks"><span>☷</span><strong>Aufgaben ansehen</strong><small>Fortschritt und Checkpoints prüfen.</small></button></div></div>` : `<div class="chat-workspace"><div class="message-scroll" id="message-scroll">${messages.map(renderMessage).join('')}${busy ? `<div class="message assistant"><div class="message-avatar">✳</div><div class="message-body"><div class="message-author">Freiraum <span>arbeitet</span></div><div class="typing-indicator"><i></i><i></i><i></i></div>${activityText ? `<div class="activity-line">${esc(activityText)}</div>` : ''}</div></div>` : ''}</div>${linkedTask ? renderAgentPanel(linkedTask) : ''}</div>`}
+    ${empty ? `<div class="welcome"><div class="welcome-orb">✳</div><span class="eyebrow">DEIN PRIVATER ARBEITSPLATZ</span><h1>Was möchtest du <em>angehen?</em></h1><p>Frag etwas, entwickle ein Projekt oder lass einen begrenzten Agentenlauf starten.</p>${(!workerPaired() || !providerChoices().length) ? `<article class="notice-card setup-callout"><div class="notice-icon">⌘</div><div><strong>Einrichtung noch nicht abgeschlossen</strong><p>Verbinde den lokalen Worker und trage deinen Provider-Schlüssel selbst ein. Er gehört nicht in den Chat.</p><button class="secondary-button" data-page="providers">Einrichtung öffnen</button></div></article>` : ''}<div class="suggestion-grid"><button data-prompt="Hilf mir, eine Idee in konkrete nächste Schritte zu übersetzen."><span>⌁</span><strong>Eine Idee sortieren</strong><small>Erstelle einen klaren, machbaren Plan.</small></button><button data-prompt="Lege ein Projekt für mein nächstes Vorhaben an. Frage nach dem Namen, falls du ihn nicht kennst."><span>◇</span><strong>Ein Projekt beginnen</strong><small>Struktur und Ziele festhalten.</small></button><button data-action="go-tasks"><span>☷</span><strong>Aufgaben ansehen</strong><small>Fortschritt und Checkpoints prüfen.</small></button></div></div>` : `<div class="chat-workspace"><div class="message-scroll" id="message-scroll">${messages.map(renderMessage).join('')}${busy ? `<div class="agent-live-card" role="status" aria-live="polite"><span class="agent-live-indicator" aria-hidden="true"></span><div class="agent-live-copy"><strong>${esc(activityText || 'Anfrage wird verarbeitet')}</strong><small>${esc(chosenProvider()?.label ?? 'Lokale Ausführung')} · ${esc(getWorkspace().settings.model || 'Modell wird ausgewählt')}${agentMode ? ' · Agentenlauf' : ''}</small></div></div>` : ''}</div>${linkedTask ? renderAgentPanel(linkedTask) : ''}</div>`}
     <div class="composer-wrap"><form class="composer" id="chat-form"><textarea id="composer-input" rows="1" placeholder="Schreib eine Nachricht…" aria-label="Nachricht" ${busy ? 'disabled' : ''}></textarea><div class="composer-bottom"><div class="composer-meta"><span class="composer-privacy">⌑ Deine Daten bleiben bei dir</span><span class="composer-mode ${agentMode ? 'agent-on' : ''}">${agentMode ? 'Agentenlauf' : 'Gespräch'}</span></div><button class="send-button" type="submit" ${busy ? 'disabled' : ''} aria-label="Senden">${busy ? '…' : '↑'}</button></div></form><p class="disclaimer">KI kann Fehler machen. Schreibaktionen des Agenten brauchen deine Freigabe.</p></div>
   </section>`;
 }
 
 function renderMessage(message: Message) {
-  return `<article class="message ${message.role}"><div class="message-avatar">${message.role === 'assistant' ? '✳' : 'Du'}</div><div class="message-body"><div class="message-author">${message.role === 'assistant' ? 'Freiraum' : 'Du'}<time>${new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(new Date(message.createdAt))}</time></div><div class="message-content">${markdown(message.text)}</div>${message.role === 'assistant' ? `<button class="copy-message" data-action="copy-message" data-id="${esc(message.id)}">Kopieren</button>` : ''}</div></article>`;
+  return `<article class="message ${message.role}" data-message-id="${esc(message.id)}"><div class="message-avatar">${message.role === 'assistant' ? '✳' : 'Du'}</div><div class="message-body"><div class="message-author">${message.role === 'assistant' ? 'Freiraum' : 'Du'}<time>${new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(new Date(message.createdAt))}</time></div><div class="message-content">${markdown(message.text)}</div>${message.role === 'assistant' ? `<button class="copy-message" data-action="copy-message" data-id="${esc(message.id)}">Kopieren</button>` : ''}</div></article>`;
+}
+
+function revealMessageWords(messageId: string): Promise<void> {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  const content = appRoot.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"] .message-content`);
+  if (!content) return Promise.resolve();
+  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+  const words: HTMLElement[] = [];
+  for (const textNode of textNodes) {
+    const pieces = textNode.nodeValue?.match(/\s+|[^\s]+/g) ?? [];
+    if (!pieces.some((piece) => /[^\s]/.test(piece))) continue;
+    const fragment = document.createDocumentFragment();
+    for (const piece of pieces) {
+      if (/^\s+$/.test(piece)) { fragment.append(document.createTextNode(piece)); continue; }
+      const word = document.createElement('span');
+      word.className = 'reveal-word'; word.textContent = piece; fragment.append(word); words.push(word);
+    }
+    textNode.replaceWith(fragment);
+  }
+  if (!words.length) return Promise.resolve();
+  const delay = Math.min(24, Math.max(5, 3000 / words.length));
+  words.forEach((word, index) => { word.style.animationDelay = `${Math.round(index * delay)}ms`; });
+  const scroll = document.querySelector<HTMLDivElement>('#message-scroll');
+  scroll?.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' });
+  return new Promise((resolve) => window.setTimeout(resolve, Math.min(3600, words.length * delay + 260)));
 }
 
 function renderProjects() {
@@ -472,7 +499,7 @@ async function sendMessage(text: string) {
   const provider = chosenProvider();
   if (!provider) { toast('Wähle oder konfiguriere einen kostenlosen Provider.'); page = 'providers'; render(); return; }
   if (!getWorkspace().settings.model) { toast('Wähle zuerst ein Modell aus.'); page = provider.id === 'ollama' ? 'hub' : 'providers'; render(); return; }
-  busy = true; activityText = 'Verbindung wird vorbereitet…'; render();
+  busy = true; activityText = `Anfrage an ${provider.label} wird gesendet`; render();
   if (agentMode) await sendAgent(chat, prompt);
   else await sendRegular(chat);
   busy = false; activityText = ''; render();
@@ -481,10 +508,14 @@ async function sendMessage(text: string) {
 async function sendRegular(chat: Chat) {
   try {
     const history = chat.messages.slice(-20).map((message) => ({ role: message.role, content: message.text }));
+    activityText = `Warte auf Antwort von ${chosenProvider()?.label ?? 'deinem Modell'}…`; render();
     const result = await chatWithModel({ providerId: getWorkspace().settings.providerId, model: getWorkspace().settings.model, history });
     if (!result.text) throw new Error('Das Modell hat keine Textantwort geliefert.');
     const answer = result.fallbackNotice ? `${result.text}\n\n*${result.fallbackNotice}*` : result.text;
-    updateChat(chat, makeMessage('assistant', answer)); await saveWorkspace();
+    const message = makeMessage('assistant', answer);
+    updateChat(chat, message); await saveWorkspace();
+    activityText = 'Antwort empfangen · wird eingeblendet'; render();
+    await revealMessageWords(message.id);
     try { modelUsage = (await getModelUsage()).models; } catch { /* Usage remains unavailable while the local worker is offline. */ }
   } catch (error) { try { modelUsage = (await getModelUsage()).models; } catch { /* The usage service is unavailable while the worker is offline. */ } updateChat(chat, makeMessage('assistant', `Die Anfrage konnte nicht abgeschlossen werden.\n\n${error instanceof Error ? error.message : 'Unbekannter Fehler'}`)); await saveWorkspace(); }
 }
@@ -499,6 +530,7 @@ async function executeTask(task: Task, chat?: Chat) {
   task.providerId ||= getWorkspace().settings.providerId;
   task.model ||= getWorkspace().settings.model;
   const target = chat ?? getWorkspace().chats.find((item) => item.id === task.chatId);
+  let resultMessageId: string | null = null;
   busy = true; activityText = 'Agentenlauf wird gestartet…'; render();
   await runAgentTask(task.id, task.providerId, task.model, {
     activity: (text) => { activityText = text; render(); },
@@ -506,13 +538,14 @@ async function executeTask(task: Task, chat?: Chat) {
       const summary = Object.entries(call.args).map(([key, value]) => `${key}: ${typeof value === 'string' ? value.slice(0, 220) : JSON.stringify(value)}`).join('\n');
       return await approvalPrompt(call.name, summary);
     },
-    final: (text) => { if (target) updateChat(target, makeMessage('assistant', text)); void saveWorkspace(); },
+    final: (text) => { if (target) { const message = makeMessage('assistant', text); updateChat(target, message); resultMessageId = message.id; } void saveWorkspace(); },
   });
   try { modelUsage = (await getModelUsage()).models; } catch { /* Keep the last verified usage snapshot. */ }
   if (target && task.status !== 'completed') {
     const updated = getWorkspace().tasks.find((item) => item.id === task.id)!;
-    if (updated.status === 'paused' && updated.error) updateChat(target, makeMessage('assistant', `Der Agent hat an einem sicheren Checkpoint pausiert: ${updated.error}\n\nÖffne die Aufgabe, um sie nach Behebung der Ursache fortzusetzen.`));
+    if (updated.status === 'paused' && updated.error) { const message = makeMessage('assistant', `Der Agent hat an einem sicheren Checkpoint pausiert: ${updated.error}\n\nÖffne die Aufgabe, um sie nach Behebung der Ursache fortzusetzen.`); updateChat(target, message); resultMessageId = message.id; }
   }
+  if (resultMessageId) { activityText = task.status === 'completed' ? 'Aufgabe abgeschlossen · Ergebnis wird eingeblendet' : 'Checkpoint gespeichert · Status wird eingeblendet'; await saveWorkspace(); render(); await revealMessageWords(resultMessageId); }
   busy = false; activityText = ''; await saveWorkspace(); render();
 }
 function toolTitle(name: string) { return ({ create_project: 'ein Projekt erstellen', update_project: 'ein Projekt bearbeiten', create_task: 'eine Aufgabe anlegen', write_project_note: 'eine Projektnotiz schreiben' } as Record<string, string>)[name] ?? name; }
@@ -608,6 +641,12 @@ void start();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (getTheme() === 'system') setTheme('system'); });
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined));
+  window.addEventListener('load', () => {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    if (hadController) navigator.serviceWorker.addEventListener('controllerchange', () => toast('Freiraum wurde aktualisiert. Lade die Seite neu, um die neue Version zu verwenden.'), { once: true });
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((registration) => {
+      void registration.update().catch(() => undefined);
+    }).catch(() => undefined);
+  });
 }
 

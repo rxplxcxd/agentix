@@ -109,8 +109,8 @@ h1, h2, h3, p { margin-top: 0; }
 .is-empty .composer-wrap { margin-bottom: 18px; }
 .composer { border: 1px solid #e3e5dd; border-radius: 14px; background: #fffefa; box-shadow: 0 5px 19px rgba(37,52,40,.045); overflow: hidden; transition: border-color .18s, box-shadow .18s; }
 .composer:focus-within { border-color: #b8c9b5; box-shadow: 0 6px 21px rgba(47,70,52,.08); }
-.composer textarea { border: 0; outline: 0; resize: none; display: block; width: 100%; min-height: 54px; max-height: 180px; padding: 16px 17px 7px; color: #334138; background: transparent; font-size: 13px; line-height: 1.55; }
-.composer textarea::placeholder { color: #a5aaa1; }
+.composer textarea { border: 0; outline: 0; resize: none; display: block; width: 100%; min-height: 54px; max-height: 180px; padding: 16px 17px 7px; color: #26352c; caret-color: #557b5a; background: transparent; font: 400 15px/1.6 Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+.composer textarea::placeholder { color: #8a9389; opacity: 1; }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; padding: 5px 9px 9px 15px; }
 .composer-meta { display: flex; align-items: center; gap: 12px; }
 .composer-privacy, .composer-mode { font-size: 9px; color: #9da39b; }
@@ -136,9 +136,13 @@ h1, h2, h3, p { margin-top: 0; }
 .message-content pre code { background: none; padding: 0; color: inherit; }
 .copy-message { opacity: 0; border: 0; background: transparent; color: #90988e; padding: 4px 0; font-size: 9px; }
 .message:hover .copy-message, .copy-message:focus { opacity: 1; }
-.typing-indicator { display: flex; gap: 4px; margin: 12px 0 8px; }
-.typing-indicator i { width: 5px; height: 5px; border-radius: 50%; background: #91a28d; animation: pulse 1s infinite alternate; }
-.typing-indicator i:nth-child(2) { animation-delay: .2s; }.typing-indicator i:nth-child(3) { animation-delay: .4s; }
+.agent-live-card { display: flex; align-items: center; gap: 12px; max-width: max-content; margin: 7px 0 22px 40px; padding: 12px 15px; border: 1px solid #e5e9e1; border-radius: 14px; background: rgba(255,255,252,.72); animation: appear .24s ease-out; }
+.agent-live-indicator { width: 23px; height: 23px; flex: 0 0 23px; display: grid; place-items: center; border-radius: 50%; background: #edf2eb; }
+.agent-live-indicator::after { content: ''; width: 11px; height: 11px; border: 1.5px solid #c8d5c5; border-top-color: #648566; border-radius: 50%; animation: spin .9s linear infinite; }
+.agent-live-copy { display: grid; gap: 3px; }
+.agent-live-copy strong { color: #405245; font: 500 12px/1.45 Inter, system-ui, sans-serif; }
+.agent-live-copy small { color: #858f84; font: 400 10px/1.45 Inter, system-ui, sans-serif; }
+.reveal-word { display: inline-block; opacity: 0; transform: translateY(3px); animation: word-arrive .22s cubic-bezier(.2,.7,.25,1) forwards; }
 .activity-line { font-size: 10px; color: #8a9688; }
 
 .content-narrow { width: min(930px, calc(100% - 64px)); margin: 0 auto; padding: 47px 0 76px; animation: appear .25s ease-out; }
@@ -331,6 +335,12 @@ html[data-theme="dark"] .secondary-button, html[data-theme="dark"] .small-button
 html[data-theme="dark"] .message-content, html[data-theme="dark"] .task-main > p, html[data-theme="dark"] .project-card > p { color: #c0c9be; }
 html[data-theme="dark"] .message-content strong { color: #d8e6d5; } html[data-theme="dark"] .message-content code { background: #303b31; color: #dce6d9; }
 html[data-theme="dark"] .message-content pre { background: #111813; }
+html[data-theme="dark"] .composer textarea { color: #f0f4ef; caret-color: #b7d0b4; }
+html[data-theme="dark"] .composer textarea::placeholder { color: #9ca89d; }
+html[data-theme="dark"] .agent-live-card { background: #202a22; border-color: #364338; }
+html[data-theme="dark"] .agent-live-indicator { background: #2b3a2e; }
+html[data-theme="dark"] .agent-live-copy strong { color: #d7e3d5; }
+html[data-theme="dark"] .agent-live-copy small { color: #9eaa9d; }
 html[data-theme="dark"] .task-filter, html[data-theme="dark"] .list-row, html[data-theme="dark"] .provider-details, html[data-theme="dark"] .provider-head, html[data-theme="dark"] .settings-title, html[data-theme="dark"] .project-card-foot { border-color: #303a32; }
 html[data-theme="dark"] .agent-current, html[data-theme="dark"] .approval-dialog pre { background: #26332a; color: #bfcebc; }
 html[data-theme="dark"] .approval-overlay { background: rgba(4,9,5,.68); }
@@ -342,6 +352,7 @@ html[data-theme="dark"] .task-status, html[data-theme="dark"] .message-content, 
 
 @keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes pulse { to { opacity: .35; transform: scale(.84); } }
+@keyframes word-arrive { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (max-width: 900px) {
   .sidebar { width: 230px; flex-basis: 230px; }

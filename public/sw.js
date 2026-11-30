@@ -1,4 +1,4 @@
-const CACHE = 'freiraum-shell-v2-playfair';
+const CACHE = 'freiraum-shell-v3-chat-experience';
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([
     './',
