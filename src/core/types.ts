@@ -127,6 +127,8 @@ export interface Run {
   preferredModel: string | null;
   control: RunControl;
   lease: Lease | null;
+  /** Lease eines Workers, der sich nicht abgemeldet hat (Absturz/Abbruch), zur Anzeige bei der Wiederaufnahme. */
+  lastLostLease?: { workerId: string; expiresAt: string; heartbeatAt: string } | null;
   waitingReason: string | null;
   nextWakeAt: string | null;
   pendingApproval: { callId: string; tool: string; args: Record<string, unknown>; reason: string; requestedAt: string; agentId: string } | null;

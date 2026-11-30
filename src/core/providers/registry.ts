@@ -173,7 +173,7 @@ export const CUSTOM_TEMPLATE: ProviderTemplate = {
 };
 
 export function providerTemplate(id: string): ProviderTemplate | null {
-  return PROVIDER_TEMPLATES.find((item) => item.id === id) ?? (id.startsWith('custom_') ? CUSTOM_TEMPLATE : null);
+  return PROVIDER_TEMPLATES.find((item) => item.id === id) ?? (id === 'custom' || id.startsWith('custom_') ? CUSTOM_TEMPLATE : null);
 }
 
 /** Kostenklasse eines konkreten Modells. */

@@ -44,6 +44,7 @@ export function evaluateCost(policy: CostPolicy, provider: Pick<ProviderConfig, 
 /** Ein automatischer Ersatz darf nie kostenpflichtig sein, solange automaticPaidFallback=false. */
 export function fallbackAllowed(policy: CostPolicy, decision: CostDecision) {
   if (!decision.allowed) return false;
-  if (decision.costClass === 'paid' || decision.costClass === 'unknown') return policy.automaticPaidFallback && !isZeroCost(policy);
+  // Kostenpflichtige Modelle nie automatisch; vom Nutzer als kostenlos bestätigte Endpunkte (unknown → bestätigt) sind erlaubt.
+  if (decision.costClass === 'paid') return policy.automaticPaidFallback && !isZeroCost(policy);
   return true;
 }

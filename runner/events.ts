@@ -1,0 +1,86 @@
+import type { AgentEvent, EventKind } from '../src/core/types';
+import { makeId } from '../src/core/util';
+import type { Repo } from './repo';
+import type { Write } from './store/docstore';
+
+export type EventInput = Partial<AgentEvent> & { kind: EventKind; title: string };
+
+/**
+ * Gebündeltes Ereignisprotokoll: Ereignisse werden gesammelt und in einem Firestore-Write pro Flush gespeichert.
+ * Wichtige Ereignisse (Status, Fehler, Freigaben) werden sofort geschrieben.
+ */
+export class EventBus {
+  private buffer: AgentEvent[] = [];
+  private seq = 0;
+  private batchSeq = 0;
+  private timer: NodeJS.Timeout | null = null;
+  private flushing: Promise<void> = Promise.resolve();
+  private lastFlush = 0;
+  private statsDelta: Record<string, number> = {};
+  private lastActivity: string | null = null;
+  intervalMs: number;
+  listeners = new Set<(event: AgentEvent) => void>();
+
+  constructor(private repo: Repo, private runId: string, options: { intervalMs?: number } = {}) {
+    this.intervalMs = options.intervalMs ?? 3000;
+  }
+
+  async init() {
+    const last = await this.repo.lastEventBatch(this.runId);
+    this.seq = last?.lastSeq ?? 0;
+    this.batchSeq = last?.seq ?? 0;
+  }
+
+  emit(input: EventInput): AgentEvent {
+    this.seq += 1;
+    const event: AgentEvent = {
+      id: makeId('ev'), seq: this.seq, runId: this.runId, at: new Date().toISOString(), agentId: input.agentId ?? 'main', taskId: input.taskId ?? null,
+      kind: input.kind, tool: input.tool ?? null, status: input.status ?? 'info', title: input.title.slice(0, 500), detail: input.detail ? input.detail.slice(0, 6000) : null,
+      durationMs: input.durationMs ?? null, callId: input.callId ?? null, file: input.file ? { ...input.file, diff: input.file.diff?.slice(0, 20_000) } : null, data: input.data ?? null,
+    };
+    this.buffer.push(event);
+    this.statsDelta['stats.events'] = (this.statsDelta['stats.events'] ?? 0) + 1;
+    if (event.kind === 'tool' && event.status !== 'started') this.statsDelta['stats.toolCalls'] = (this.statsDelta['stats.toolCalls'] ?? 0) + 1;
+    if (event.kind === 'file' && event.file?.op === 'read') this.statsDelta['stats.filesRead'] = (this.statsDelta['stats.filesRead'] ?? 0) + 1;
+    if (event.kind === 'file' && ['create', 'modify', 'delete', 'move', 'copy', 'extract', 'download', 'save'].includes(event.file?.op ?? '')) this.statsDelta['stats.filesChanged'] = (this.statsDelta['stats.filesChanged'] ?? 0) + 1;
+    if (event.kind === 'status' || event.kind === 'message') this.lastActivity = event.title;
+    for (const listener of this.listeners) listener(event);
+    const urgent = ['status', 'error', 'approval', 'checkpoint', 'subagent', 'worker', 'message'].includes(event.kind);
+    this.schedule(urgent ? 600 : this.intervalMs);
+    return event;
+  }
+
+  private schedule(delay: number) {
+    if (this.timer) {
+      if (delay >= this.intervalMs) return;
+      clearTimeout(this.timer);
+    }
+    const wait = Math.max(0, Math.max(delay, 1000 - (Date.now() - this.lastFlush)));
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, wait);
+  }
+
+  /** Schreibt gepufferte Ereignisse (und optional weitere Writes atomar mit). */
+  flush(extra: Write[] = []): Promise<void> {
+    this.flushing = this.flushing.then(async () => {
+      if (!this.buffer.length && !extra.length) return;
+      const events = this.buffer.splice(0, this.buffer.length);
+      const writes: Write[] = [...extra];
+      if (events.length) {
+        this.batchSeq += 1;
+        writes.push(this.repo.eventBatchWrite(this.runId, this.batchSeq, events));
+        const increments = this.statsDelta; this.statsDelta = {};
+        writes.push({ type: 'update', path: this.repo.path('runs', this.runId), data: { updatedAt: new Date().toISOString(), ...(this.lastActivity ? { currentActivity: this.lastActivity } : {}) }, increments });
+      }
+      try { await this.repo.store.commit(writes); this.lastFlush = Date.now(); }
+      catch (error) {
+        // Ereignisse nicht verlieren: zurück in den Puffer und später erneut versuchen.
+        this.buffer.unshift(...events); if (events.length) this.batchSeq -= 1;
+        process.stderr.write(`[agentix] Ereignisse konnten nicht gespeichert werden: ${(error as Error).message}\n`);
+        this.schedule(this.intervalMs * 2);
+      }
+    });
+    return this.flushing;
+  }
+
+  async close() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } await this.flush(); }
+}

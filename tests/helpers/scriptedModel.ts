@@ -1,0 +1,104 @@
+/**
+ * TEST-DOPPELGÄNGER: deterministischer, OpenAI-kompatibler Modellserver für automatisierte Tests.
+ * Er entscheidet zustandslos anhand der übergebenen Nachrichten, damit auch ein neu gestarteter Worker
+ * (nach einem harten Abbruch) korrekt weiterarbeiten kann. Wird ausschließlich in Tests verwendet.
+ */
+import { createServer, type Server } from 'node:http';
+
+type Msg = { role: string; content: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>; tool_call_id?: string };
+export interface ScriptedCall { name: string; args: Record<string, unknown> }
+export type Script = (messages: Msg[], meta: { system: string; model: string }) => { text?: string; calls?: ScriptedCall[]; httpStatus?: number; retryAfterSec?: number };
+
+export async function startScriptedModel(script: Script, options: { delayMs?: number; models?: string[] } = {}) {
+  const requests: Array<{ at: number; messages: Msg[]; model: string; tools: string[] }> = [];
+  let counter = 0;
+  const server: Server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    if (req.url?.endsWith('/models')) { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: (options.models ?? ['scripted-1']).map((id) => ({ id, name: id === 'scripted-1' ? 'Scripted Test Model' : id, context_length: 64000, supported_parameters: ['tools'] })) })); return; }
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    const messages: Msg[] = body.messages ?? [];
+    requests.push({ at: Date.now(), messages, model: String(body.model ?? ''), tools: (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name) });
+    if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+    let decision: ReturnType<Script>;
+    try { decision = script(messages, { system: String(messages.find((message) => message.role === 'system')?.content ?? ''), model: String(body.model ?? '') }); }
+    catch (error) { res.writeHead(500).end(JSON.stringify({ error: { message: String(error) } })); return; }
+    counter += 1;
+    if (decision.httpStatus) { res.writeHead(decision.httpStatus, { 'Content-Type': 'application/json', ...(decision.retryAfterSec ? { 'retry-after': String(decision.retryAfterSec) } : {}) }).end(JSON.stringify({ error: { message: decision.httpStatus === 429 ? 'Rate limit exceeded' : 'error' } })); return; }
+    const toolCalls = (decision.calls ?? []).map((call, index) => ({ id: `call_${counter}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'x-ratelimit-limit-requests': '1000', 'x-ratelimit-remaining-requests': String(Math.max(0, 1000 - counter)), 'x-ratelimit-reset-requests': '20h' });
+    res.end(JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, finish_reason: toolCalls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: decision.text ?? '', ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }], usage: { prompt_tokens: JSON.stringify(messages).length >> 2, completion_tokens: 40, total_tokens: (JSON.stringify(messages).length >> 2) + 40 } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  return { url: `http://127.0.0.1:${port}/v1`, requests, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+/** Hilfen zum Auswerten des Verlaufs. */
+export function toolResults(messages: Msg[]) {
+  const calls = new Map<string, ScriptedCall>();
+  for (const message of messages) for (const call of message.tool_calls ?? []) calls.set(call.id, { name: call.function.name, args: JSON.parse(call.function.arguments || '{}') });
+  return messages.filter((message) => message.role === 'tool').map((message) => ({ call: calls.get(message.tool_call_id ?? ''), content: String(message.content ?? '') }));
+}
+
+/**
+ * Standard-Skript für den Hauptagenten: plant drei Aufgaben und arbeitet sie mit echten Werkzeugen ab
+ * (Datei schreiben, Python über einen eigenständigen Testing-Subagent, Archiv erstellen und prüfen, Commit).
+ */
+export const PLAN = [
+  { title: 'Notiz schreiben', work: { name: 'write_file', args: { path: 'notes/plan.md', content: '# Plan\n\n- Schritt 1\n- Schritt 2\n' } } },
+  { title: 'Python-Auswertung', work: { name: 'spawn_subagent', args: { role: 'testing', instructions: 'Führe die Python-Auswertung aus und schreibe result.txt.', files: ['result.txt', 'chart.png'] } } },
+  { title: 'Archiv bauen', work: { name: 'archive_create', args: { output: 'out/bundle.zip', paths: ['notes', 'result.txt'] } } },
+] as const;
+
+const PNG_SCRIPT = [
+  'import zlib, struct',
+  'w, h = 32, 16',
+  "raw = b''.join(b'\\x00' + b''.join(bytes([x * 8 % 256, (x * 3 + y * 9) % 256, 200]) for x in range(w)) for y in range(h))",
+  "def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)",
+  "png = b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')",
+  "open('chart.png', 'wb').write(png)",
+  "values = [3, 5, 8]",
+  "open('result.txt', 'w').write(f'summe={sum(values)}\\n')",
+  "print('Auswertung fertig', sum(values))",
+].join('\n');
+
+export const mainScript: Script = (messages, { system }) => {
+  if (system.includes('Testing Agent')) {
+    const results = toolResults(messages);
+    if (!results.some((result) => result.call?.name === 'run_python')) return { text: 'Ich führe die Auswertung aus.', calls: [{ name: 'run_python', args: { code: PNG_SCRIPT } }] };
+    return { text: 'Python-Auswertung erledigt: result.txt (summe=16) und chart.png erzeugt.' };
+  }
+  const all = messages.map((message) => String(message.content ?? '')).join('\n');
+  const ids = new Map<string, string>();
+  for (const match of all.matchAll(/- (task_[a-z0-9]+): ([^\[\n]+?) \[/g)) ids.set(match[2].trim(), match[1]);
+  for (const match of all.matchAll(/- (?:\[[a-z]+\] )?([^\[\n]+?) \[(task_[a-z0-9]+)\]/g)) if (!ids.has(match[1].trim())) ids.set(match[1].trim(), match[2]);
+  if (!PLAN.every((step) => ids.has(step.title))) {
+    return { text: 'Ich plane die Arbeit in drei Schritten.', calls: [{ name: 'report_status', args: { message: 'Ich teile die Arbeit jetzt in drei Teilaufgaben auf.' } }, { name: 'plan_tasks', args: { tasks: PLAN.map((step, index) => ({ title: step.title, priority: index + 1, dependsOn: index ? [PLAN[index - 1].title] : [], validation: [`${step.title} geprüft`] })) } }] };
+  }
+  const resume = messages.filter((message) => message.role === 'user').map((message) => String(message.content)).find((text) => text.includes('Erledigte Aufgaben:')) ?? '';
+  const doneSection = resume.split('Erledigte Aufgaben:')[1]?.split('\n\n')[0] ?? '';
+  const results = toolResults(messages);
+  const completed = new Set<string>();
+  for (const step of PLAN) {
+    const id = ids.get(step.title)!;
+    if (doneSection.includes(id)) completed.add(step.title);
+    if (results.some((result) => result.call?.name === 'complete_task' && result.call.args.taskId === id && /^Abgeschlossen|bereits abgeschlossen/.test(result.content))) completed.add(step.title);
+  }
+  const next = PLAN.find((step) => !completed.has(step.title));
+  if (!next) {
+    if (!results.some((result) => result.call?.name === 'git_commit')) return { calls: [{ name: 'git_commit', args: { message: 'Agentix-Testauftrag abgeschlossen' } }] };
+    return { text: 'Fertig: notes/plan.md geschrieben, Python-Auswertung durch den Testing Agent (summe=16, chart.png), Archiv out/bundle.zip erstellt und geprüft.' };
+  }
+  const id = ids.get(next.title)!;
+  // Arbeitsschritt bereits im aktuellen Verlauf ausgeführt?
+  const lastStart = results.map((result, index) => ({ result, index })).filter(({ result }) => result.call?.name === 'start_task' && result.call.args.taskId === id).at(-1)?.index ?? -1;
+  const worked = results.slice(lastStart + 1).some((result) => result.call?.name === next.work.name);
+  if (lastStart < 0) return { calls: [{ name: 'start_task', args: { taskId: id } }] };
+  if (!worked) {
+    const calls: ScriptedCall[] = [{ name: next.work.name, args: { ...next.work.args, ...(next.work.name === 'spawn_subagent' ? { taskId: id } : {}) } }];
+    if (next.title === 'Archiv bauen') calls.push({ name: 'archive_verify', args: { path: 'out/bundle.zip' } });
+    return { calls };
+  }
+  return { calls: [{ name: 'complete_task', args: { taskId: id, result: `${next.title} erledigt`, validation: 'Werkzeugergebnis geprüft' } }] };
+};
