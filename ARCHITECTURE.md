@@ -1,57 +1,119 @@
-# Architektur
+# Architektur – Agentix (Cloud-only, Zero-Cost)
 
-## Laufzeit
+## 1. Grundidee
+
+Die Agentenarbeit ist **von jeder einzelnen Ausführungsumgebung entkoppelt**. Der dauerhafte Zustand (Aufträge, Aufgabenbaum, Checkpoints, Ereignisse, Ausführungsjournal, Verbrauch) liegt in **Cloud Firestore**. Ausführende Worker sind kurzlebig, austauschbar und dürfen jederzeit enden. Ein Worker übernimmt einen Auftrag nur über eine **Lease** (Mietvertrag mit Ablaufzeit), arbeitet, sichert Checkpoints und gibt ab. Ein anderer Worker setzt später am letzten gültigen Checkpoint fort.
 
 ```text
-GitHub Pages (statische Vite/PWA-Oberfläche)
-  ├─ Browser IndexedDB: Chats, Projekte, Aufgaben, Journal und Checkpoints
-  ├─ Local Worker auf dem jeweiligen PC (127.0.0.1:4318)
-  │    ├─ Provider-Adapter: Gemini, OpenRouter, Groq, DeepSeek, Together AI,
-  │    │  Cerebras und Hugging Face Inference Providers
-  │    ├─ Ollama: lokaler Modellkatalog, Download, Test, Start/Stop und Löschen
-  │    └─ Hugging Face Hub API: Live-Suche im Modellkatalog
-  └─ Firebase Authentication + Cloud Firestore (optional)
-       └─ /users/{Firebase UID}/{projects|chats|tasks|settings}/{document ID}
+┌──────────────── Browser / iPhone (PWA auf GitHub Pages) ────────────────┐
+│ Chat · Live-Timeline · Aufgabenbaum · Subagents · Dateien/Diffs ·        │
+│ Ergebnisgalerie · Checkpoints · Ressourcen · Model Hub · Setup-Assistent │
+│   ├─ Direkter Chat → Provider-API (nur CORS-fähige, freigegebene)        │
+│   ├─ Resource Gate (gleicher Code wie im Worker)                         │
+│   └─ GitHub REST (Setup, Secrets, Dispatch, Ergebnisdateien)             │
+└───────────────┬───────────────────────────────┬──────────────────────────┘
+                │ Firestore SDK (Realtime)      │ workflow_dispatch
+┌───────────────▼──────────────┐   ┌────────────▼─────────────────────────┐
+│ Firebase (Spark, kostenlos)  │   │ GitHub Actions (Projekt-Repository)  │
+│ Auth · Firestore             │◄──┤ Agentix Runner (Node 22)             │
+│ users/{uid}/…                │   │  Orchestrator → Resource Manager →   │
+│  runs, tasks, events,        │   │  Provider · Tools · Subagents        │
+│  checkpoints, journal,       │   │  Checkpoint/Recovery · Lease · Chain │
+│  agents, artifacts, usage,   │   └────────────┬─────────────────────────┘
+│  workers, providers, models  │                │ git push (WIP-Commits,
+└──────────────────────────────┘                │ Ergebnisdateien)
+                                   ┌────────────▼─────────────────────────┐
+                                   │ GitHub-Repository: Code, Branch      │
+                                   │ agentix/<run>, Branch agentix-       │
+                                   │ artifacts (Screenshots, Renderings)  │
+                                   └──────────────────────────────────────┘
+Optional: lokaler PC-Worker oder self-hosted Runner (gleicher Runner-Code).
 ```
 
-GitHub Pages liefert nur das Frontend. Der Worker ist ein separater Node.js-Prozess auf dem Gerät, das lokale Modelle oder Provider-Zugangsdaten verwendet. Er läuft nicht in GitHub und nicht dauerhaft in der Cloud.
+## 2. Komponenten (wie gefordert)
 
-## Komponenten
+| Komponente | Umsetzung | Ort |
+|---|---|---|
+| Cloud Task Manager | Firestore-Dokumente `runs/{runId}` + `tasks/{taskId}`; Statusmaschine | `src/core/tasks.ts`, `runner/store/*` |
+| Task Queue | `runs` mit `status in (ready, paused, waiting)`, Priorität, `nextWakeAt`; Abfrage sortiert nach Priorität/Alter | `runner/queue.ts` |
+| Worker Manager | `workers/{id}`: Heartbeat, Metriken, Sitzungsgrenze; Lease-Vergabe per Firestore-Transaktion mit `updateTime`-Vorbedingung; Dispatch über GitHub API; Self-Chaining | `runner/worker.ts`, `src/web/services/github.ts` |
+| Provider Manager | Registry + Adapter (OpenAI-kompatibel, Gemini, GitHub Models, Ollama) | `src/core/providers/*` |
+| Checkpoint Manager | versionierte Checkpoints (`seq`), atomarer Commit (Checkpoint + Run-Zeiger in einer Firestore-Transaktion), Git-WIP-Commit, SHA-256 der geänderten Dateien | `runner/checkpoint.ts` |
+| Recovery Engine | erkennt abgelaufene Leases, lädt letzten gültigen Checkpoint, prüft Git/Checksummen, rekonstruiert Kontext ohne Original-Konversation | `runner/recovery.ts` |
+| Resource Manager | Gate vor **jedem** Provideraufruf: Kostenpolitik, Kontingente, Schwellen, Reservierungen, Prognose | `src/core/resources/*` |
+| Agent Orchestrator | Tool-Loop, Planung, Subagents, Modi, Statusmeldungen | `runner/orchestrator.ts`, `runner/agent.ts` |
 
-- `src/main.ts`: Navigation, Ansichten, Einrichtungsfluss und Interaktionen.
-- `src/store.ts`: IndexedDB-Datenmodell, Migrationen, Export/Import und optionale Synchronisierung.
-- `src/firebase.ts`: Google-Authentifizierung und Firestore-Synchronisierung.
-- `src/agent.ts`: begrenzte Agentenwerkzeugschleife, Freigaben, Aufgabenjournal und Checkpoints.
-- `src/workerClient.ts`: gekoppelte Browser-Client-Verbindung zum Local Worker.
-- `src/style.css`: responsives Designsystem und Playfair-Display-Typografie.
-- `worker/server.mjs`: lokaler Provider- und Ollama-Adapter, Katalogsuche, Hardware-Basiswerte und verschlüsselte Geheimnisse.
-- `firestore.rules`: UID-isolierte Regeln für die unterstützten persönlichen Daten.
-- `.github/workflows/pages.yml`: Build und Deployment nach GitHub Pages bei Push auf `main`.
+**Architekturregel:** Agenten erhalten nie einen rohen Provider-Client. `createGatedModelClient()` liefert ausschließlich einen Client, der jeden Aufruf über `ResourceManager.guard()` führt (Kostenpolitik → Budget/Reservierung → Aufruf → Verbrauchsbuchung → Header-Auswertung).
 
-## Lokale und Cloud-Daten
+## 3. Datenmodell (Firestore, pro Nutzer unter `users/{uid}`)
 
-Der lokale Workspace enthält Projekte, Chats, Aufgaben, Journale und Checkpoints in IndexedDB. Bei Anmeldung kann dieser Workspace unter dem Firebase-UID-Pfad mit Firestore synchronisiert werden. Provider-Schlüssel, Ollama-Modellgewichte und lokale Projektdateien werden nicht in Firestore gespeichert. Echtzeitdatenbank wird derzeit nicht verwendet.
+| Pfad | Inhalt | Schreibfrequenz |
+|---|---|---|
+| `settings/main` | Kostenpolitik, Resource Protection, Schwellen, Theme, Defaults | selten |
+| `vault/main` | **clientseitig verschlüsselter** Secret-Blob (AES-GCM, PBKDF2) | selten |
+| `projects/{id}` | Projekt inkl. verknüpftem Repository | selten |
+| `chats/{id}` + `chats/{id}/messages/{id}` | Chat-Metadaten / Nachrichten | pro Nachricht |
+| `providers/{id}` | Provider-Konfiguration ohne Secrets, Free-Bestätigung | selten |
+| `models/{id}` | registrierte Modelle mit Fähigkeiten & Laufzeitstatus | selten |
+| `runs/{id}` | Auftrag, Lease, Kontrolle (Pause/Abbruch/Priorität), Statistik, Checkpoint-Zeiger | Heartbeat ≈ 60 s |
+| `runs/{id}/tasks/{id}` | Aufgabenbaum (Parent, Abhängigkeiten, Status, Tools, Validierung, Ergebnis) | pro Statuswechsel |
+| `runs/{id}/events/{batch}` | Aktivitätsereignisse, **gebündelt** (ein Write pro Flush) | ≈ alle 2–4 s bei Aktivität |
+| `runs/{id}/checkpoints/{seq}` | versionierter Zustand | pro Checkpoint |
+| `runs/{id}/journal/{opKey}` | idempotentes Ausführungsjournal externer Aktionen | pro externer Aktion |
+| `runs/{id}/agents/{id}` | Haupt- und Subagent-Instanzen | pro Statuswechsel |
+| `runs/{id}/artifacts/{id}` | Ergebnis-Metadaten; Inhalt inline (≤ 200 KB) oder im Repo-Branch | pro Ergebnis |
+| `workers/{id}` | Worker-Heartbeat und Metriken | ≈ 60 s |
+| `usage/{tag}__{provider}__{model}` | Verbrauchsbuch (Requests, Tokens, letzte Rate-Limit-Header) | pro Modellaufruf (atomare Inkremente) |
+| `reservations/{resourceKey}` | Reservierungen paralleler Agents | pro Reservierung |
 
-Der Worker hält Provider-Schlüssel in seiner lokalen Datei `providers.enc.json` AES-256-GCM-verschlüsselt. Der Verschlüsselungsschlüssel wird aus dem Worker-Speicherpasswort mit scrypt abgeleitet und nur im Worker-Prozess verwendet. Das Passwort ist nicht wiederherstellbar; sichere es selbst. Der Pairing-Code wird lokal außerhalb des Repositories abgelegt.
+Trennung der Datenarten: **Metadaten/Chat/Status** → Firestore · **Projektdateien** → Git-Repository · **große Ergebnisse** (Screenshots, Renderings, Builds) → Branch `agentix-artifacts` im Repository · **Modellgewichte** → nie in Firestore/Git; beim Inferenzanbieter oder im Actions-Cache des Workers · **temporäre Dateien** → Runner-Dateisystem (flüchtig) · **Logs** → gekürzt in Events, vollständig als Artefakt.
 
-## Provider- und Modellarchitektur
+## 4. Lebenszyklus eines Auftrags (mehrstündig, mehrere Sitzungen)
 
-Provider und Modell-ID sind getrennte Einstellungen. Für OpenAI-kompatible APIs gibt es Adapter für OpenRouter, Groq, DeepSeek, Together AI, Cerebras und Hugging Face Inference Providers; Gemini besitzt einen eigenen Adapter. Der Worker kann Provider-Modelle abfragen, soweit die jeweilige API das unterstützt. Verfügbarkeit, Kosten und Kontingente hängen weiterhin vom Anbieter und Konto ab.
+1. Nutzer startet im Chat einen Agentenauftrag → `runs/{id}` (`ready`) + Chatnachricht.
+2. Browser löst `workflow_dispatch` im Projekt-Repository aus (oder ein Cron-Wächter findet `ready`).
+3. Runner startet, meldet sich (Firebase-Refresh-Token aus GitHub Secret → ID-Token), registriert `workers/{id}`.
+4. Lease per Transaktion: nur wenn keine gültige Lease existiert.
+5. Recovery: letzter Checkpoint laden, Git-Branch `agentix/<run>` auschecken, Checksummen prüfen, Journal lesen, Kontext rekonstruieren.
+6. Orchestrator arbeitet: Plan → Aufgabenbaum → Tool-Aufrufe → Subagents → Validierung. Jede Aktion erzeugt ein Ereignis.
+7. Checkpoints: nach jeder abgeschlossenen Teilaufgabe, alle N Tool-Aufrufe, vor riskanten Aktionen und vor Ressourcenende.
+8. Ressourcenende naht (Sitzung ≥ Grenze − Sicherheitsreserve, Kontingent ≥ Schwelle): keine neuen Aufgaben, Checkpoint, WIP-Commit + Push, Lease freigeben, Status `paused`/`waiting` mit Grund.
+9. Self-Chaining: Ist noch Laufzeitbudget vorhanden, startet der Runner per `workflow_dispatch` einen Nachfolger. Sonst wartet der Auftrag auf das nächste Reset-Fenster (`nextWakeAt`).
+10. Absturz (Worker stirbt ohne Abmeldung): Lease läuft ab (Heartbeat fehlt) → nächster Worker übernimmt ab Schritt 4.
 
-Der Model Hub kombiniert die Live-Suche der Hugging Face Hub API mit lokal installierten Ollama-Modellen. Hugging-Face-Suchergebnisse sind keine automatische Installationsfreigabe. Ollama-Installation erfolgt über eine konkrete Ollama-Modell-ID. GGUF- oder Safetensors-Dateien werden nicht beliebig von Hugging Face heruntergeladen.
+## 5. Idempotenz externer Aktionen
 
-Die Kostenrichtlinie ist `FREE_ONLY`: Cloud-Aufrufe bleiben blockiert, bis der Nutzer für den jeweiligen Provider den kostenlosen Zugriff ausdrücklich bestätigt. OpenRouter wird zusätzlich auf Modell-IDs mit `:free` begrenzt. Diese Prüfung ist keine Preisgarantie und kann aktuelle Kontingente nicht abrufen. Ollama-Modelle laufen lokal ohne API-Gebühr.
+Vor jeder Aktion mit Außenwirkung (Push, PR, Issue, Workflow-Dispatch, Datei-Upload) wird `journal/{opKey}` mit `status: started` **exklusiv** angelegt (`currentDocument.exists=false`). Nach Erfolg `status: done` + Ergebnis. Bei Recovery: `done` → gespeichertes Ergebnis zurückgeben; `started` ohne `done` → externen Zustand prüfen (z. B. existiert der PR für den Branch schon?) bevor erneut ausgeführt wird. `opKey` = SHA-256 aus Run, Aufgabe, Tool und normalisierten Argumenten.
 
-## Agentenlauf und Wiederaufnahme
+## 6. Multi-Model & Routing
 
-Ein Agentenlauf nutzt höchstens sechs Modell-/Werkzeugrunden. Schreibende Werkzeuge benötigen eine Freigabe. Nach Werkzeugaktionen speichert die App Verlauf, Journal und Checkpoint. Wird ein aktiver Lauf beim Schließen des Tabs unterbrochen, wird er nach dem nächsten Start als pausiert markiert und kann manuell fortgesetzt werden. Die App führt keine Aufgaben autonom bei geschlossenem Browser fort.
+Provider-Adapter: OpenAI-kompatibel (OpenRouter, Groq, Mistral, Together, Hugging Face Router, Ollama Cloud, eigene Endpunkte), Gemini (nativ), GitHub Models (OpenAI-kompatibel, im Runner mit `GITHUB_TOKEN`), Ollama (lokal oder im Runner). Router wählt pro Aufgabe nach Pflichtfähigkeiten (Tool Calling, Kontext, Vision), Kostenklasse (FREE_ONLY), Verfügbarkeit (429/Reset), verbleibendem Kontingent und Modusgewicht (Think Harder bevorzugt höhere Qualitätsstufe). Ersatz nur mit gleichen Pflichtfähigkeiten.
 
-Die derzeitigen Agentenwerkzeuge bearbeiten ausschließlich App-Projekte, Notizen und Aufgaben. Sie steuern keine beliebigen lokalen Dateien, Shell-Befehle, Python-Prozesse, Browser, GitHub-Repositories, Blender- oder Unreal-Projekte.
+## 7. Model Hub – klare Trennung
 
-## Nutzertrennung
+1. **Katalogeintrag** (Discovery): Hugging Face Hub API, OpenRouter-Modellliste, GitHub-Models-Katalog, Provider-`/models`.
+2. **Download**: findet nur in der Umgebung statt, die das Modell ausführt (Runner/PC), direkt von der Quelle.
+3. **Speicherung der Gewichte**: Actions-Cache des Projekt-Repos (Runner) bzw. lokale Platte (PC); gehostete Modelle beim Anbieter. Nie Firestore/Git.
+4. **Registrierung**: `models/{id}` mit Laufzeitzielen und Status je Umgebung.
+5. **Inferenz**: nur wenn eine passende Laufzeit verfügbar und getestet ist.
 
-Firebase Auth und Firestore ermöglichen persönliche Workspaces unter getrennten Firebase-UIDs. Die Firestore-Regeln verweigern Zugriffe auf andere UIDs und lehnen unbekannte Pfade ab. Das ist eine Grundlage für getrennte Konten, aber noch kein gemeinsamer Workspace: Rollen, Einladungen, Teamprojekte und Mehrbenutzerkonfliktauflösung fehlen.
+## 8. Sicherheit
 
-## Local Worker Sicherheitsgrenzen
+- Firebase Auth; Firestore-Regeln: ausschließlich `request.auth.uid == userId`, Allowlist der Sammlungen, Größenprüfungen.
+- Secrets im Browser: AES-GCM-verschlüsselter Tresor (PBKDF2-SHA-256, 600 000 Iterationen); Passphrase verlässt das Gerät nie; Firestore speichert nur Chiffretext.
+- Secrets für den Worker: GitHub Actions Secrets, im Browser per libsodium-Sealed-Box mit dem Repo-Public-Key verschlüsselt.
+- Runner-Sandbox: Pfade auf den Arbeitsbereich begrenzt (Symlink- und `..`-Schutz), Kindprozesse ohne Shell (`argv`), bereinigte Umgebung ohne Tokens, Timeouts, Ausgabelimits, Archiv-Entpacken mit Zip-Slip- und Größen-Schutz.
+- Tool-Berechtigungen: `read` · `write` · `execute` · `network` · `external` (Außenwirkung). `external` und destruktive Aktionen außerhalb des Arbeitsbranches benötigen Freigabe; Push nur auf `agentix/*`-Branches.
+- Prompt-Injection: Tool-Ausgaben werden als nicht vertrauenswürdige Daten markiert; Freigabe- und Kostenregeln sind Code, nicht Prompt.
+- Audit-Log: jedes Tool-Ereignis, jede Freigabe und jede blockierte Kostenaktion wird protokolliert.
 
-Der Worker bindet an `127.0.0.1`, erlaubt Browser-Anfragen nur von freigegebenen Origins und verlangt für geschützte Endpunkte einen geheimen Pairing-Code als Bearer-Token. Die PWA speichert diesen Code nur in der aktuellen Browser-Sitzung. Chromium Private Network Access wird beim passenden Preflight berücksichtigt. Diese Maßnahmen schützen gegen fremde Websites, ersetzen aber keine Kontrolle des eigenen Geräts oder ein echtes Multiuser-Backend.
+## 9. Monitoring-Frequenzen
+
+| Quelle | Intervall |
+|---|---|
+| Worker-Metriken (CPU/RAM/Disk) | lokal alle 15 s gemessen, alle 60 s geschrieben |
+| Lease/Heartbeat | 60 s, Lease-Dauer 5 min |
+| Rate-Limit-Header | bei jedem Aufruf (kostenlos, keine Zusatzanfrage) |
+| Provider-Statusendpunkte (z. B. OpenRouter `/key`) | höchstens alle 10 min, nur bei aktiver Nutzung |
+| Prognose | clientseitig beim Rendern aus Verbrauchsbuch |
+| UI | Firestore-Listener nur für sichtbare Aufträge |
