@@ -1,42 +1,44 @@
 # Deployment auf GitHub Pages
 
-## Was du dafür brauchst
+## Aktuelle Veröffentlichung
 
-- GitHub-Konto und ein **öffentliches** GitHub-Repository, wenn du GitHub Free nutzt.
-- Git lokal installiert.
-- Optional: Firebase-Projekt, falls du Google-Login und Cloud-Sync möchtest.
-- Provider-Key nur, wenn du KI-Antworten möchtest. Der Key wird nach Veröffentlichung im Browser direkt an deinen lokalen Worker gegeben, nicht in GitHub Pages gespeichert.
+Das Repository [rxplxcxd/agentix](https://github.com/rxplxcxd/agentix) ist bereits mit GitHub Pages verbunden. Die Pages-Quelle ist **GitHub Actions**. Der Workflow `.github/workflows/pages.yml` baut das Frontend mit dem Repository-Unterpfad und veröffentlicht es nach jedem Push auf `main`.
 
-GitHub Pages Free stellt Websites aus öffentlichen Repositories bereit. Das Repository und der Quellcode sind dann öffentlich. Pages ist statisches Hosting, hat Limits und ist laut GitHub nicht als Hosting für SaaS-Angebote vorgesehen. Ein privates Repository für Pages benötigt einen bezahlten GitHub-Plan. Prüfe GitHub-Richtlinien vor Veröffentlichung.
+Die PWA ist unter [https://rxplxcxd.github.io/agentix/](https://rxplxcxd.github.io/agentix/) erreichbar. Der GitHub-Actions-Workflow zeigt unter **Actions → Deploy PWA to GitHub Pages**, ob ein neuer Build und Deploy abgeschlossen ist.
 
-## Hochladen
+## Änderungen veröffentlichen
 
-1. Auf GitHub ein leeres öffentliches Repository erstellen, z. B. `freiraum-agent`.
-2. Im Projektordner:
+Aus dem Projektverzeichnis `C:\Users\Admin\Documents\ChatGPT\ai agent`:
 
 ```powershell
 git add .
-git commit -m "Build local-first agent workspace"
-git branch -M main
-git remote add origin https://github.com/DEINNAME/REPOSITORY.git
-git push -u origin main
+git commit -m "Describe the change"
+git push origin main
 ```
 
-3. Auf GitHub **Settings → Pages → Build and deployment → Source** auf **GitHub Actions** setzen.
-4. Der Workflow `.github/workflows/pages.yml` baut und veröffentlicht die App. Danach erscheint die URL unter **Settings → Pages**; für ein Projekt-Repository lautet sie normalerweise `https://DEINNAME.github.io/REPOSITORY/`.
+Der Push startet GitHub Actions automatisch. Warte auf einen grünen Deploy-Lauf, bevor du das Ergebnis prüfst. Wenn die PWA noch die alte Version zeigt, lade sie hart neu oder entferne die alte Site-Daten/Service-Worker-Cache des Browsers.
 
-## Google Login / Cloud-Sync
+## Lokale KI über GitHub Pages
 
-Die bereitgestellte Firebase-Webkonfiguration ist bereits als Build-Konfiguration im Pages-Workflow eingetragen. Diese Werte werden sichtbar in das öffentliche Frontend eingebaut und sind keine Admin-Geheimnisse. Falls du die Firebase-App später wechselst, ändere die fünf `VITE_FIREBASE_*`-Werte im Workflow. Niemals Service-Account- oder Provider-Schlüssel dort eintragen.
+GitHub Pages hostet nur die statische Benutzeroberfläche. Es gibt keinen gehosteten Worker. Für Modellaufrufe muss der eigene Windows-PC eingeschaltet sein und `start-worker.bat` ausführen.
 
-In Firebase zusätzlich Google Login aktivieren, die Pages-Domain freischalten und die Regeln aus `firestore.rules` veröffentlichen. Anleitung: [SETUP.md](SETUP.md).
+Beim Start des Workers als erlaubte Website-Origin `https://rxplxcxd.github.io` eingeben. Der Repository-Pfad `/agentix/` gehört nicht zur Origin. Danach in der PWA **Verbindungen einrichten → Worker koppeln** öffnen und den Pairing-Code aus dem Worker-Terminal eingeben. Die PWA greift dann auf den Worker des Geräts zu, auf dem sie im Browser geöffnet ist.
 
-## Prüfen nach Veröffentlichung
+Ein anderes Gerät kann nicht über Pages den Worker dieses PCs erreichen. Auf diesem Gerät muss ein eigener Worker laufen. Firebase synchronisiert Workspace-Daten, aber keine Modellgewichte, lokalen Dateien oder Worker-Prozesse.
 
-- Pages-URL lädt auch unter dem Repository-Pfad.
-- **Einstellungen** zeigt Firebase als konfiguriert (falls Werte vorhanden).
-- Google Login funktioniert; danach neue Test-Unterhaltung erstellen und Seite neu laden.
-- PWA kann installiert werden und Shell offline öffnen.
-- In den Browser-Entwicklertools erscheint kein Firebase-Permission-Fehler. Die App behauptet keine Synchronisierung, wenn Firestore nicht erreichbar ist.
+## Firebase-Login und Synchronisierung
 
-GitHub Pages stellt das Frontend bereit. Für Modellaufrufe muss der Local Worker auf deinem Windows-PC laufen; Worker-Origin, Providerzugang und Pairing stehen in [START_HERE.md](START_HERE.md). Die Provider-Schlüssel liegen nicht im Repository.
+Die von dir bereitgestellte Firebase-Webkonfiguration ist im Actions-Workflow als Client-Konfiguration hinterlegt und wird beim Frontend-Build eingebettet. Sie ist keine Admin-Berechtigung. Niemals Service-Account-Keys oder KI-Provider-Schlüssel in den Workflow schreiben.
+
+In Firebase sind zusätzlich manuell nötig:
+
+1. Google als Auth-Provider aktivieren.
+2. `rxplxcxd.github.io` als autorisierte Auth-Domain eintragen.
+3. Cloud Firestore aktivieren.
+4. Den Inhalt von `firestore.rules` über die Firebase-Konsole veröffentlichen.
+
+Realtime Database wird von dieser Version nicht verwendet. Ausführliche Einrichtung: [SETUP.md](SETUP.md). Die Regeln sind ein Prototyp und sollten vor breiter Nutzung geprüft werden.
+
+## Kosten- und Hostinggrenzen
+
+Pages und Firebase Free haben Nutzungslimits und können ihre Bedingungen ändern. GitHub Pages Free erfordert bei GitHub Free ein öffentliches Repository. Die PWA kann keine unbegrenzte oder dauerhafte kostenlose Cloud-Inferenz garantieren. Siehe [LIMITATIONS.md](LIMITATIONS.md).

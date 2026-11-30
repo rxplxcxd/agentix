@@ -1,6 +1,16 @@
-const CACHE = 'freiraum-shell-v1';
+const CACHE = 'freiraum-shell-v2-playfair';
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(['./', './manifest.webmanifest'])));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([
+    './',
+    './manifest.webmanifest',
+    './fonts/OFL.txt',
+    './fonts/PlayfairDisplay-Regular.ttf',
+    './fonts/PlayfairDisplay-Italic.ttf',
+    './fonts/PlayfairDisplay-Bold.ttf',
+    './fonts/PlayfairDisplay-BoldItalic.ttf',
+    './fonts/PlayfairDisplay-Black.ttf',
+    './fonts/PlayfairDisplay-BlackItalic.ttf',
+  ])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (event) => {

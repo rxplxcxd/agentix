@@ -12,6 +12,9 @@ Eine lokale-first Progressive Web App als Fundament für einen persönlichen KI-
 - Workspace als JSON exportieren oder importieren.
 - Optional mit Google anmelden und den Workspace in Firestore synchronisieren.
 - Die PWA installieren und die Oberfläche offline öffnen.
+- Playfair Display als lokal eingebundene Schrift mit Regular-, Italic-, Bold- und Black-Schnitten nutzen; die Schriftdateien werden mit der PWA ausgeliefert.
+
+Die Schrift ist unter der SIL Open Font License lizenziert; die Lizenz liegt bei den Dateien in `public/fonts/OFL.txt`.
 
 ## Grenzen der ersten Ausbaustufe
 
@@ -29,6 +32,7 @@ Die vollständige Anleitung steht in [DEPLOYMENT.md](DEPLOYMENT.md). Für die ko
 
 ## Architektur und Einrichtung
 
+- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) (Implementiert, tatsächlich geprüft, offen und manuell einzurichten)
 - [ARCHITECTURE.md](ARCHITECTURE.md)
 - [SETUP.md](SETUP.md)
 - [PROVIDERS.md](PROVIDERS.md)

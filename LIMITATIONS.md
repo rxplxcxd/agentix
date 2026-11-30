@@ -1,21 +1,37 @@
-# Reale Grenzen dieser Ausbaustufe
+# Aktuelle Grenzen
 
-## Kostenlos bedeutet kontingentiert
+## Hosting und lokale Ausführung
 
-GitHub, Firebase Spark und Gemini Free haben Limits und Konditionen, die geändert werden können. Sie sind kein vertragliches Versprechen auf „forever free“. Firestore kann bei Überschreiten bestimmter Gratislimits auf Spark bis zum nächsten Zyklus stoppen. Gemini Free ist für Entwicklung gedacht; Google weist darauf hin, dass Inhalte im Free-Tier zur Produktverbesserung verwendet werden können. Nutze dafür keine vertraulichen Daten.
+GitHub Pages stellt die statische PWA bereit. Es betreibt weder die Agenten-Engine noch einen Windows-Worker. Für Modellaufrufe muss der Freiraum Local Worker auf dem Gerät laufen, dessen Browser die App verwendet. Ein Telefon kann daher nicht automatisch den Worker eines anderen PCs über GitHub Pages erreichen. Firebase synchronisiert Workspace-Daten, nicht lokale Modellgewichte, Worker-Prozesse oder beliebige Projektordner.
 
-## GitHub Pages
+GitHub Pages und Firebase Spark haben Limits und Bedingungen, die sich ändern können. „Forever free“ ist kein dauerhaftes oder unbegrenztes Serviceversprechen. GitHub Pages Free setzt außerdem ein öffentliches Repository voraus.
 
-Pages serviert statische Dateien. Kein serverseitiger Prozess, Geheimnisschutz, Worker, Task Queue oder gehosteter lokaler Computerzugriff. Ein Repository im GitHub-Free-Tarif ist öffentlich. GitHub nennt Nutzungsgrenzen und schränkt SaaS-Hosting ein.
+## Provider und KI-Aufrufe
 
-## Agent und Ausführung
+Der Local Worker unterstützt derzeit Gemini, OpenRouter, Groq, DeepSeek, Together AI, Cerebras und Hugging Face Inference Providers. Neue Provider benötigen eine konkrete Adapterimplementierung. Eine universelle Laufzeit für jedes Modell oder jeden Anbieter ist noch nicht vorhanden. Verfügbare Modelle und Kontingente hängen von den aktuellen Anbieter-APIs ab.
 
-Der Agent läuft im geöffneten Browser, verwendet einen Modellanbieter und darf nur Projekt-/Task-Daten in der App lesen/bearbeiten. Es gibt eine begrenzte Werkzeugschleife mit Nutzerfreigaben. Kein Continuous Worker über Stunden im Hintergrund, kein Zugriff auf beliebige Dateien/Apps, kein Python, Terminal, Playwright, Git, Blender, Unreal, Download- oder Archive-Manager.
+`FREE_ONLY` blockiert Cloud-Aufrufe, bis der Nutzer den Gratiszugang eines Providers ausdrücklich bestätigt. OpenRouter erfordert dafür außerdem eine Modell-ID mit `:free`. Die App kann weder Rechnungsdaten noch verbleibendes Kontingent verlässlich abrufen und kann nicht garantieren, dass ein Anbieter ein Gratisangebot beibehält. Im Zweifelsfall bleibt der Cloud-Aufruf blockiert.
 
-## Daten und Konten
+Ein echter Modellaufruf wurde ohne einen persönlichen Anbieter-Key nicht gegen ein Konto verifiziert. Modelltests und Provider-Tests benötigen eine selbst eingetragene, gültige Konfiguration. API-Keys nicht in den Chat, das Git-Repository oder ein Frontend-Environment-File eintragen.
 
-Ohne Firebase bleiben Daten nur in diesem Browserprofil und können mit Workspace-Export migriert werden. Mit Firebase gibt es persönliche Nutzer-Namespaces; keine Freigabe, Rollen oder Teamverwaltung. Konfliktauflösung bei gleichzeitiger Bearbeitung desselben Kontos ist nicht implementiert. Firestore-Backups sind kein kostenlos automatischer Backup-Dienst.
+## Lokale Modelle und Hardware
 
-## KI und Modelle
+Der Model Hub durchsucht Hugging Face und verwaltet Installationen über Ollama. Er unterstützt derzeit keinen allgemeinen GGUF-/Safetensors-Downloader, keine llama.cpp-Verwaltung und keine automatische GPU-/VRAM-Erkennung. Die Hardwareansicht liest CPU und RAM vom Worker; GPU/VRAM sowie eine belastbare Kompatibilitätsbewertung bleiben unbekannt.
 
-Nur Gemini ist jetzt verbunden. Kein Anbieter-Routing, Streaming, Wechselmodell, automatisches Kontingentlesen oder Kostenmessung. Modell-/API-ID und Gratiszugang können sich ändern. Bezahlte Features wie Google Search Grounding werden nicht aktiviert. Wenn der Modellanbieter nicht antwortet, muss die Aufgabe pausieren.
+Vor einer Ollama-Installation müssen Ollama, das konkrete Modell, Downloadgröße und ausreichender Speicher auf dem PC verfügbar sein. Ein Hugging-Face-Eintrag bedeutet nicht, dass das Modell in Ollama ausführbar ist. Tatsächlicher Modell-Download und Inferenztest sind erst möglich, wenn Ollama installiert ist und auf dem Gerät läuft.
+
+## Agenten-Engine und Software-Runner
+
+Agentenläufe sind browsergebunden und auf sechs Modell-/Werkzeugrunden je Lauf begrenzt. Checkpoints und eine manuelle Wiederaufnahme sind vorhanden; eine permanente Queue mit autonomer Weiterarbeit nach Tab-Schließen, Hintergrund-Worker, Scheduling, Recovery nach Prozessabsturz oder Multiuser-Leases fehlen.
+
+Die vorhandenen Agentenwerkzeuge lesen und bearbeiten App-eigene Projekte, Notizen und Aufgaben. Es gibt noch keine Runner für Python, Blender, Unreal Engine oder GitHub, keine Screenshots aus externen Programmen und keine echten Live-Previews dieser Programme.
+
+## Anmeldung und Daten
+
+Google-Auth und Firestore sind im Frontend vorbereitet. Der tatsächliche Login und die Synchronisierung hängen davon ab, dass Google Auth, autorisierte Domains, Firestore und die Regeln im Firebase-Projekt aktiviert wurden. Realtime Database wird nicht genutzt. Die Firestore-Regeln wurden mit dem Emulator auf Syntax geprüft; ein vollständiger eingeloggter Lese-/Schreibtest in deinem Firebase-Projekt wurde nicht ausgeführt.
+
+Firebase trennt persönliche Daten über UIDs. Teamfreigaben, Rollen, geteilte Projekte, Konfliktauflösung bei parallelen Änderungen und automatische versionierte Backups sind nicht implementiert.
+
+## Oberfläche und PWA
+
+Die Oberfläche bietet responsive Seiten, Dark-/Light-Theme-Grundlagen und reduzierte Animationen für `prefers-reduced-motion`. Agentenaktivitäten zeigen App-Ereignisse, keine privaten Modellgedanken. Die UI besitzt noch keine echte Push-Benachrichtigungsinfrastruktur, virtuelle lange Listen oder Vorschauen für externe Runner-Ergebnisse.
