@@ -33,9 +33,10 @@ Die vollständige Anleitung steht in [DEPLOYMENT.md](DEPLOYMENT.md). Für die ko
 ## Architektur und Einrichtung
 
 - [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) (Implementiert, tatsächlich geprüft, offen und manuell einzurichten)
+- [REQUIREMENTS.md](REQUIREMENTS.md) (Zugänge, Kostenentscheidung und benötigte lokale/cloudseitige Komponenten)
+- [PROVIDERS.md](PROVIDERS.md) (tatsächliche Provider- und Laufzeitunterstützung)
 - [ARCHITECTURE.md](ARCHITECTURE.md)
 - [SETUP.md](SETUP.md)
-- [PROVIDERS.md](PROVIDERS.md)
 - [API_KEYS.md](API_KEYS.md)
 - [SECURITY.md](SECURITY.md)
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md)

@@ -13,9 +13,9 @@ async function request<T>(path: string, init: RequestInit = {}, includeAuth = tr
   if (includeAuth && token) headers.set('Authorization', `Bearer ${token}`);
   let response: Response;
   try { response = await fetch(`${WORKER_URL}${path}`, { ...init, headers, cache: 'no-store' }); }
-  catch { throw new Error('Local Worker nicht erreichbar. Starte ihn am PC mit `npm run worker`.'); }
+  catch { throw new Error('PC-Dienst nicht erreichbar. Öffne den PC-Dienst auf dem Gerät, das die KI ausführen soll.'); }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? `Worker-Fehler (${response.status}).`);
+  if (!response.ok) throw new Error(data.error ?? `PC-Dienst-Fehler (${response.status}).`);
   return data as T;
 }
 
