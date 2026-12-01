@@ -2,7 +2,7 @@
 
 > Einstiegspunkt für jede neue Arbeitssitzung. Zuerst diese Datei, dann `TASKS.md`, `ARCHITECTURE.md`, `DECISIONS.md` lesen.
 
-Stand: 30.11.2026 · Branch `claude/brave-bell-x2lf6p`
+Stand: 01.12.2026 · Branch `claude/brave-bell-x2lf6p`, ausgeliefert auf `main` (GitHub Pages)
 
 ## 1. Ausgangslage (Audit des Bestands vor dem Umbau)
 
@@ -91,6 +91,8 @@ Die Zielarchitektur steht in `ARCHITECTURE.md`, Kosten/Limits in `COST_MATRIX.md
 | Lokal Browser-E2E, iPhone-15-Pro-Profil (`vitest.e2e.config.ts`) | 7/7 bestanden, Screenshots in `test-results/e2e/` |
 | CI 46554061677 – Online-Job (echtes Internet) | bestanden: CORS-Matrix, OpenRouter-Katalog, HF-GGUF, Wikipedia, **Blender-Rendering (124 KB PNG)**, **Ollama-Inferenz (≈ 0,9 s)**, **echter Agentenlauf mit Qwen2.5-3B im Runner: Datei per Werkzeug erstellt, Checkpoint, abgeschlossen in 111 s inkl. 2,1 GB Download** |
 | CI 46554061677 – GitHub Models | Endpunkt liefert `text/plain "OK"` statt Katalog → Einstellung bestätigt, Anbieter blockiert |
+| CI 46554710301 (Branch, final) | beide Jobs bestanden (Unit/Integration/Emulator/E2E + Online) |
+| GitHub Pages 46555162936 (main @ cc28568) | Build und Deploy erfolgreich – neue App unter https://rxplxcxd.github.io/agentix/ |
 | CI 46554061677 – Test-Job | Unit/Integration/Emulator grün; E2E-Testartefakt (fehlende CORS-Header im Test-Doppelgänger) behoben |
 
 ### Nächste sinnvolle Schritte
