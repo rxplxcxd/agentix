@@ -1,4 +1,4 @@
-# IMPLEMENTATION_REPORT – Master Development Phase (Version 2.5.0, 01.12.2026)
+# IMPLEMENTATION_REPORT – Master Development Phase (Version 2.5.1, 01.12.2026)
 
 ## 1. Was bereits existierte
 Persistenter Agenten-Runner mit Checkpoints, Recovery und Journal; Master Supervisor mit Übergabepaketen und
@@ -90,7 +90,8 @@ FEATURE_GAP_ANALYSIS.md.
 
 ## Commits dieser Phase
 - `709bc22` Multi-Provider-Failover, Sperrbuch, Model Hub mit Sammlungen und Tests, Chat-Fortschritt, Sicherheits- und Performance-Fixes
-- Folgecommit: Dokumentation (PLATFORM_AUDIT, PROVIDER_MATRIX, MODEL_CATALOG, MODEL_COLLECTIONS, TOOL_INVENTORY, UI_UX_AUDIT, FEATURE_GAP_ANALYSIS, IMPLEMENTATION_REPORT), mobile Vorlagenleiste, Version 2.5.0
+- `ff7ee09` 2.5.1: Wiederholung bei vorübergehenden Fehlern, Tool-Schätzung für ältere Modelleinträge
+- Folgecommit davor: Dokumentation (PLATFORM_AUDIT, PROVIDER_MATRIX, MODEL_CATALOG, MODEL_COLLECTIONS, TOOL_INVENTORY, UI_UX_AUDIT, FEATURE_GAP_ANALYSIS, IMPLEMENTATION_REPORT), mobile Vorlagenleiste, Version 2.5.0
 
 ## Tests
 Unit/Integration 104 ✅ · Emulator 7 ✅ · E2E 12 ✅ (iPhone + Desktop-Layout) · CI ✅ (vor Deploy geprüft).
