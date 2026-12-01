@@ -94,7 +94,7 @@ export async function main() {
     workflowFile: process.env.AGENTIX_WORKFLOW_FILE ?? (kind === 'github-actions' ? 'agentix-worker.yml' : null), workflowRef: process.env.GITHUB_REF_NAME ?? null,
     runUrl: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${repoSlug}/actions/runs/${process.env.GITHUB_RUN_ID}` : null,
     heartbeatMs: Number(process.env.AGENTIX_HEARTBEAT_MS) || undefined, leaseMs: Number(process.env.AGENTIX_LEASE_MS) || undefined,
-    eventIntervalMs: Number(process.env.AGENTIX_EVENT_INTERVAL_MS) || undefined, approvalWaitMs: Number(process.env.AGENTIX_APPROVAL_WAIT_MS) || undefined,
+    eventIntervalMs: Number(process.env.AGENTIX_EVENT_INTERVAL_MS) || undefined, approvalWaitMs: Number(process.env.AGENTIX_APPROVAL_WAIT_MS) || undefined, switchWaitMs: Number(process.env.AGENTIX_SWITCH_WAIT_MS) || undefined,
     maxRunsPerSession: Number(process.env.AGENTIX_MAX_RUNS) || undefined,
     log,
   });

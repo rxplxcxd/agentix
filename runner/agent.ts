@@ -8,7 +8,7 @@ import { errorMessage, truncate } from '../src/core/util';
 import { estimateTokens } from './models';
 import { toolSchemas } from './tools/index';
 
-export type InterruptKind = 'pause' | 'cancel' | 'yield' | 'approval' | 'resource' | 'lease-lost' | 'no-progress' | 'turn-limit';
+export type InterruptKind = 'pause' | 'cancel' | 'yield' | 'approval' | 'resource' | 'lease-lost' | 'no-progress' | 'turn-limit' | 'model-switch' | 'model-lock';
 export class Interrupt extends Error {
   constructor(public kind: InterruptKind, public detail: string, public resumeAt: string | null = null) { super(detail); this.name = 'Interrupt'; }
 }
@@ -21,10 +21,18 @@ export interface AgentHost {
   onAssistantText(agent: AgentInstance, text: string, final: boolean): void;
   progressMarker(): number;
   updateAgent(agent: AgentInstance, patch: Partial<AgentInstance>): Promise<void>;
-  /** Liefert eine Nachfass-Nachricht, wenn der Agent zu früh aufhört (offene Aufgaben, Validierung). */
-  followUp(agent: AgentInstance, finalText: string, round: number): string | null;
+  /** Liefert eine Nachfass-Nachricht, wenn der Agent zu früh aufhört (offene Aufgaben, Validierung, Übergabe, QA). */
+  followUp(agent: AgentInstance, finalText: string, round: number): Promise<string | null>;
   documentedInputLimit(model: ModelRecord): number | null;
+  /** Supervisor: kontrollierter Übergabepunkt vor jedem Modellaufruf (Nutzerwunsch, proaktiver Wechsel, abgelehnte Validierung). */
+  beforeTurn?(agent: AgentInstance, loop: AgentLoop): Promise<SwitchOutcome | null>;
+  /** Supervisor: Modellwechsel nach einem Fehler. null = kein Wechsel möglich/sinnvoll. Kann Interrupt werfen (Pause, Rückfrage). */
+  onModelFailure?(agent: AgentInstance, model: ModelRecord, error: unknown, loop: AgentLoop): Promise<SwitchOutcome | null>;
+  /** Supervisor: Werkzeugauswahl je Phase (Validierung/Analyse nach Übergabe). */
+  toolsForTurn?(agent: AgentInstance, tools: ToolSpec[]): ToolSpec[];
 }
+
+export interface SwitchOutcome { model: ModelRecord; history: ChatMsg[] | null }
 
 export interface AgentOptions {
   systemPrompt: string;
@@ -33,6 +41,10 @@ export interface AgentOptions {
   maxTurns: number;
   noProgressTurns: number;
   initialMessages?: ChatMsg[];
+  /** Bereits gewähltes Modell (z. B. nach Übergabe beim Sitzungsstart). */
+  initialModel?: ModelRecord | null;
+  /** Modelle, die möglichst nicht verwendet werden sollen (unabhängige QA-Prüfung). */
+  avoidModels?: string[];
 }
 
 /** Rangfolge für die Werkzeugauswahl bei kleinen Kontextfenstern. */
@@ -87,14 +99,39 @@ export function compactHistory(messages: ChatMsg[], budgetTokens: number, toolRe
 
 export class AgentLoop {
   history: ChatMsg[];
-  private excluded: string[] = [];
-  private model: ModelRecord | null = null;
+  excluded: string[] = [];
+  model: ModelRecord | null = null;
+  task = '';
+  /** Anzahl erfolgreicher Werkzeugaufrufe dieser Schleife (Fortschritt seit Start). */
+  toolCallsDone = 0;
+  private contextRetried = false;
 
-  constructor(private host: AgentHost, public agent: AgentInstance, private options: AgentOptions) {
+  constructor(private host: AgentHost, public agent: AgentInstance, public options: AgentOptions) {
     this.history = options.initialMessages?.length ? [{ role: 'system', content: options.systemPrompt }, ...options.initialMessages] : [{ role: 'system', content: options.systemPrompt }];
+    this.model = options.initialModel ?? null;
+  }
+
+  get tools() { return this.options.tools; }
+  get route() { return this.options.route; }
+
+  applySwitch(outcome: SwitchOutcome) { this.apply(outcome); }
+
+  private apply(outcome: SwitchOutcome) {
+    this.model = outcome.model;
+    if (outcome.history) { this.history = outcome.history; this.contextRetried = false; }
+  }
+
+  private async pickModel() {
+    const avoid = this.options.avoidModels ?? [];
+    if (avoid.length) {
+      try { return await this.host.selectModel(this.agent, this.options.route, [...this.excluded, ...avoid]); }
+      catch { /* kein unabhängiges Modell verfügbar – dann dasselbe */ }
+    }
+    return this.host.selectModel(this.agent, this.options.route, this.excluded);
   }
 
   async run(task: string): Promise<string> {
+    this.task = task;
     if (this.history.length === 1) this.history.push({ role: 'user', content: task });
     let turns = 0; let empty = 0; let followUps = 0;
     let lastProgress = this.host.progressMarker(); let lastProgressTurn = 0;
@@ -106,11 +143,15 @@ export class AgentLoop {
       if (marker !== lastProgress) { lastProgress = marker; lastProgressTurn = turns; }
       if (turns - lastProgressTurn > this.options.noProgressTurns) throw new Interrupt('no-progress', `Seit ${this.options.noProgressTurns} Schritten kein messbarer Fortschritt – Lauf zur Prüfung pausiert.`);
       turns += 1;
-      if (!this.model) this.model = await this.host.selectModel(this.agent, this.options.route, this.excluded);
-      const model = this.model;
+      if (!this.model) this.model = await this.pickModel();
+      // Kontrollierter Übergabepunkt: keine Werkzeugaufrufe in Arbeit, letzter Zustand gesichert.
+      const planned = this.host.beforeTurn ? await this.host.beforeTurn(this.agent, this) : null;
+      if (planned) this.apply(planned);
+      const model = this.model!;
       const limit = this.host.documentedInputLimit(model);
       const contextBudget = Math.floor(Math.min(model.contextWindow ?? 32_000, limit ?? Number.POSITIVE_INFINITY) * 0.82);
-      const tools = selectToolsForBudget(this.options.tools, Math.floor(contextBudget * 0.35));
+      const budgeted = selectToolsForBudget(this.options.tools, Math.floor(contextBudget * 0.35));
+      const tools = this.host.toolsForTurn ? this.host.toolsForTurn(this.agent, budgeted) : budgeted;
       const toolTokens = estimateTokens(toolSchemas(tools));
       const messages = compactHistory(this.history, Math.max(1500, contextBudget - toolTokens - 600), limit && limit < 16_000 ? 2500 : 12_000);
       if (messages !== this.history && messages.length < this.history.length) this.history = messages;
@@ -118,6 +159,17 @@ export class AgentLoop {
       try {
         response = await this.host.callModel(this.agent, model, messages, tools, this.agent.parentId ? 'subagent' : 'agent-step');
       } catch (error) {
+        const isContext = error instanceof ProviderError && error.kind === 'bad-request' && /context|token|too long|maximum/i.test(error.message);
+        // Erst verdichten; erst wenn das nicht reicht, übernimmt der Supervisor (Modell mit größerem Kontext oder frischer Kontext aus dem Übergabepaket).
+        if (isContext && !this.contextRetried && this.history.length > 4) {
+          this.contextRetried = true;
+          this.history = compactHistory(this.history, Math.floor(contextBudget * 0.5), 1500); turns -= 1; continue;
+        }
+        if (this.host.onModelFailure) {
+          const outcome = await this.host.onModelFailure(this.agent, model, error, this);
+          if (outcome) { this.apply(outcome); turns -= 1; continue; }
+          throw error;
+        }
         const switchable = error instanceof ResourceBlockedError || (error instanceof ProviderError && ['rate-limit', 'quota', 'server', 'timeout', 'not-found', 'unsupported'].includes(error.kind));
         if (switchable) {
           this.excluded.push(model.id); this.model = null;
@@ -127,19 +179,22 @@ export class AgentLoop {
             throw new Interrupt('resource', `${errorMessage(error)} Keine geeignete kostenlose Alternative: ${errorMessage(routeError)}`, resumeAt);
           }
         }
-        if (error instanceof ProviderError && error.kind === 'bad-request' && /context|token|too long|maximum/i.test(error.message) && this.history.length > 4) {
-          this.history = compactHistory(this.history, Math.floor(contextBudget * 0.5), 1500); turns -= 1; continue;
-        }
         throw error;
       }
       const text = response.text?.trim() ?? '';
       const calls = response.toolCalls ?? [];
+      // Abgeschnittene Antworten sind kein vollständiges Arbeitsergebnis.
+      if (!calls.length && response.finishReason === 'length') {
+        this.history.push({ role: 'assistant', content: text });
+        this.history.push({ role: 'user', content: 'Deine letzte Antwort wurde wegen der Ausgabelänge abgeschnitten und gilt nicht als Ergebnis. Fahre knapper fort oder nutze Werkzeuge (z. B. write_file) für lange Inhalte.' });
+        continue;
+      }
       this.history.push({ role: 'assistant', content: text, toolCalls: calls.length ? calls : undefined, providerData: response.providerData });
       if (text) this.host.onAssistantText(this.agent, text, calls.length === 0);
       if (!calls.length) {
         if (!text) { empty += 1; if (empty >= 2) throw new Error('Das Modell hat zweimal keine Antwort geliefert.'); this.history.push({ role: 'user', content: 'Bitte setze die Arbeit fort oder antworte mit dem Ergebnis.' }); continue; }
-        const nudge = this.host.followUp(this.agent, text, followUps);
-        if (nudge && followUps < 4) { followUps += 1; this.history.push({ role: 'user', content: nudge }); continue; }
+        const nudge = await this.host.followUp(this.agent, text, followUps);
+        if (nudge && followUps < 6) { followUps += 1; this.history.push({ role: 'user', content: nudge }); continue; }
         await this.host.updateAgent(this.agent, { status: 'completed', result: text, turns, endedAt: new Date().toISOString(), currentActivity: null });
         return text;
       }
@@ -158,6 +213,7 @@ export class AgentLoop {
         });
       }
       for (const call of calls) this.history.push({ role: 'tool', toolCallId: call.id, name: call.name, content: results.get(call.id) ?? 'Nicht ausgeführt.' });
+      this.toolCallsDone += calls.filter((call) => !String(results.get(call.id) ?? '').startsWith('Fehler')).length;
       if (interrupt) throw interrupt;
       if (turns % 3 === 0) await this.host.updateAgent(this.agent, { turns });
     }

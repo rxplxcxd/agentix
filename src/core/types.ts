@@ -45,8 +45,46 @@ export const DEFAULT_WORKER_BUDGET: WorkerBudget = { maxRuntimeMinPerDay: 600, m
 export interface GitHubSetup { owner: string; repo: string; defaultBranch: string; private: boolean; installedAt: string | null; runnerSha: string | null; runnerVersion: string | null; secrets: string[]; cron: string | null; sandbox: boolean }
 export interface SearchSetup { tavily: boolean; brave: boolean; searxngUrl: string | null }
 
+// ───────────── Master Supervisor & Modellübergabe ─────────────
+export type ModelSwitchMode = 'auto' | 'ask' | 'lock';
+export interface ModelPolicy { mode: ModelSwitchMode; lockedModel: string | null }
+export const DEFAULT_MODEL_POLICY: ModelPolicy = { mode: 'auto', lockedModel: null };
+export type SwitchTrigger = 'rate-limit' | 'daily-quota' | 'monthly-quota' | 'unavailable' | 'provider-outage' | 'context-window' | 'model-error' | 'resource-budget' | 'user-request' | 'recovery';
+export type CompatRating = 'full' | 'mostly' | 'limited' | 'unsuitable';
+export interface SwitchProposal {
+  modelKey: string; label: string; providerId: string; rating: CompatRating; score: number;
+  reasons: string[]; blockers: string[]; warnings: string[];
+  contextWindow: number | null;
+  /** Kostenloses Restkontingent, soweit bekannt (sonst null = UNKNOWN). */
+  remaining: { text: string; quality: DataQuality } | null;
+}
+export interface PendingModelSwitch {
+  handoffSeq: number; agentId: string; trigger: SwitchTrigger; reason: string; fromModel: string | null;
+  checkpointSeq: number; requestedAt: string; taskTitle: string | null; mode: ModelSwitchMode; proposals: SwitchProposal[];
+}
+export interface HandoffValidationCheck { item: 'goal' | 'tasks' | 'documentation' | 'files' | 'open-tasks' | 'tools' | 'next-step'; ok: boolean; note: string }
+export interface HandoffRecord {
+  id: string; seq: number; runId: string; agentId: string; at: string; updatedAt: string;
+  trigger: SwitchTrigger; reason: string; mode: ModelSwitchMode;
+  fromModel: string | null; toModel: string | null;
+  checkpointSeq: number; packageFormat: string; packageIntegrity: string;
+  status: 'started' | 'awaiting-choice' | 'validating' | 'completed' | 'failed' | 'paused' | 'interrupted';
+  compat: SwitchProposal | null; candidates: SwitchProposal[];
+  recovery: { ok: boolean; notes: string[] } | null;
+  validation: { passed: boolean; attempts: number; checks: HandoffValidationCheck[]; analysisTurns: number } | null;
+  problems: string[];
+  package: unknown;
+}
+export interface SupervisorState {
+  handoffSeq: number;
+  /** Nach einem Modellwechsel: unabhängige Prüfung der seitdem gemachten Änderungen. */
+  pendingReview: { handoffSeq: number; sinceCommit: string | null; fromModel: string | null; toModel: string; requestedAt: string } | null;
+  reviews: number;
+}
+
 export interface Settings {
   github?: GitHubSetup | null;
+  modelSwitch?: ModelPolicy;
   search?: SearchSetup | null;
   costPolicy: CostPolicy;
   resourceProtection: ResourceProtection;
@@ -115,7 +153,13 @@ export interface ChatMessage {
   error?: string;
 }
 
-export interface RunControl { pauseRequested: boolean; cancelRequested: boolean; priority: number; approvals: Record<string, 'approved' | 'denied'> }
+export interface RunControl {
+  pauseRequested: boolean; cancelRequested: boolean; priority: number; approvals: Record<string, 'approved' | 'denied'>;
+  /** Nutzer fordert einen Modellwechsel an (target null = Supervisor wählt). */
+  modelSwitchRequest?: { target: string | null; at: string } | null;
+  /** Auswahl des Nutzers im Modus „Ask Before Switching“. */
+  modelSwitchChoice?: { handoffSeq: number; modelKey: string } | null;
+}
 export interface Lease { workerId: string; expiresAt: string; heartbeatAt: string; acquiredAt: string }
 export interface RunStats { events: number; toolCalls: number; filesRead: number; filesChanged: number; inputTokens: number; outputTokens: number; modelCalls: number; subagents: number; checkpoints: number }
 
@@ -137,6 +181,10 @@ export interface Run {
   waitingReason: string | null;
   nextWakeAt: string | null;
   pendingApproval: { callId: string; tool: string; args: Record<string, unknown>; reason: string; requestedAt: string; agentId: string } | null;
+  /** Modellwechsel-Modus dieses Auftrags (Automatic Smart Switch / Ask Before Switching / Manual Model Lock). */
+  modelPolicy?: ModelPolicy;
+  pendingModelSwitch?: PendingModelSwitch | null;
+  supervisor?: SupervisorState;
   checkpointSeq: number;
   lastCheckpointAt: string | null;
   chain: { count: number; sessions: number; runtimeMs: number; lastWorkerKind: string | null };
@@ -169,7 +217,7 @@ export interface TaskNode {
   startedAt: string | null; endedAt: string | null; createdAt: string; updatedAt: string;
 }
 
-export type EventKind = 'status' | 'message' | 'plan' | 'task' | 'tool' | 'file' | 'checkpoint' | 'subagent' | 'resource' | 'error' | 'approval' | 'artifact' | 'worker' | 'model';
+export type EventKind = 'status' | 'message' | 'plan' | 'task' | 'tool' | 'file' | 'checkpoint' | 'subagent' | 'resource' | 'error' | 'approval' | 'artifact' | 'worker' | 'model' | 'handoff' | 'integration';
 export type FileOp = 'read' | 'create' | 'modify' | 'delete' | 'download' | 'extract' | 'save' | 'check' | 'move' | 'copy';
 
 export interface AgentEvent {

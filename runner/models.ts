@@ -44,7 +44,7 @@ export class ModelHub {
     this.providers = providers.filter((provider) => this.endpointReason(provider) === null);
     this.models = models.filter((model) => model.enabled);
     await this.discoverMissingModels();
-    return { policy: this.policy, protection: this.protection };
+    return { policy: this.policy, protection: this.protection, settings };
   }
 
   getPolicy() { return this.policy; }

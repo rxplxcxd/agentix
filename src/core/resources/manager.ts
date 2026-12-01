@@ -52,6 +52,15 @@ export interface ResourceManagerDeps {
 }
 
 const DAY_MS = 86_400_000;
+
+/**
+ * Status für Anfrage-Kontingente. Die Quote enthält den geplanten Aufruf (+1): genau 1,0 bedeutet
+ * „das ist die letzte erlaubte Anfrage“ – erst darüber ist das Kontingent erschöpft.
+ */
+function requestStatus(ratio: number | null, thresholds: ResourceProtection['thresholds']) {
+  if (ratio != null && ratio > 1 + 1e-9) return 'exhausted' as const;
+  return statusForRatio(ratio == null ? null : Math.min(ratio, 0.9999), thresholds);
+}
 const LIVE_MINUTE_MAX_AGE = 2 * 60_000;
 const LIVE_DAY_MAX_AGE = 60 * 60_000;
 
@@ -114,6 +123,9 @@ export class ResourceManager {
     this.cache.set(key, { at: now, rows });
     return rows;
   }
+
+  /** Verbrauchsbuch (gestern + heute) – z. B. für gemessene Zuverlässigkeit im Fähigkeitsprofil. */
+  usageRows(providerId: string, model: string) { return this.rows(providerId, model); }
 
   reserved(providerId: string, model: string) {
     let total = 0;
@@ -180,12 +192,12 @@ export class ResourceManager {
     if (liveDay && liveDay.limitRequests != null) {
       const remaining = liveDay.remainingRequests;
       const ratio = remaining != null ? (liveDay.limitRequests - remaining + reserved + 1) / liveDay.limitRequests : null;
-      result.push({ ...base, resourceId: `${providerId}:${model}:requests-day`, type: 'requests', label: 'Anfragen / Tag', limit: liveDay.limitRequests, used: remaining != null ? liveDay.limitRequests - remaining : null, remaining, period: 'day', resetAt: liveDay.resetRequestsAt, resetKind: 'provider', resetReliability: 'PROVIDER_CONFIRMED', updatedAt: liveDay.at, source: 'Rate-Limit-Header des Anbieters', quality: ageQuality('PROVIDER_CONFIRMED', liveDay.at, now, DAY_MS), forecast: forecastFromSamples(history, remaining, now, { resetAt: liveDay.resetRequestsAt }), status: statusForRatio(ratio, protection.thresholds), ratio });
+      result.push({ ...base, resourceId: `${providerId}:${model}:requests-day`, type: 'requests', label: 'Anfragen / Tag', limit: liveDay.limitRequests, used: remaining != null ? liveDay.limitRequests - remaining : null, remaining, period: 'day', resetAt: liveDay.resetRequestsAt, resetKind: 'provider', resetReliability: 'PROVIDER_CONFIRMED', updatedAt: liveDay.at, source: 'Rate-Limit-Header des Anbieters', quality: ageQuality('PROVIDER_CONFIRMED', liveDay.at, now, DAY_MS), forecast: forecastFromSamples(history, remaining, now, { resetAt: liveDay.resetRequestsAt }), status: requestStatus(ratio, protection.thresholds), ratio });
     } else if (dayLimit) {
       const remaining = Math.max(0, dayLimit.value - used24h);
       const ratio = (used24h + reserved + 1) / dayLimit.value;
       const resetAt = template?.dailyResetTimeZone ? nextMidnight(new Date(now), template.dailyResetTimeZone).toISOString() : null;
-      result.push({ ...base, resourceId: `${providerId}:${model}:requests-day`, type: 'requests', label: 'Anfragen / Tag', limit: dayLimit.value, used: used24h, remaining, period: 'rolling-24h', resetAt, resetKind: template?.dailyResetTimeZone ? 'daily' : 'rolling', resetReliability: template?.dailyResetTimeZone ? 'LOCALLY_ESTIMATED' : 'UNKNOWN', updatedAt: verifiedAt ?? nowIso, source: `Dokumentation (${verifiedAt ?? 'ohne Datum'})${dayLimit.note ? ` · ${dayLimit.note}` : ''}; Verbrauch über Agentix gemessen`, quality: ageQuality('LOCALLY_ESTIMATED', verifiedAt, now, 90 * DAY_MS), forecast: forecastFromSamples(history, remaining, now), status: statusForRatio(ratio, protection.thresholds), ratio });
+      result.push({ ...base, resourceId: `${providerId}:${model}:requests-day`, type: 'requests', label: 'Anfragen / Tag', limit: dayLimit.value, used: used24h, remaining, period: 'rolling-24h', resetAt, resetKind: template?.dailyResetTimeZone ? 'daily' : 'rolling', resetReliability: template?.dailyResetTimeZone ? 'LOCALLY_ESTIMATED' : 'UNKNOWN', updatedAt: verifiedAt ?? nowIso, source: `Dokumentation (${verifiedAt ?? 'ohne Datum'})${dayLimit.note ? ` · ${dayLimit.note}` : ''}; Verbrauch über Agentix gemessen`, quality: ageQuality('LOCALLY_ESTIMATED', verifiedAt, now, 90 * DAY_MS), forecast: forecastFromSamples(history, remaining, now), status: requestStatus(ratio, protection.thresholds), ratio });
     } else {
       result.push({ ...base, resourceId: `${providerId}:${model}:requests-day`, type: 'requests', label: 'Anfragen / Tag', limit: null, used: used24h, remaining: null, period: 'rolling-24h', resetAt: null, resetKind: 'unknown', resetReliability: 'UNKNOWN', updatedAt: rows.at(-1)?.lastAt ?? nowIso, source: 'Kein Limit vom Anbieter bekannt; Verbrauch über Agentix gemessen', quality: 'UNKNOWN', forecast: null, status: 'unknown', ratio: null });
     }
@@ -196,16 +208,16 @@ export class ResourceManager {
     const lastMinute = this.callsLastMinute(providerId, model, now);
     if (liveMinute && liveMinute.limitRequests != null) {
       const ratio = liveMinute.remainingRequests != null ? (liveMinute.limitRequests - liveMinute.remainingRequests + 1) / liveMinute.limitRequests : null;
-      result.push({ ...base, resourceId: `${providerId}:${model}:requests-minute`, type: 'requests', label: 'Anfragen / Minute', limit: liveMinute.limitRequests, used: liveMinute.remainingRequests != null ? liveMinute.limitRequests - liveMinute.remainingRequests : null, remaining: liveMinute.remainingRequests, period: 'minute', resetAt: liveMinute.resetRequestsAt, resetKind: 'provider', resetReliability: 'PROVIDER_CONFIRMED', updatedAt: liveMinute.at, source: 'Rate-Limit-Header des Anbieters', quality: 'PROVIDER_CONFIRMED', forecast: null, status: statusForRatio(ratio, protection.thresholds), ratio });
+      result.push({ ...base, resourceId: `${providerId}:${model}:requests-minute`, type: 'requests', label: 'Anfragen / Minute', limit: liveMinute.limitRequests, used: liveMinute.remainingRequests != null ? liveMinute.limitRequests - liveMinute.remainingRequests : null, remaining: liveMinute.remainingRequests, period: 'minute', resetAt: liveMinute.resetRequestsAt, resetKind: 'provider', resetReliability: 'PROVIDER_CONFIRMED', updatedAt: liveMinute.at, source: 'Rate-Limit-Header des Anbieters', quality: 'PROVIDER_CONFIRMED', forecast: null, status: requestStatus(ratio, protection.thresholds), ratio });
     } else if (minuteLimit) {
       const ratio = (lastMinute + 1) / minuteLimit.value;
-      result.push({ ...base, resourceId: `${providerId}:${model}:requests-minute`, type: 'requests', label: 'Anfragen / Minute', limit: minuteLimit.value, used: lastMinute, remaining: Math.max(0, minuteLimit.value - lastMinute), period: 'minute', resetAt: null, resetKind: 'rolling', resetReliability: 'LOCALLY_ESTIMATED', updatedAt: nowIso, source: `Dokumentation (${verifiedAt ?? 'ohne Datum'}); Zählung in diesem Prozess`, quality: 'LOCALLY_ESTIMATED', forecast: null, status: statusForRatio(ratio, protection.thresholds), ratio });
+      result.push({ ...base, resourceId: `${providerId}:${model}:requests-minute`, type: 'requests', label: 'Anfragen / Minute', limit: minuteLimit.value, used: lastMinute, remaining: Math.max(0, minuteLimit.value - lastMinute), period: 'minute', resetAt: null, resetKind: 'rolling', resetReliability: 'LOCALLY_ESTIMATED', updatedAt: nowIso, source: `Dokumentation (${verifiedAt ?? 'ohne Datum'}); Zählung in diesem Prozess`, quality: 'LOCALLY_ESTIMATED', forecast: null, status: requestStatus(ratio, protection.thresholds), ratio });
     }
 
     // Tokens pro Minute (nur live verfügbar)
     if (latest && latest.limitTokens != null && now - Date.parse(latest.at) < LIVE_MINUTE_MAX_AGE) {
       const ratio = latest.remainingTokens != null ? (latest.limitTokens - latest.remainingTokens + estimate.inputTokens + estimate.outputTokens) / latest.limitTokens : null;
-      result.push({ ...base, resourceId: `${providerId}:${model}:tokens-minute`, type: 'tokens', label: 'Tokens / Fenster', limit: latest.limitTokens, used: latest.remainingTokens != null ? latest.limitTokens - latest.remainingTokens : null, remaining: latest.remainingTokens, period: 'minute', resetAt: latest.resetTokensAt, resetKind: 'provider', resetReliability: 'PROVIDER_CONFIRMED', updatedAt: latest.at, source: 'Rate-Limit-Header des Anbieters', quality: 'PROVIDER_CONFIRMED', forecast: null, status: statusForRatio(ratio, protection.thresholds), ratio });
+      result.push({ ...base, resourceId: `${providerId}:${model}:tokens-minute`, type: 'tokens', label: 'Tokens / Fenster', limit: latest.limitTokens, used: latest.remainingTokens != null ? latest.limitTokens - latest.remainingTokens : null, remaining: latest.remainingTokens, period: 'minute', resetAt: latest.resetTokensAt, resetKind: 'provider', resetReliability: 'PROVIDER_CONFIRMED', updatedAt: latest.at, source: 'Rate-Limit-Header des Anbieters', quality: 'PROVIDER_CONFIRMED', forecast: null, status: requestStatus(ratio, protection.thresholds), ratio });
     }
 
     // Tokens pro Anfrage (dokumentiert)

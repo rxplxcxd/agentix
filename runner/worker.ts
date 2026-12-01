@@ -38,6 +38,7 @@ export interface WorkerHostOptions {
   leaseMs?: number;
   eventIntervalMs?: number;
   approvalWaitMs?: number;
+  switchWaitMs?: number;
   log: (message: string) => void;
 }
 
@@ -109,6 +110,7 @@ export class WorkerHost {
       const run = doc.data;
       if (isTerminal(run.status) || run.status === 'paused' || run.status === 'failed') return false;
       if (run.status === 'waiting' && run.pendingApproval && !run.control?.approvals?.[run.pendingApproval.callId]) return false;
+      if (run.status === 'waiting' && run.pendingModelSwitch && run.control?.modelSwitchChoice?.handoffSeq !== run.pendingModelSwitch.handoffSeq) return false;
       const now = Date.now();
       if (run.lease && run.lease.workerId !== this.id && Date.parse(run.lease.expiresAt) > now) return false;
       const lease = { workerId: this.id, acquiredAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString(), expiresAt: new Date(now + (this.options.leaseMs ?? LEASE_MS)).toISOString() };
@@ -143,7 +145,8 @@ export class WorkerHost {
     const [ready, waiting, running] = await Promise.all([this.repo.runsWithStatus('ready'), this.repo.runsWithStatus('waiting'), this.repo.runsWithStatus('running')]);
     const candidates = [
       ...ready,
-      ...waiting.filter((run) => !run.pendingApproval && run.nextWakeAt && Date.parse(run.nextWakeAt) <= now),
+      ...waiting.filter((run) => !run.pendingApproval && !run.pendingModelSwitch && run.nextWakeAt && Date.parse(run.nextWakeAt) <= now),
+      ...waiting.filter((run) => run.pendingModelSwitch && run.control?.modelSwitchChoice?.handoffSeq === run.pendingModelSwitch.handoffSeq),
       ...waiting.filter((run) => run.pendingApproval && run.control?.approvals?.[run.pendingApproval.callId]),
       ...running.filter((run) => !run.lease || Date.parse(run.lease.expiresAt) < now),
     ];
@@ -171,7 +174,7 @@ export class WorkerHost {
         const session = new RunSession({
           repo: this.repo, workerId: this.id, workspace: this.options.workspace, cacheDir: this.options.cacheDir, capabilities: this.options.capabilities, github: this.options.github, secrets: this.options.secrets,
           environment: this.options.kind === 'local' ? 'local' : 'runner', plannedStopAt: () => this.plannedStop, runAs: this.options.runAs, leaseLost: () => this.lostLease,
-          pushEnabled: Boolean(this.options.github) || process.env.AGENTIX_LOCAL_REMOTE === '1', log: this.options.log, eventIntervalMs: this.options.eventIntervalMs, approvalWaitMs: this.options.approvalWaitMs,
+          pushEnabled: Boolean(this.options.github) || process.env.AGENTIX_LOCAL_REMOTE === '1', log: this.options.log, eventIntervalMs: this.options.eventIntervalMs, approvalWaitMs: this.options.approvalWaitMs, switchWaitMs: this.options.switchWaitMs,
         }, runId);
         const outcome = await session.execute();
         outcomes.push({ runId, ...outcome });

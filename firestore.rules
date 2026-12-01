@@ -15,7 +15,7 @@ service cloud.firestore {
     }
 
     function runSub(name) {
-      return name in ['events', 'tasks', 'checkpoints', 'journal', 'agents', 'artifacts'];
+      return name in ['events', 'tasks', 'checkpoints', 'journal', 'agents', 'artifacts', 'handoffs'];
     }
 
     function noPlaintextSecret() {

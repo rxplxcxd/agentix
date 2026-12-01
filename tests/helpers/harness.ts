@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRun } from '../../src/core/runs';
-import type { AgentEvent, Run } from '../../src/core/types';
+import { modelDocId, type AgentEvent, type Run } from '../../src/core/types';
 import { Repo } from '../../runner/repo';
 import { FileStore } from '../../runner/store/fileStore';
 
@@ -26,7 +26,7 @@ export async function seed(repo: Repo, input: { providers: Array<Record<string, 
   await repo.store.commit([
     { type: 'set', path: repo.path('settings', 'main'), data: { costPolicy: { zeroCostMode: true, policy: 'FREE_ONLY', paidServicesAllowed: false, automaticPaidFallback: false }, updatedAt: now } },
     ...input.providers.map((provider) => ({ type: 'set' as const, path: repo.path('providers', String(provider.id)), data: { enabled: true, hasBrowserSecret: false, createdAt: now, updatedAt: now, ...provider } })),
-    ...(input.models ?? []).map((model) => ({ type: 'set' as const, path: repo.path('models', String(model.id)), data: model })),
+    ...(input.models ?? []).map((model) => ({ type: 'set' as const, path: repo.path('models', modelDocId(String(model.id))), data: model })),
     { type: 'set', path: repo.path('runs', run.id), data: run as unknown as Record<string, unknown> },
   ]);
   return run;

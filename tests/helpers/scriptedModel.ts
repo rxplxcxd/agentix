@@ -7,9 +7,9 @@ import { createServer, type Server } from 'node:http';
 
 type Msg = { role: string; content: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>; tool_call_id?: string };
 export interface ScriptedCall { name: string; args: Record<string, unknown> }
-export type Script = (messages: Msg[], meta: { system: string; model: string }) => { text?: string; calls?: ScriptedCall[]; httpStatus?: number; retryAfterSec?: number };
+export type Script = (messages: Msg[], meta: { system: string; model: string; tools: string[] }) => { text?: string; calls?: ScriptedCall[]; httpStatus?: number; retryAfterSec?: number };
 
-export async function startScriptedModel(script: Script, options: { delayMs?: number; models?: string[] } = {}) {
+export async function startScriptedModel(script: Script, options: { delayMs?: number | ((meta: { model: string; tools: string[] }) => number); models?: string[]; rateHeaders?: boolean } = {}) {
   const requests: Array<{ at: number; messages: Msg[]; model: string; tools: string[] }> = [];
   let counter = 0;
   const server: Server = createServer(async (req, res) => {
@@ -21,14 +21,16 @@ export async function startScriptedModel(script: Script, options: { delayMs?: nu
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
     const messages: Msg[] = body.messages ?? [];
     requests.push({ at: Date.now(), messages, model: String(body.model ?? ''), tools: (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name) });
-    if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+    const toolNames: string[] = (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+    const delay = typeof options.delayMs === 'function' ? options.delayMs({ model: String(body.model ?? ''), tools: toolNames }) : options.delayMs;
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     let decision: ReturnType<Script>;
-    try { decision = script(messages, { system: String(messages.find((message) => message.role === 'system')?.content ?? ''), model: String(body.model ?? '') }); }
+    try { decision = script(messages, { system: String(messages.find((message) => message.role === 'system')?.content ?? ''), model: String(body.model ?? ''), tools: toolNames }); }
     catch (error) { res.writeHead(500).end(JSON.stringify({ error: { message: String(error) } })); return; }
     counter += 1;
     if (decision.httpStatus) { res.writeHead(decision.httpStatus, { 'Content-Type': 'application/json', ...(decision.retryAfterSec ? { 'retry-after': String(decision.retryAfterSec) } : {}) }).end(JSON.stringify({ error: { message: decision.httpStatus === 429 ? 'Rate limit exceeded' : 'error' } })); return; }
     const toolCalls = (decision.calls ?? []).map((call, index) => ({ id: `call_${counter}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
-    res.writeHead(200, { 'Content-Type': 'application/json', 'x-ratelimit-limit-requests': '1000', 'x-ratelimit-remaining-requests': String(Math.max(0, 1000 - counter)), 'x-ratelimit-reset-requests': '20h' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...(options.rateHeaders === false ? {} : { 'x-ratelimit-limit-requests': '1000', 'x-ratelimit-remaining-requests': String(Math.max(0, 1000 - counter)), 'x-ratelimit-reset-requests': '20h' }) });
     res.end(JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, finish_reason: toolCalls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: decision.text ?? '', ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }], usage: { prompt_tokens: JSON.stringify(messages).length >> 2, completion_tokens: 40, total_tokens: (JSON.stringify(messages).length >> 2) + 40 } }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -104,3 +106,73 @@ export const mainScript: Script = (messages, { system }) => {
   }
   return { calls: [{ name: 'complete_task', args: { taskId: id, result: `${next.title} erledigt`, validation: 'Werkzeugergebnis geprüft' } }] };
 };
+
+
+/**
+ * Liest das Übergabepaket (agentix.handoff/v1) aus dem Verlauf und erzeugt eine Bestätigung, wie sie ein
+ * übernehmendes Modell geben muss. Die IDs stammen ausschließlich aus dem Pakettext.
+ */
+export function ackFromHandoff(messages: Msg[], overrides: Record<string, unknown> = {}) {
+  const pkg = [...messages].reverse().find((message) => message.role === 'user' && String(message.content).includes('[Übergabepaket'))?.content ?? '';
+  const section = (start: string) => String(pkg).split(start)[1]?.split(/\n\n|\n## /)[0] ?? '';
+  const ids = (text: string) => [...text.matchAll(/\[(task_[a-z0-9]+)\]/g)].map((match) => match[1]);
+  const docs = [...String(pkg).matchAll(/^### (\S+)/gm)].map((match) => match[1]);
+  const compactDocs = String(pkg).includes('## Relevante Dokumentation') && !docs.length ? [...section('## Relevante Dokumentation\n').matchAll(/^- (\S+)/gm)].map((match) => match[1]) : [];
+  const next = String(pkg).split('## Nächster konkreter Schritt\n')[1]?.split('\n')[0] ?? '';
+  const title = String(messages.find((message) => message.role === 'user')?.content ?? '').split('\n')[0].replace(/^Auftrag: /, '');
+  return {
+    projectGoal: `Ziel: ${title} vollständig umsetzen`,
+    completedTaskIds: ids(section('Erledigte Aufgaben:\n')),
+    openTaskIds: ids(section('Offene Aufgaben:\n')),
+    documentsReviewed: [...docs, ...compactDocs],
+    requiredTools: ['read_file', 'write_file'],
+    nextTaskId: ids(next)[0] ?? undefined,
+    nextAction: `Weiter mit: ${next.slice(0, 120)}`,
+    uncertain: false,
+    ...overrides,
+  };
+}
+
+/** Allgemeines Plan-Skript: plant Aufgaben, arbeitet sie nacheinander ab, bestätigt Übergaben, beantwortet QA-Prüfungen. */
+export function planScript(plan: ReadonlyArray<{ title: string; work: ScriptedCall }>, options: { failWhen?: (meta: { model: string; done: number; messages: Msg[] }) => { httpStatus: number; retryAfterSec?: number } | null; commit?: boolean } = {}): Script {
+  return (messages, meta) => {
+    if (meta.system.includes('QA Agent')) {
+      if (!toolResults(messages).some((result) => result.call?.name === 'git_diff') && meta.tools.includes('git_diff')) return { calls: [{ name: 'git_diff', args: {} }] };
+      return { text: 'QA-Befund: Änderungen geprüft, keine Mängel. Gesamturteil: Qualität gehalten.' };
+    }
+    const results = toolResults(messages);
+    const done = new Set<string>();
+    const all = messages.map((message) => String(message.content ?? '')).join('\n');
+    const ids = new Map<string, string>();
+    for (const match of all.matchAll(/- (task_[a-z0-9]+): ([^\[\n]+?) \[/g)) ids.set(match[2].trim(), match[1]);
+    for (const match of all.matchAll(/- (?:\[[a-z]+\] )?([^\[\n]+?) \[(task_[a-z0-9]+)\]/g)) if (!ids.has(match[1].trim())) ids.set(match[1].trim(), match[2]);
+    const resume = [...messages].reverse().filter((message) => message.role === 'user').map((message) => String(message.content)).find((text) => text.includes('Erledigte Aufgaben:')) ?? '';
+    const doneSection = resume.split('Erledigte Aufgaben:')[1]?.split('\n\n')[0] ?? '';
+    for (const step of plan) {
+      const id = ids.get(step.title);
+      if (!id) continue;
+      if (doneSection.includes(id)) done.add(step.title);
+      if (results.some((result) => result.call?.name === 'complete_task' && result.call.args.taskId === id && /^Abgeschlossen|bereits abgeschlossen/.test(result.content))) done.add(step.title);
+    }
+    const failure = options.failWhen?.({ model: meta.model, done: done.size, messages });
+    if (failure) return failure;
+    if (meta.tools.includes('confirm_handoff')) {
+      const lastConfirm = results.filter((result) => result.call?.name === 'confirm_handoff').at(-1);
+      if (!lastConfirm || !lastConfirm.content.startsWith('Übergabe bestätigt')) return { text: 'Ich bestätige den übernommenen Zustand.', calls: [{ name: 'confirm_handoff', args: ackFromHandoff(messages) }] };
+    }
+    if (!plan.every((step) => ids.has(step.title))) {
+      return { calls: [{ name: 'plan_tasks', args: { tasks: plan.map((step, index) => ({ title: step.title, priority: index + 1, dependsOn: index ? [plan[index - 1].title] : [], validation: [`${step.title} vorhanden`] })) } }] };
+    }
+    const next = plan.find((step) => !done.has(step.title));
+    if (!next) {
+      if (options.commit !== false && !results.some((result) => result.call?.name === 'git_commit') && meta.tools.includes('git_commit')) return { calls: [{ name: 'git_commit', args: { message: 'Arbeit abgeschlossen' } }] };
+      return { text: `Fertig: ${plan.map((step) => step.title).join(', ')} erledigt.` };
+    }
+    const id = ids.get(next.title)!;
+    const lastStart = results.map((result, index) => ({ result, index })).filter(({ result }) => result.call?.name === 'start_task' && result.call.args.taskId === id).at(-1)?.index ?? -1;
+    if (lastStart < 0) return { calls: [{ name: 'start_task', args: { taskId: id } }] };
+    const worked = results.slice(lastStart + 1).some((result) => result.call?.name === next.work.name);
+    if (!worked) return { calls: [next.work] };
+    return { calls: [{ name: 'complete_task', args: { taskId: id, result: `${next.title} erledigt`, validation: 'Datei geprüft' } }] };
+  };
+}

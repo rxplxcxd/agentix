@@ -12,6 +12,8 @@ export interface RouteRequest {
   preferSpeed?: boolean;
   preferredKey?: string | null;
   exclude?: string[];
+  /** Nur diese Modelle zulassen (Manual Model Lock). */
+  only?: string[] | null;
   environment: ExecutionEnvironment;
   /** Bei automatischem Ersatz (Fallback) gelten strengere Kostenregeln. */
   isFallback?: boolean;
@@ -49,6 +51,7 @@ export async function routeModel(models: ModelRecord[], providers: ProviderConfi
     let rejected: string | null = null;
     if (!model.enabled) rejected = 'Modell deaktiviert.';
     else if (request.exclude?.includes(model.id)) rejected = 'Ausgeschlossen (bereits fehlgeschlagen oder limitiert).';
+    else if (request.only && !request.only.includes(model.id)) rejected = 'Manual Model Lock: anderes Modell festgelegt.';
     else if (!provider) rejected = 'Provider nicht eingerichtet.';
     else {
       const missing = request.required.filter((capability) => capability !== 'long-context' && !model.capabilities.includes(capability));

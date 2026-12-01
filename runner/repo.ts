@@ -1,6 +1,6 @@
 import type { UsageLedger, UsageRecordInput } from '../src/core/resources/manager';
 import { emptyUsageRow, usageRowId } from '../src/core/resources/manager';
-import type { AgentEvent, AgentInstance, Artifact, Checkpoint, JournalEntry, ModelRecord, ProviderConfig, Run, Settings, TaskNode, UsageRow, WorkerRecord } from '../src/core/types';
+import type { AgentEvent, AgentInstance, Artifact, Checkpoint, HandoffRecord, JournalEntry, ModelRecord, ProviderConfig, Run, Settings, TaskNode, UsageRow, WorkerRecord } from '../src/core/types';
 import { dayKey } from '../src/core/util';
 import { PreconditionFailed, type DocStore, type Write } from './store/docstore';
 
@@ -56,6 +56,8 @@ export class Repo {
   async journalFinish(runId: string, opKey: string, status: 'done' | 'failed', result: unknown) {
     await this.store.commit([{ type: 'update', path: this.path('runs', runId, 'journal', opKey), data: { status, result: result ?? null, finishedAt: new Date().toISOString() } }]);
   }
+
+  async handoffs(runId: string, limit = 50) { return (await this.store.query<HandoffRecord>(this.path('runs', runId, 'handoffs'), { orderBy: [['seq', 'desc']], limit })).map((doc) => doc.data); }
 
   agentWrite(agent: AgentInstance): Write { return { type: 'set', path: this.path('runs', agent.runId, 'agents', agent.id), data: agent as unknown as Record<string, unknown> }; }
   async agents(runId: string) { return (await this.store.query<AgentInstance>(this.path('runs', runId, 'agents'))).map((doc) => doc.data); }

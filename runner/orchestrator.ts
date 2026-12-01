@@ -7,7 +7,7 @@ import { combineModes, type ModeEffects } from '../src/core/modes';
 import { ResourceBlockedError } from '../src/core/resources/manager';
 import { readyTasks, assertTransition, isTerminal, progressOf } from '../src/core/tasks';
 import { TOOL_BY_NAME, type ToolSpec } from '../src/core/tools/spec';
-import type { AgentEvent, AgentInstance, AgentRole, Checkpoint, Run, TaskNode } from '../src/core/types';
+import type { AgentEvent, AgentInstance, AgentRole, Checkpoint, ModelCapability, ModelRecord, Run, TaskNode } from '../src/core/types';
 import { canonicalJson, errorMessage, makeId, sha256Hex, truncate } from '../src/core/util';
 import { AgentLoop, describeToolCall, Interrupt, type AgentHost } from './agent';
 import { ArtifactSink } from './artifacts';
@@ -20,6 +20,7 @@ import { closeBrowser } from './tools/browser';
 import type { Capabilities, GitHubContext, ToolContext, ToolResult } from './tools/context';
 import { commitAll, currentBranch, git, headCommit, isDirty, isGitRepo } from './tools/git';
 import { availableSpecs, IMPLEMENTATIONS } from './tools/index';
+import { Supervisor, type SupervisorHost } from './supervisor';
 
 export interface OrchestratorOptions {
   repo: Repo;
@@ -35,6 +36,8 @@ export interface OrchestratorOptions {
   leaseLost: () => boolean;
   pushEnabled: boolean;
   approvalWaitMs?: number;
+  /** Wartezeit auf eine Modellauswahl (Ask Before Switching), danach kontrollierte Pause. */
+  switchWaitMs?: number;
   checkpointEveryToolCalls?: number;
   maxSubagents?: number;
   eventIntervalMs?: number;
@@ -84,6 +87,7 @@ export class RunSession implements AgentHost {
   sink!: ArtifactSink;
   narrator!: Narrator;
   effects!: ModeEffects;
+  supervisor!: Supervisor;
   private progress = 0;
   private toolCallsSinceCheckpoint = 0;
   private lastControlCheck = 0;
@@ -118,10 +122,11 @@ export class RunSession implements AgentHost {
     await this.events.init();
     this.hub = new ModelHub(this.repo, this.options.secrets, this.options.environment, (event) => {
       this.events.emit({ kind: 'resource', status: event.level === 'blocked' ? 'blocked' : event.level === 'info' ? 'info' : 'warning', title: event.message, data: { providerId: event.providerId, model: event.model } });
+      this.supervisor?.notifyResource(event);
     });
     this.hub.cacheDir = this.options.cacheDir;
     this.hub.onStatus = (text) => this.events.emit({ kind: 'status', title: text });
-    const { policy } = await this.hub.load();
+    const { policy, settings } = await this.hub.load();
     this.sink = new ArtifactSink(this.repo, this.runId, this.options.github, this.options.workspace);
     this.effects = combineModes(this.run.modes ?? []);
     this.narrator = new Narrator((title, agentId, taskId) => this.events.emit({ kind: 'status', agentId, taskId, title }), () => new Map([...this.agents.values()].map((agent) => [agent.id, agent.role])));
@@ -129,6 +134,9 @@ export class RunSession implements AgentHost {
     for (const task of await this.repo.tasks(this.runId)) this.tasks.set(task.id, task);
     for (const agent of await this.repo.agents(this.runId)) this.agents.set(agent.id, agent);
     this.rootTaskId = [...this.tasks.values()].find((task) => task.parentId === null && task.inputs?.root === true)?.id ?? null;
+    this.supervisor = new Supervisor(this.supervisorHost());
+    const supervised = await this.supervisor.load(settings?.modelSwitch);
+    this.interruptedHandoffs = supervised.interrupted;
 
     const resumed = this.run.checkpointSeq > 0 || this.run.chain?.sessions > 1 || this.tasks.size > 0;
     this.events.emit({ kind: 'worker', status: 'info', title: resumed ? `Worker ${this.options.workerId} übernimmt den Auftrag (Sitzung ${this.run.chain?.sessions ?? 1}).` : `Worker ${this.options.workerId} startet den Auftrag.`, data: { workerId: this.options.workerId, environment: this.options.environment, zeroCost: policy.zeroCostMode, providers: this.hub.providers.map((provider) => provider.id), models: this.hub.models.length } });
@@ -257,6 +265,26 @@ export class RunSession implements AgentHost {
     this.resumeCheckpoint = checkpoint;
   }
   private resumeCheckpoint: Checkpoint | null = null;
+  private interruptedHandoffs: import('../src/core/types').HandoffRecord[] = [];
+
+  private supervisorHost(): SupervisorHost {
+    const session = this;
+    return {
+      runId: this.runId, repo: this.repo, hub: this.hub, events: this.events, workspace: this.options.workspace, environment: this.options.environment,
+      pushEnabled: this.options.pushEnabled && this.canSync, approvalWaitMs: this.options.switchWaitMs ?? this.options.approvalWaitMs ?? 120_000,
+      run: () => session.run, tasks: () => session.tasks, rootTaskId: () => session.rootTaskId, notes: () => session.notes, modes: () => session.run.modes ?? [],
+      autonomous: () => session.effects.autonomous, gitEnabled: () => session.gitEnabled, baseCommit: () => session.baseCommit, plannedStopAt: () => session.options.plannedStopAt(),
+      checkpoint: (reason) => session.checkpoint(reason), updateAgent: (agent, patch) => session.updateAgent(agent, patch),
+      project: async () => {
+        const project = session.run.projectId ? await session.repo.store.get<{ name?: string; description?: string; instructions?: string }>(session.repo.path('projects', session.run.projectId)).catch(() => null) : null;
+        const repo = session.run.repo?.name ? `${session.run.repo.owner}/${session.run.repo.name}` : null;
+        return { name: project?.data.name ?? null, description: project?.data.description ?? null, instructions: project?.data.instructions ?? null, repo, workBranch: session.run.repo?.workBranch ?? null };
+      },
+      documentedInputLimit: (model) => session.documentedInputLimit(model),
+      spawnReview: (instructions, avoidModels) => session.spawnSubagent(session.ensureMainAgent(), { role: 'qa', instructions }, avoidModels),
+      log: (message) => session.log(message),
+    };
+  }
 
   private resumeContext(): string {
     const cp = this.resumeCheckpoint;
@@ -345,11 +373,20 @@ export class RunSession implements AgentHost {
     const projectText = project?.data.instructions ? `Projektanweisungen (${project.data.name}):\n${project.data.instructions}` : '';
     const initial: ChatMsg[] = [{ role: 'user', content: `Auftrag: ${this.run.title}\n\n${this.run.prompt}${this.rootTaskId ? `\n\n(Hauptaufgabe im Aufgabenbaum: ${this.rootTaskId})` : ''}` }];
     if (this.resumeNotes.length || this.resumeCheckpoint || this.tasks.size > 1) initial.push({ role: 'assistant', content: 'Ich lade den gespeicherten Arbeitsstand.' }, { role: 'user', content: this.resumeContext() });
+    const previousKey = agent.model && agent.providerId ? `${agent.providerId}::${agent.model}` : null;
+    const resumedWork = this.resumeNotes.length > 0 || Boolean(this.resumeCheckpoint) || this.tasks.size > 1;
+    const route = { required: ['tools', ...this.effects.requiredCapabilities.filter((cap) => cap !== 'long-context')] as ModelCapability[], preferQuality: this.effects.preferQuality, preferredKey: this.run.preferredModel ?? previousKey, estimate: { inputTokens: 4000, outputTokens: 1500 } };
     const loop = new AgentLoop(this, agent, {
-      systemPrompt: this.systemPrompt('main', projectText), tools: this.mainTools(),
-      route: { required: ['tools', ...this.effects.requiredCapabilities.filter((cap) => cap !== 'long-context')], preferQuality: this.effects.preferQuality, preferredKey: this.run.preferredModel, estimate: { inputTokens: 4000, outputTokens: 1500 } },
+      systemPrompt: this.systemPrompt('main', projectText), tools: this.mainTools(), route,
       maxTurns: Math.round(80 * this.effects.maxTurnsMultiplier), noProgressTurns: 24, initialMessages: initial,
     });
+    loop.task = initial[0].content;
+    if (resumedWork || this.run.pendingModelSwitch) {
+      // Wiederaufnahme: anderes Modell als zuvor, unterbrochene Übergabe oder Auswahl aus „Ask Before Switching“ → Übergabepaket + Validierung.
+      if (!this.run.pendingModelSwitch) loop.model = await this.selectModel(agent, route, [], true);
+      const outcome = await this.supervisor.resumeAtStart(agent, loop, previousKey, this.interruptedHandoffs);
+      if (outcome) loop.applySwitch(outcome);
+    }
     return loop.run(initial[0].content);
   }
 
@@ -369,25 +406,29 @@ export class RunSession implements AgentHost {
       }
       if (remaining <= 0) throw new Interrupt('yield', 'Geplantes Sitzungsende erreicht – Übergabe an den nächsten Worker.');
     }
-    if (Date.now() - this.lastControlCheck > 4000) {
+    if (Date.now() - this.lastControlCheck > (Number(process.env.AGENTIX_CONTROL_CHECK_MS) || 4000)) {
       this.lastControlCheck = Date.now();
       const doc = await this.repo.run(this.runId);
       if (doc) {
         this.run.control = doc.data.control; this.run.priority = doc.data.priority;
         if (doc.data.control?.cancelRequested) throw new Interrupt('cancel', 'Vom Nutzer abgebrochen.');
         if (doc.data.control?.pauseRequested) throw new Interrupt('pause', 'Vom Nutzer pausiert.');
+        this.supervisor?.noteControl(doc.data.control);
         if (doc.data.lease && doc.data.lease.workerId !== this.options.workerId) throw new Interrupt('lease-lost', 'Ein anderer Worker hält die Lease.');
       }
     }
     void agentId;
   }
 
-  async selectModel(agent: AgentInstance, request: Parameters<AgentHost['selectModel']>[1], exclude: string[]) {
-    const route = await this.hub.route({ ...request, exclude, isFallback: exclude.length > 0 });
+  async selectModel(agent: AgentInstance, request: Parameters<AgentHost['selectModel']>[1], exclude: string[], silentSwitch = false) {
+    const lock = this.supervisor?.policy.mode === 'lock' ? this.supervisor.policy.lockedModel : null;
+    const route = await this.hub.route({ ...request, exclude, isFallback: exclude.length > 0, only: lock ? [lock] : null, preferredKey: lock ?? request.preferredKey });
     if (!route.chosen) {
       const resumeAt = await this.earliestReset(route.candidates.map((candidate) => candidate.model));
+      if (lock) throw new Interrupt('model-lock', `Manual Model Lock: ${lock} ist nicht verfügbar – der Auftrag ist gesichert und pausiert. ${route.candidates.find((candidate) => candidate.model.id === lock)?.rejected ?? 'Modell nicht registriert.'}`, resumeAt);
       throw new Interrupt('resource', route.explanation, resumeAt);
     }
+    if (silentSwitch) return route.chosen;
     if (agent.model !== route.chosen.modelId || agent.providerId !== route.chosen.providerId) {
       const previous = agent.model;
       await this.updateAgent(agent, { model: route.chosen.modelId, providerId: route.chosen.providerId });
@@ -435,7 +476,14 @@ export class RunSession implements AgentHost {
     if (!final || agent.id !== 'main') this.events.emit({ kind: 'message', agentId: agent.id, taskId: agent.taskId, status: 'info', title: truncate(text, 480), detail: text.length > 480 ? text : null });
   }
 
-  followUp(agent: AgentInstance, _finalText: string, round: number): string | null {
+  // Supervisor-Hooks (kontrollierte Übergabepunkte)
+  beforeTurn(agent: AgentInstance, loop: AgentLoop) { return this.supervisor.beforeTurn(agent, loop); }
+  onModelFailure(agent: AgentInstance, model: ModelRecord, error: unknown, loop: AgentLoop) { return this.supervisor.onModelFailure(agent, model, error, loop); }
+  toolsForTurn(agent: AgentInstance, tools: ToolSpec[]) { return this.supervisor.toolsForTurn(agent, tools); }
+
+  async followUp(agent: AgentInstance, _finalText: string, round: number): Promise<string | null> {
+    const pending = await this.supervisor.followUp(agent);
+    if (pending) return pending;
     if (agent.id !== 'main') return null;
     const open = [...this.tasks.values()].filter((task) => task.id !== this.rootTaskId && !isTerminal(task.status) && task.status !== 'failed');
     if (open.length && round < 3) return `Es sind noch ${open.length} Aufgaben offen:\n${open.map((task) => `- [${task.status}] ${task.title} (${task.id})`).join('\n')}\nArbeite sie ab oder schließe sie begründet mit complete_task/fail_task ab, bevor du die Zusammenfassung gibst.`;
@@ -444,7 +492,8 @@ export class RunSession implements AgentHost {
       this.events.emit({ kind: 'status', title: 'Ich prüfe das Ergebnis in einem zusätzlichen Validierungsdurchgang.' });
       return 'Zusätzlicher Validierungsdurchgang (Modus): Prüfe dein Ergebnis kritisch gegen den Auftrag und alle Validierungskriterien. Verifiziere Behauptungen mit Werkzeugen (z. B. Tests, Dateien lesen). Behebe Mängel und antworte dann mit der finalen Zusammenfassung inklusive der Prüfschritte.';
     }
-    return null;
+    // Qualitätskontrolle nach Modellwechsel: unabhängige Prüfung vor dem Abschluss.
+    return this.supervisor.reviewBeforeCompletion(agent);
   }
 
   async updateAgent(agent: AgentInstance, patch: Partial<AgentInstance>) {
@@ -479,6 +528,15 @@ export class RunSession implements AgentHost {
 
   async executeTool(agent: AgentInstance, call: ToolCall): Promise<string> {
     await this.checkControl(agent.id);
+    if (call.name === 'confirm_handoff') {
+      const started = Date.now();
+      this.events.emit({ kind: 'tool', agentId: agent.id, taskId: agent.taskId, tool: call.name, status: 'started', title: 'Übergabe bestätigen', callId: call.id });
+      const content = await this.supervisor.confirm(agent, call);
+      this.events.emit({ kind: 'tool', agentId: agent.id, taskId: agent.taskId, tool: call.name, status: 'ok', title: 'Übergabe bestätigen', detail: truncate(content, 2000), callId: call.id, durationMs: Date.now() - started });
+      return content;
+    }
+    const restricted = this.supervisor.restriction(agent, call.name);
+    if (restricted) return restricted;
     return this.executeToolInner(agent, call, false);
   }
 
@@ -700,7 +758,7 @@ export class RunSession implements AgentHost {
 
   // ───────────────────────────── Subagents ─────────────────────────────
 
-  private async spawnSubagent(parent: AgentInstance, args: { role: string; taskId?: string; instructions: string; files?: string[] }): Promise<ToolResult> {
+  private async spawnSubagent(parent: AgentInstance, args: { role: string; taskId?: string; instructions: string; files?: string[] }, avoidModels: string[] = []): Promise<ToolResult> {
     if (parent.parentId) return { content: 'Subagents können keine weiteren Subagents starten.', isError: true };
     const role = args.role as Exclude<AgentRole, 'main'>;
     if (!ROLE_TOOLS[role]) return { content: `Unbekannte Rolle „${args.role}“. Erlaubt: ${Object.keys(ROLE_TOOLS).join(', ')}`, isError: true };
@@ -718,7 +776,7 @@ export class RunSession implements AgentHost {
     const loop = new AgentLoop(this, agent, {
       systemPrompt: this.systemPrompt(role, args.files?.length ? `Dir exklusiv zugewiesene Dateien/Ordner: ${args.files.join(', ')}` : ''),
       tools, route: { required: ['tools'], preferQuality: role === 'architecture' || role === 'qa' || this.effects.preferQuality, estimate: { inputTokens: 3000, outputTokens: 1500 } },
-      maxTurns: 30, noProgressTurns: 14,
+      maxTurns: 30, noProgressTurns: 14, avoidModels,
     });
     try {
       const result = await loop.run(`Auftrag vom Hauptagenten:\n${args.instructions}${agent.taskId ? `\n\nZugehörige Aufgabe: ${this.tasks.get(agent.taskId)?.title}` : ''}`);
@@ -788,7 +846,7 @@ export class RunSession implements AgentHost {
       results: tasks.filter((task) => task.result).map((task) => `${task.title}: ${truncate(task.result!, 200)}`).slice(-30),
       model: this.agents.get('main')?.model ? { providerId: this.agents.get('main')!.providerId!, model: this.agents.get('main')!.model! } : null,
       usage: { inputTokens: this.run.stats?.inputTokens ?? 0, outputTokens: this.run.stats?.outputTokens ?? 0, modelCalls: this.run.stats?.modelCalls ?? 0 },
-      resources: { plannedStopAt: this.options.plannedStopAt() ? new Date(this.options.plannedStopAt()!).toISOString() : null, firestore: { ...this.repo.store.counters } },
+      resources: { plannedStopAt: this.options.plannedStopAt() ? new Date(this.options.plannedStopAt()!).toISOString() : null, firestore: { ...this.repo.store.counters }, supervisor: this.supervisor?.describe() ?? null },
       memory: { summary, notes: [...this.notes], recentEvents: recent.map((event) => `${event.at.slice(11, 19)} ${event.agentId}: ${event.title}`) },
       agents: [...this.agents.values()].map((agent) => ({ id: agent.id, role: agent.role, status: agent.status, summary: agent.result ? truncate(agent.result, 300) : agent.currentActivity })),
     };
@@ -838,6 +896,8 @@ export class RunSession implements AgentHost {
       resource: { status: 'waiting', title: 'Aktuell ist keine geeignete kostenlose Ressource verfügbar. Die Aufgabe bleibt gespeichert und wartet.' },
       'no-progress': { status: 'paused', title: 'Kein messbarer Fortschritt erkannt – Auftrag zur Prüfung pausiert.' },
       'turn-limit': { status: 'ready', title: 'Rundenlimit dieser Sitzung erreicht – Fortsetzung in einer neuen Sitzung.' },
+      'model-switch': { status: 'waiting', title: 'Ich warte auf deine Modellauswahl. Der Arbeitsstand ist gesichert.' },
+      'model-lock': { status: interrupt.resumeAt ? 'waiting' : 'paused', title: 'Das festgelegte Modell ist nicht verfügbar. Der Auftrag ist gesichert und pausiert.' },
     };
     const target = map[interrupt.kind];
     try { await this.checkpoint(`Unterbrechung: ${interrupt.detail}`); } catch (error) { this.events.emit({ kind: 'error', status: 'error', title: `Checkpoint fehlgeschlagen: ${errorMessage(error)}` }); }
@@ -847,7 +907,7 @@ export class RunSession implements AgentHost {
       for (const task of this.tasks.values()) if (!isTerminal(task.status)) { task.status = 'cancelled'; task.updatedAt = now; writes.push(this.repo.taskWrite(task)); }
       if (writes.length) await this.repo.store.commit(writes);
     }
-    const resumeAt = interrupt.kind === 'resource' ? interrupt.resumeAt ?? new Date(Date.now() + 60 * 60_000).toISOString() : null;
+    const resumeAt = interrupt.kind === 'resource' ? interrupt.resumeAt ?? new Date(Date.now() + 60 * 60_000).toISOString() : interrupt.kind === 'model-lock' ? interrupt.resumeAt : null;
     this.events.emit({ kind: 'status', status: interrupt.kind === 'cancel' ? 'warning' : 'info', title: target.title, detail: `${interrupt.detail}${resumeAt ? `\nNächster Versuch frühestens: ${new Date(resumeAt).toLocaleString('de-DE')}` : ''}` });
     await this.events.flush();
     await this.repo.updateRun(this.runId, {
