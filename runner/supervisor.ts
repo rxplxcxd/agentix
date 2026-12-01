@@ -96,9 +96,15 @@ export class Supervisor {
     return { interrupted };
   }
 
+  private recordWarned = false;
   private async saveRecord(record: HandoffRecord) {
     record.updatedAt = new Date().toISOString();
-    await this.repo.store.commit([{ type: 'set', path: this.repo.path('runs', this.host.runId, 'handoffs', pad(record.seq)), data: record as unknown as Record<string, unknown> }]);
+    try {
+      await this.repo.store.commit([{ type: 'set', path: this.repo.path('runs', this.host.runId, 'handoffs', pad(record.seq)), data: record as unknown as Record<string, unknown> }]);
+    } catch (error) {
+      // Ältere Firestore-Regeln kennen runs/*/handoffs noch nicht: Übergabe läuft weiter, nur das Protokoll fehlt.
+      if (!this.recordWarned) { this.recordWarned = true; this.events.emit({ kind: 'handoff', status: 'warning', title: 'Übergabe-Protokoll konnte nicht gespeichert werden – bitte die Firestore-Regeln aktualisieren (Einrichtung → Datenbank).', detail: errorMessage(error) }); }
+    }
     const index = this.records.findIndex((item) => item.seq === record.seq);
     if (index >= 0) this.records[index] = record; else this.records.unshift(record);
   }

@@ -39,6 +39,21 @@ Status: `[x]` erledigt und getestet · `[~]` umgesetzt, nur teilweise testbar ·
 ## Phase 8 – Tests
 - [x] Unit, Integration, Emulator, Browser-E2E, Online-CI (siehe PROJECT_STATUS.md §3)
 
+## Phase 10 – Master Supervisor & Modellübergabe
+- [x] Kompatibilitäts-Engine, Übergabepaket v1, Auslöser, Modi auto/ask/lock, Validierung, QA, Recovery (10 Runner-Abnahmetests, 8 Unit-Tests)
+- [x] Oberfläche: Modellauswahl-Karte, Reiter „Modelle“, Wechselmodus je Auftrag und als Standard
+- [~] Ask-Modus-Auswahl in der App: Schreibpfad getestet (Runner-Test setzt dieselben Felder), kein eigener Browser-Test
+
+## Phase 11 – Integration Hub
+- [x] MCP-Client (SDK v2, 2026-07-28 + 2025), stdio/HTTP/SSE, API-Adapter, Tool Registry, Berechtigungen, Journal, Timeline, Monitoring, Zero-Cost (3 Runner-Abnahmetests mit echten MCP-Servern, Regeltests)
+- [x] Integration Store mit Katalog, Detailseiten, Installation, Schlüsseln, Browser-/Worker-Test, Registry-Suche, eigener Server, JSON-Import (Browser-Test)
+- [~] OAuth (PKCE) über das MCP-SDK: umgesetzt, gegen echte Anbieter (Notion, Linear …) noch nicht getestet
+- [~] Katalogeinträge mit Anbieterkonto (GitHub-Docker, Notion, Linear, Supabase …): Konfiguration aus Herstellerangaben, echter Test erst mit deinem Konto
+
+## Phase 12 – UX
+- [x] Schreibmaschinen-Effekt, Befehlspalette, Anweisungen an laufende Agenten, Weiterarbeiten, Vorlagen, Benachrichtigungen, Bericht-Export
+- [x] Layout-Prüfung aller Seiten (iPhone + Desktop) als automatischer Test
+
 ## Phase 9 – Deployment
 - [x] CI-Workflow, Pages-Workflow, Worker-Workflow-Vorlage, Dokumentation
 - [ ] Manuelle Schritte des Nutzers (SETUP.md): Firestore-Regeln veröffentlichen, Anmeldearten aktivieren, Token/Repository/Provider einrichten

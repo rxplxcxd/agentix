@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { API_KEY, AUTH_HOST, FS_HOST, PROJECT, adminGet, adminQuery, adminSet, resetEmulators } from '../helpers/emulator';
 import { ROOT, RUNNER } from '../helpers/harness';
 import { mainScript, startScriptedModel } from '../helpers/scriptedModel';
+import { startCalendarMcp } from '../helpers/mcpHttp';
 
 const require = createRequire(import.meta.url);
 // CJS-Variante: das ESM-Paket von libsodium-wrappers 0.7.x ist fehlerhaft gebündelt.
@@ -42,6 +43,11 @@ const shot = (name: string) => page.screenshot({ path: path.join(SHOTS, `${name}
 async function until<T>(fn: () => Promise<T | null | undefined | false>, ms: number, label: string): Promise<T> {
   const end = Date.now() + ms;
   for (;;) { const value = await fn(); if (value) return value; if (Date.now() > end) throw new Error(`Zeitüberschreitung: ${label}`); await new Promise((r) => setTimeout(r, 250)); }
+}
+
+async function currentUid(): Promise<string> {
+  const accounts = await (await fetch(`http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:query`, { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: '{}' })).json();
+  return accounts.userInfo?.find((info: { email: string }) => info.email === 'nutzer@example.test')?.localId as string;
 }
 
 /** Startet den Runner so, wie es der GitHub-Actions-Workflow täte – mit den Secrets, die die Web-App hochgeladen hat. */
@@ -320,6 +326,78 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
     expect(errors.join('\n')).toBe('');
   }, 60_000);
+
+  it('Integration Store: suchen, installieren, Kosten bestätigen, eigenen MCP-Server im Browser verbinden, Berechtigungen, Import, Palette, Vorlage', async () => {
+    const calendar = await startCalendarMcp({ token: 'kal-token-778899', cors: true });
+    const card = (name: string) => page.locator('.int-card').filter({ has: page.locator('.int-card-title strong', { hasText: new RegExp(`^${name}$`) }) });
+    try {
+      await page.goto(`${BASE}#/integrations`);
+      await page.getByLabel('Integrationen durchsuchen').fill('tavily');
+      await card('Tavily').click();
+      const sheet = page.locator('.sheet');
+      await sheet.getByText('Offiziell').first().waitFor();
+      await sheet.getByRole('button', { name: 'Installieren' }).click();
+      await sheet.getByText('Kostenloses Kontingent: bitte bestätigen').waitFor();
+      await sheet.getByText('Kostenlose Nutzung bestätigt').click();
+      await sheet.getByText('Kostenloses Kontingent: bitte bestätigen').waitFor({ state: 'detached' });
+      await sheet.getByLabel('Tavily API-Key').fill('tvly-e2e-key-123');
+      await sheet.getByRole('button', { name: 'Speichern' }).first().click();
+      await sheet.locator('.secret-row').getByText('hinterlegt').waitFor();
+      expect(await until(async () => github.secrets.get('AGENTIX_SECRET_INT_TAVILY_TAVILY_API_KEY'), 10_000, 'GitHub-Secret der Integration')).toBe('tvly-e2e-key-123');
+      await page.getByRole('button', { name: 'Schließen' }).last().click();
+      // Eigener Server (Streamable HTTP, Bearer-Token) – Test direkt im Browser
+      await page.getByRole('tab', { name: /Eigener Server/ }).click();
+      await page.getByLabel('Name *').fill('Teamkalender');
+      await page.getByLabel('Server-URL *').fill(calendar.url);
+      await page.getByLabel('Authentifizierung').selectOption('bearer');
+      await page.getByLabel('Token / Schlüssel').fill('kal-token-778899');
+      await page.getByLabel(/Stichwörter/).fill('kalender, termin');
+      await page.getByRole('button', { name: 'Hinzufügen' }).click();
+      await sheet.getByRole('heading', { name: 'Teamkalender' }).waitFor();
+      await sheet.getByText('Kosten unbekannt: bitte bestätigen').waitFor(); // Zero-Cost: unbekannte Kosten erst nach Bestätigung
+      expect(await sheet.getByRole('button', { name: 'Im Browser testen' }).isDisabled()).toBe(true);
+      await sheet.getByText('Kostenlose Nutzung bestätigt').click();
+      await sheet.getByRole('button', { name: 'Im Browser testen' }).click();
+      await sheet.getByText(/2 Werkzeuge erkannt · Protokoll 2026-07-28/).first().waitFor({ timeout: 20_000 });
+      await sheet.locator('.int-status').getByText('Verbunden').waitFor();
+      await sheet.locator('.tool-list').getByText('create_event').waitFor();
+      await sheet.locator('.tool-list li', { hasText: 'create_event' }).getByText('Lesen und schreiben').waitFor();
+      await sheet.getByLabel('Berechtigung Lesen und schreiben').selectOption('auto');
+      await shot('18-integration-verbunden');
+      expect(calendar.calls).toEqual([]); // Werkzeugerkennung ruft keine Werkzeuge auf
+      await page.getByRole('button', { name: 'Schließen' }).last().click();
+      // JSON-Import (Geheimnis landet im Tresor, nicht in der Datenbank)
+      await page.getByRole('tab', { name: /Eigener Server/ }).click();
+      await page.getByLabel('MCP-Konfiguration (JSON)').fill(JSON.stringify({ mcpServers: { notizen: { command: 'npx', args: ['-y', 'notes-mcp@1.0.0'], env: { NOTES_API_KEY: 'geheim-12345' } } } }));
+      await page.getByRole('button', { name: 'Importieren' }).click();
+      await page.getByText(/1 Server importiert/).waitFor();
+      await page.getByRole('tab', { name: /Installiert/ }).click();
+      for (const name of ['Tavily', 'Teamkalender', 'notizen']) await card(name).waitFor();
+      const stored = await adminQuery(`users/${(await currentUid())}`, 'integrations');
+      expect(JSON.stringify(stored)).not.toContain('geheim-12345');
+      expect(JSON.stringify(stored)).not.toContain('kal-token-778899');
+      // Deinstallieren
+      await card('notizen').click();
+      await sheet.getByRole('button', { name: 'Deinstallieren' }).click();
+      await page.locator('.confirm, .sheet').getByRole('button', { name: 'Entfernen' }).last().click();
+      await card('notizen').waitFor({ state: 'detached' });
+      // Befehlspalette findet Integrationen und Aktionen
+      await page.getByRole('button', { name: /Suchen und Befehle/ }).click();
+      await page.getByLabel('Suchen', { exact: true }).fill('kalender');
+      await page.locator('.palette-item', { hasText: 'Teamkalender' }).first().click();
+      await page.locator('.sheet').getByRole('heading', { name: 'Teamkalender' }).waitFor();
+      await page.getByRole('button', { name: 'Schließen' }).last().click();
+      // Vorlage speichern und wiederverwenden
+      await page.goto(`${BASE}#/chat`);
+      await page.getByLabel('Nachricht').fill('Fasse die offenen Termine im Teamkalender zusammen.');
+      await page.getByRole('button', { name: 'Als Vorlage speichern' }).click();
+      await page.getByText(/Vorlage „Fasse die offenen Termine/).first().waitFor();
+      await page.getByLabel('Nachricht').fill('');
+      await page.locator('.template-use', { hasText: 'Fasse die offenen Termine' }).click();
+      expect(await page.getByLabel('Nachricht').inputValue()).toBe('Fasse die offenen Termine im Teamkalender zusammen.');
+      await page.getByLabel('Nachricht').fill('');
+    } finally { await calendar.close(); }
+  }, 120_000);
 
   it('Layout: keine horizontalen Überläufe und jede Seite vollständig scrollbar (iPhone und Desktop)', async () => {
     const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings'];

@@ -34,7 +34,11 @@ export async function installIntegration(manifest: IntegrationManifest, catalogI
   const existing = integrations.value.find((item) => item.id === manifest.id);
   if (existing) return existing;
   const item = blankInstalled(manifest, catalogId);
-  await store.set(`integrations/${item.id}`, item as unknown as Record<string, unknown>);
+  try { await store.set(`integrations/${item.id}`, item as unknown as Record<string, unknown>); }
+  catch (error) {
+    if (/permission|insufficient/i.test(errorMessage(error))) throw new Error('Die Datenbank lehnt Integrationen ab: Die Firestore-Regeln sind noch nicht aktualisiert. Einrichtung → Datenbank → „Regeln kopieren“ und in der Firebase-Konsole veröffentlichen.');
+    throw error;
+  }
   return item;
 }
 

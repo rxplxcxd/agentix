@@ -44,6 +44,16 @@ describe('Firestore-Regeln (v2)', () => {
     expect((await fsSet(`users/${alice.uid}/chats/c1/messages/m1`, { role: 'hacker', text: 'x' }, alice.idToken)).status).toBe(403);
     expect((await fsSet(`users/${alice.uid}/chats/c1/messages/m1`, { role: 'user', text: 'Hallo' }, alice.idToken)).status).toBe(200);
   });
+  it('Integrationen: nur für den eigenen Nutzer, ohne Klartext-Geheimnisse; Übergabe-Datensätze als Run-Unterkollektion', async () => {
+    const integration = { id: 'notion', catalogId: 'notion', enabled: true, status: 'needs-configuration', secretNames: { OAUTH_TOKENS: 'AGENTIX_SECRET_INT_NOTION_OAUTH_TOKENS' } };
+    expect((await fsSet(`users/${alice.uid}/integrations/notion`, integration, alice.idToken)).status).toBe(200);
+    expect((await fsGet(`users/${alice.uid}/integrations/notion`, bob.idToken)).status).toBe(403);
+    expect((await fsSet(`users/${alice.uid}/integrations/notion`, integration, bob.idToken)).status).toBe(403);
+    for (const leak of [{ token: 'x' }, { secrets: { A: 'b' } }, { accessToken: 'x' }, { refreshToken: 'x' }, { apiKey: 'x' }]) expect((await fsSet(`users/${alice.uid}/integrations/leak`, { ...integration, id: 'leak', ...leak }, alice.idToken)).status).toBe(403);
+    expect((await fsSet(`users/${alice.uid}/integrations/bad`, { id: 'bad', enabled: 'ja' }, alice.idToken)).status).toBe(403);
+    expect((await fsSet(`users/${alice.uid}/runs/good/handoffs/00000001`, { seq: 1, status: 'completed' }, alice.idToken)).status).toBe(200);
+    expect((await fsGet(`users/${alice.uid}/runs/good/handoffs/00000001`, bob.idToken)).status).toBe(403);
+  });
 });
 
 describe('Runner-Persistenz über die Firestore-REST-API (als Nutzer, Regeln aktiv)', () => {

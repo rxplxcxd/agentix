@@ -87,6 +87,17 @@ Hinweis zu Browser-Tests: Einige Anbieter erlauben keine direkten Aufrufe aus de
 - **Automatisierungen → Zeitplan-Wächter**: startet regelmäßig einen kurzen Worker, der wartende Aufträge nach einem Limit-Reset und abgestürzte Läufe fortsetzt und geplante Aufträge anlegt. Ohne Wächter werden diese beim nächsten Öffnen der App fortgesetzt.
 - **Einstellungen → Optionaler lokaler Worker**: für lokale Ollama-Modelle, eigene GPU oder Unreal-Builds auf deinem PC.
 
+## 8a. Nach dem Update auf 2.1 (einmalig)
+1. **Firestore-Regeln neu veröffentlichen**: Einrichtung → Datenbank → „Regeln kopieren“, dann in der Firebase-Konsole (Firestore → Regeln) einfügen und „Veröffentlichen“. Neu sind die Sammlungen `integrations` und `runs/*/handoffs`. Ohne diesen Schritt lassen sich keine Integrationen installieren und Modellwechsel werden ohne Protokoll ausgeführt.
+2. Der Cloud-Worker im Projekt-Repository wurde bereits aktualisiert (Runner 1.1.0, Node 24, Secrets gebündelt). Wer ein anderes Repository nutzt: Einrichtung → Cloud-Worker → „Worker installieren“ erneut ausführen.
+
+## 8b. Integrationen (optional)
+1. Seite **Integrationen** öffnen, Integration wählen, „Installieren“.
+2. Zugang einrichten: Schlüssel eingeben (verschlüsselt im Tresor und als GitHub-Secret) oder bei OAuth-Anbietern „Anmelden“.
+3. Bei unbekannten Kosten bzw. kostenlosem Kontingent „Kostenlose Nutzung bestätigt“ setzen (keine Zahlungsmethode beim Anbieter).
+4. „Im Browser testen“ (Remote-Server mit CORS) oder „Im Worker testen“ (stdio-Server, Server ohne CORS).
+5. Berechtigungen prüfen: Lesen ist automatisch erlaubt, Schreiben/Ausführen/Löschen brauchen standardmäßig deine Freigabe, Admin ist gesperrt.
+
 ## 9. Erster Auftrag
 
 Chat → Symbol „Arbeitsmodus“ → **Agentenmodus** einschalten → Auftrag beschreiben → Senden. Die Auftragskarte zeigt live jede Aktion (aufklappbare Gruppen), **Arbeitsbereich** zeigt Aufgabenbaum, Subagents, Dateien mit Diff, Ergebnisse, Checkpoints und Ressourcen. Du kannst pausieren, fortsetzen, abbrechen, die Priorität ändern und Freigaben erteilen.

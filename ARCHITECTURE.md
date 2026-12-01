@@ -118,6 +118,18 @@ Provider-Adapter: OpenAI-kompatibel (OpenRouter, Groq, Mistral, Hugging Face Rou
 | Prognose | clientseitig beim Rendern aus Verbrauchsbuch |
 | UI | Firestore-Listener nur für sichtbare Aufträge |
 
+## 9a. Master Supervisor (Modellunabhängigkeit)
+- Deterministische Steuerung im Runner (`runner/supervisor.ts`, `src/core/supervisor/*`). Übergaben nur an kontrollierten Punkten (zwischen Modellaufrufen, nach abgeschlossenen Werkzeugaufrufen).
+- Ablauf: Checkpoint → Übergabepaket (`agentix.handoff/v1`, aus Aufgabenbaum, Checkpoint, Journal, Ereignissen, Git, Dokumentation) → Kompatibilitätsbewertung aller registrierten Modelle → Kostenprüfung (nie kostenpflichtig) → Auswahl nach Modus → neuer Kontext aus dem Paket → `confirm_handoff`-Validierung gegen den Plattformzustand → Fortsetzung → QA-Prüfung vor Abschluss.
+- Persistenz: `runs/{id}.supervisor`, `runs/{id}.pendingModelSwitch`, `runs/{id}/handoffs/{seq}`; unterbrochene Übergaben werden beim nächsten Worker erkannt und mit Validierung abgeschlossen.
+- Nutzersteuerung: `control.modelSwitchRequest`, `control.modelSwitchChoice`, `control.instructions` (Anweisungen werden am nächsten kontrollierten Punkt in den Verlauf übernommen und quittiert).
+
+## 9b. Integration Hub
+- `users/{uid}/integrations/{id}`: Manifest (bzw. Katalogverweis), Konfiguration, Secret-**Namen**, Berechtigungen, erkannte Werkzeuge, Status, Nutzung. Geheimnisse liegen nur im Browser-Tresor und als GitHub-Secrets (`AGENTIX_SECRET_INT_<ID>_<NAME>`).
+- Runner (`runner/integrations.ts`): stdio-Server mit minimaler Umgebung (npm via npx mit fester Version, PyPI in eigener venv, OCI via docker), HTTP-Server mit SSRF-Prüfung; Discovery, Timeouts, 30-k-Ausgabelimit, Rate Limit, Reconnect, Schwärzung, Verbrauchsbuch (`int:<id>`).
+- Tool Registry (`src/core/integrations/registry.ts`): native, MCP- und API-Werkzeuge mit einheitlicher ID; der Supervisor wählt pro Aufgabe die relevanten Integrationen, `discover_tools` schaltet weitere frei.
+- Berechtigungen: Stufe aus Werkzeugname und Server-Hinweisen (Hinweise können nur verschärfen); Entscheidung auto/Freigabe/gesperrt je Stufe und Werkzeug; alles mit Außenwirkung läuft über das Ausführungsjournal.
+
 ## 10. Teststrategie
 
 | Ebene | Inhalt | Wo |

@@ -22,7 +22,7 @@ async function send(res: ServerResponse, response: Response) {
   res.end();
 }
 
-export async function startCalendarMcp(options: { token?: string } = {}) {
+export async function startCalendarMcp(options: { token?: string; cors?: boolean } = {}) {
   const calls: string[] = [];
   const events: Array<{ title: string; date: string }> = [];
   const handler = createMcpHandler(() => {
@@ -33,6 +33,10 @@ export async function startCalendarMcp(options: { token?: string } = {}) {
   });
   let origin = '';
   const server: Server = createServer(async (req, res) => {
+    if (options.cors) {
+      res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', '*'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS'); res.setHeader('Access-Control-Expose-Headers', '*');
+      if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+    }
     if (options.token && req.headers.authorization !== `Bearer ${options.token}`) { res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":"unauthorized"}'); return; }
     try { await send(res, await handler.fetch(await toRequest(req, origin))); } catch (error) { res.writeHead(500).end(String(error)); }
   });

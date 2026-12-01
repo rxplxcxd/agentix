@@ -3,7 +3,7 @@ import { createPortal } from 'preact/compat';
 import { INTEGRATION_CATALOG } from '../../core/integrations/catalog';
 import { MODES } from '../../core/modes';
 import { navigate, relTime } from '../hooks';
-import { chats, composerPreset, effectiveSettings, runs, secrets } from '../state';
+import { chats, composerPreset, effectiveSettings, integrations, runs, secrets } from '../state';
 import { Icon } from '../ui/icons';
 
 interface Item { id: string; group: string; icon: string; title: string; hint?: string; keywords?: string; run: () => void }
@@ -35,9 +35,10 @@ export function CommandPalette({ open, onClose, onVault }: { open: boolean; onCl
     for (const chat of chats.value.filter((item) => !item.archived).slice(0, 40)) list.push({ id: `chat-${chat.id}`, group: 'Gespräche', icon: 'chat', title: chat.title, hint: relTime(chat.lastMessageAt), run: go(() => navigate('chat', chat.id)) });
     for (const [page, title, icon, keywords] of PAGES) list.push({ id: `page-${page}`, group: 'Seiten', icon, title, keywords, run: go(() => navigate(page)) });
     for (const mode of MODES) list.push({ id: `mode-${mode.id}`, group: 'Modi', icon: 'layers', title: `Agent mit „${mode.label}“`, hint: mode.short, keywords: mode.description, run: go(() => { navigate('chat'); composerPreset.value = { text: '', agent: true, modes: [mode.id] }; }) });
+    for (const item of integrations.value.filter((entry) => !entry.catalogId)) list.push({ id: `int-own-${item.id}`, group: 'Integrationen', icon: 'link', title: item.manifest.name, hint: 'eigener Server', keywords: `${item.manifest.keywords.join(' ')} ${item.manifest.description}`, run: go(() => navigate('integrations', item.id)) });
     for (const manifest of INTEGRATION_CATALOG) list.push({ id: `int-${manifest.id}`, group: 'Integrationen', icon: 'link', title: manifest.name, hint: manifest.publisher, keywords: manifest.keywords.join(' '), run: go(() => navigate('integrations', manifest.id)) });
     return list;
-  }, [open, runs.value, chats.value, secrets.value, effectiveSettings.value.templates]);
+  }, [open, runs.value, chats.value, secrets.value, effectiveSettings.value.templates, integrations.value]);
   const text = query.trim().toLowerCase();
   const filtered = (text ? items.filter((item) => `${item.title} ${item.hint ?? ''} ${item.keywords ?? ''} ${item.group}`.toLowerCase().includes(text)) : items.filter((item) => ['Aktionen', 'Vorlagen', 'Aufträge', 'Seiten'].includes(item.group))).slice(0, 60);
   useEffect(() => { setActive(0); }, [text]);

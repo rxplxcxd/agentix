@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.1.0 – 01.12.2026
+
+### Neu
+- **Master Supervisor & Modellübergabe**: Fähigkeitsprofile mit Datenherkunft, aufgabenbezogene Kompatibilitätsbewertung (vollständig/weitgehend/eingeschränkt/nicht geeignet), Übergabepaket `agentix.handoff/v1` (18 Bestandteile, versioniert, Integritätsprüfung, an das Kontextfenster angepasst), Auslöser (Rate Limit, Tages-/Monatskontingent, Ausfall, Kontextfenster, Modellfehler, Budget, Nutzerwunsch, Wiederaufnahme), Modi Automatic Smart Switch / Ask Before Switching / Manual Model Lock, Validierung durch das neue Modell (`confirm_handoff`, Analysemodus), unabhängige QA-Prüfung nach dem Wechsel, absturzsichere Übergabe-Protokolle.
+- **Integration Hub**: MCP über das offizielle SDK v2 (Protokoll 2026-07-28 und 2025-Rückfall, Streamable HTTP, HTTP+SSE, stdio im Worker), API-Adapter (REST/GraphQL), gemeinsame Tool Registry, Berechtigungsstufen (Lesen/Schreiben/Ausführen/Löschen/Admin) mit Freigaben, Ausführungsjournal gegen doppelte Aktionen, Timeline-Ereignisse, Ressourcenzählung, Zero-Cost-Prüfung je Integration, dynamische Werkzeugauswahl durch den Supervisor und `discover_tools`.
+- **Integration Store**: Katalog mit über 40 geprüften Einträgen und Quellen, Detailseiten, Installation, verschlüsselte Schlüssel, Verbindungstest im Browser oder Worker, OAuth (PKCE), Live-Suche im offiziellen MCP-Registry, eigener Server per Formular oder JSON-Import.
+- **Smart-Switch-Oberfläche**: Modellauswahl-Karte, Reiter „Modelle“ (aktive Modelle, Wechselmodus, „Modell wechseln“, Wechselverlauf).
+- **Schreibmaschinen-Effekt** für neue Antworten, **Befehlspalette** (⌘K), **Anweisungen an laufende Agenten**, **Weiterarbeiten** auf demselben Branch, **Vorlagen**, **Benachrichtigungen**, **Bericht-Export** (Markdown).
+- Worker-Status in der App (GitHub-Lauf wartet/startet/fehlgeschlagen mit Schritt und Log-Link), automatischer Abgleich fehlender Schlüssel, Workflow übergibt alle Secrets gebündelt.
+
+### Korrigiert
+- **Worker scheiterten in Produktion** an `documents:beginTransaction` (PERMISSION_DENIED für Nutzer-Tokens; der Emulator erlaubt es) – Transaktionen beginnen jetzt mit dem ersten Lesen.
+- Letzte erlaubte Anfrage eines Kontingents wurde als „erschöpft“ gewertet.
+- Seitenleiste: Gespräche auf kurzen Bildschirmen nicht antippbar; Arbeitsbereich im Sheet nicht bis unten scrollbar; Befehlspalette ließ sich ohne Fokus nicht mit Escape schließen; leere Modellantworten erschienen als leere Sprechblase.
+
 ## 2.0.0 – 01.12.2026 (Branch `claude/brave-bell-x2lf6p`)
 
 ### Neu
