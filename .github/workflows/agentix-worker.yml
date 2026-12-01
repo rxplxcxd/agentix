@@ -14,6 +14,10 @@ on:
         description: 'Kettenzähler (intern)'
         required: false
         default: '0'
+      task:
+        description: 'Sonderaufgabe (intern), z. B. integration-test:<id>'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -38,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Werkzeug-Cache laden
         uses: actions/cache/restore@v4
         with:
@@ -55,7 +59,11 @@ jobs:
           AGENTIX_RUN_ID: ${{ github.event.inputs.run_id }}
           AGENTIX_CHAIN: ${{ github.event.inputs.chain || '0' }}
           AGENTIX_SANDBOX: user
+          AGENTIX_TASK: ${{ github.event.inputs.task || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Alle Repository-Secrets als JSON: der Runner übernimmt nur AGENTIX_SECRET_* und bekannte Anbieter-Secrets
+          # und entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
+          AGENTIX_ALL_SECRETS: ${{ toJSON(secrets) }}
 
       - name: Werkzeug-Cache speichern
         if: always() && steps.runner.outputs.cache_changed == 'true'
