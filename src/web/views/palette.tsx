@@ -52,6 +52,7 @@ export function CommandPalette({ open, onClose, onVault }: { open: boolean; onCl
             if (event.key === 'ArrowDown') { event.preventDefault(); setActive((value) => Math.min(filtered.length - 1, value + 1)); }
             else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((value) => Math.max(0, value - 1)); }
             else if (event.key === 'Enter') { event.preventDefault(); filtered[active]?.run(); }
+            else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); }
           }} /><kbd>esc</kbd></div>
         <div class="palette-list" role="listbox">
           {filtered.length ? filtered.map((item, index) => {

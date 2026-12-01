@@ -444,9 +444,11 @@ describe('Agentix im Browser (iPhone)', () => {
       await page.goto(`${BASE}#/chat`);
       await page.getByRole('button', { name: /Suchen und Befehle/ }).click();
       await page.locator('.palette').waitFor();
+      await page.getByLabel('Suchen', { exact: true }).waitFor();
       const palette = await audit();
       if (palette.offenders.length || palette.docOverflow > 0) results[`${size ? 'desktop' : 'iphone'}:palette`] = palette;
-      await page.keyboard.press('Escape');
+      await page.getByLabel('Suchen', { exact: true }).press('Escape');
+      await page.locator('.palette').waitFor({ state: 'detached' });
     }
     await page.setViewportSize(devices['iPhone 15 Pro'].viewport);
     if (Object.keys(results).length) console.log('LAYOUT', JSON.stringify(results, null, 1));
