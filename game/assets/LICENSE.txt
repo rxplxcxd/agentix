@@ -1,0 +1,6 @@
+Assets License Information
+--------------------------
+All graphics, sound effects, and music in this game are procedural / SVG generated or CC0 Public Domain.
+- Visual Assets: Created procedurally & via SVG Canvas rendering (CC0 / Public Domain - Free to use for any purpose).
+- Audio Assets: Generated dynamically via Web Audio API Synthesizer (CC0 / Public Domain - Free to use for any purpose).
+- Engine: Vanilla HTML5 Canvas & JavaScript ES6 Engine (MIT License).
