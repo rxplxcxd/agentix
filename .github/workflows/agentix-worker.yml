@@ -1,0 +1,65 @@
+# Agentix Cloud-Worker – erzeugt vom Agentix-Setup-Assistenten.
+# Läuft auf GitHub-hosted Runnern (für öffentliche Repositories kostenlos, privat: Free-Kontingent).
+# Ein Job läuft höchstens 6 Stunden; der Runner sichert vorher einen Checkpoint und startet bei Bedarf einen Nachfolger.
+name: Agentix Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Agentix-Auftrag (leer = Warteschlange)'
+        required: false
+        default: ''
+      chain:
+        description: 'Kettenzähler (intern)'
+        required: false
+        default: '0'
+
+permissions:
+  contents: write
+  actions: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: agentix-${{ github.event.inputs.run_id || 'queue' }}
+  cancel-in-progress: false
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Startzeit merken
+        run: echo "AGENTIX_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Werkzeug-Cache laden
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/agentix
+          key: agentix-tools-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: agentix-tools-${{ runner.os }}-
+      - name: Agentix Runner
+        id: runner
+        run: node .agentix/runner.mjs
+        env:
+          AGENTIX_FIREBASE_API_KEY: ${{ secrets.AGENTIX_FIREBASE_API_KEY }}
+          AGENTIX_FIREBASE_PROJECT_ID: ${{ secrets.AGENTIX_FIREBASE_PROJECT_ID }}
+          AGENTIX_REFRESH_TOKEN: ${{ secrets.AGENTIX_REFRESH_TOKEN }}
+          AGENTIX_RUN_ID: ${{ github.event.inputs.run_id }}
+          AGENTIX_CHAIN: ${{ github.event.inputs.chain || '0' }}
+          AGENTIX_SANDBOX: user
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Werkzeug-Cache speichern
+        if: always() && steps.runner.outputs.cache_changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/agentix
+          key: agentix-tools-${{ runner.os }}-${{ github.run_id }}
