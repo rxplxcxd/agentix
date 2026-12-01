@@ -90,7 +90,7 @@ function toolContext(ws: string, artifacts: Artifact[]): ToolContext {
   return {
     runId: 'online', agentId: 'main', taskId: null, callId: `c${Date.now()}`, workspace: ws, cacheDir: CACHE, repo, events: new EventBus(repo, 'online'),
     capabilities: { python: 'python3', node: process.version, git: 'git', ffmpeg: null, blender: null, playwright: null, unreal: null, githubToken: false, sandboxUser: null, os: process.platform, arch: process.arch },
-    github: null, secrets: {}, signal: new AbortController().signal, planning: {} as ToolContext['planning'], spawnSubagent: async () => ({ content: '' }),
+    github: null, secrets: {}, signal: new AbortController().signal, planning: {} as ToolContext['planning'], spawnSubagent: async () => ({ content: '' }), discoverTools: async () => ({ content: '' }),
     publishArtifact: async (input) => { const artifact = await sink.publish({ ...input, agentId: 'main', taskId: null, sourceTool: 'online' }); artifacts.push(artifact); return artifact; },
     idempotent: async (_t, _a, run) => ({ result: await run(), replayed: false }), assertWritable: () => undefined, fileEvent: () => undefined,
     runAs: (command, args, options) => runProcess(command, args, options),

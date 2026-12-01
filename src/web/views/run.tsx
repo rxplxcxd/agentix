@@ -5,7 +5,7 @@ import { buildTree, progressOf, type TaskTreeNode } from '../../core/tasks';
 import type { AgentEvent, AgentInstance, Artifact, Checkpoint, FileOp, Run, TaskNode } from '../../core/types';
 import { formatBytes, formatDuration } from '../../core/util';
 import { clock, relTime, useNow, useQuery } from '../hooks';
-import { answerApproval, cancelRun, githubClient, pauseRun, resumeRun, setRunPriority } from '../services/runs';
+import { answerApproval, cancelRun, dispatches, githubClient, pauseRun, resumeRun, setRunPriority } from '../services/runs';
 import { effectiveSettings, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { DiffView, Markdown } from '../ui/markdown';
@@ -113,6 +113,33 @@ export function RunControls({ run, compact, now }: { run: Run; compact?: boolean
   );
 }
 
+/** Sichtbare Rückmeldung zum angeforderten Cloud-Worker (GitHub Actions) und zu Worker-Abstürzen. */
+export function WorkerNotice({ run, now }: { run: Run; now: number }) {
+  const dispatch = dispatches.value[run.id];
+  const leased = Boolean(run.lease && Date.parse(run.lease.expiresAt) > now);
+  if (leased && run.status === 'running') return null;
+  const link = dispatch?.url ?? run.workerError?.runUrl ?? null;
+  const open = link ? <a href={link} target="_blank" rel="noopener noreferrer">Log bei GitHub öffnen</a> : null;
+  if (dispatch && !['picked-up', 'finished'].includes(dispatch.state)) {
+    const waited = formatDuration(now - dispatch.since);
+    const text = {
+      requested: 'Worker wird bei GitHub angefordert …',
+      queued: `Worker wartet bei GitHub Actions auf einen freien Runner (${waited}) …`,
+      in_progress: `Worker startet bei GitHub Actions (${waited}) – er übernimmt den Auftrag in Kürze.`,
+      'picked-up': '', finished: '',
+      failed: dispatch.detail ?? 'Worker ist fehlgeschlagen.',
+      'not-found': dispatch.detail ?? 'Kein Worker-Lauf gefunden.',
+      error: `Worker konnte nicht angefordert werden: ${dispatch.detail ?? ''}`,
+    }[dispatch.state];
+    const bad = ['failed', 'not-found', 'error'].includes(dispatch.state);
+    return <div class={`run-note worker-note ${bad ? 'error' : ''}`} role="status"><Icon name={bad ? 'alert' : 'cloud'} size={15} /> <span>{text}{dispatch.detail && !bad ? ` ${dispatch.detail}` : ''} {open}</span>{bad ? <Button size="sm" variant="ghost" icon="play" onClick={() => void resumeRun(run)}>Erneut versuchen</Button> : null}</div>;
+  }
+  if (run.workerError && !leased && !isTerminalStatus(run.status)) return <div class="run-note worker-note error" role="status"><Icon name="alert" size={15} /> <span>Letzter Worker-Start ist fehlgeschlagen ({relTime(run.workerError.at, now)}): {run.workerError.message} {open}</span></div>;
+  if (dispatch?.state === 'finished' && run.status === 'ready' && !leased) return <div class="run-note worker-note error" role="status"><Icon name="alert" size={15} /> <span>Der Worker-Lauf ist beendet, hat den Auftrag aber nicht übernommen. {open}</span></div>;
+  return null;
+}
+const isTerminalStatus = (status: Run['status']) => ['completed', 'cancelled'].includes(status);
+
 /** Kompakte Auftragskarte direkt im Chat. */
 export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpenWorkspace: () => void; onOpenFile: (path: string) => void }) {
   const now = useNow();
@@ -141,6 +168,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
         </div>
       ) : null}
       {run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < now) ? <div class="run-note error"><Icon name="alert" size={15} /> Der Worker meldet sich nicht mehr (Lease seit {relTime(run.lease?.expiresAt ?? run.updatedAt, now)} abgelaufen). Der Stand ist bis zum letzten Checkpoint gesichert – ein neuer Worker setzt dort fort.</div> : null}
+      <WorkerNotice run={run} now={now} />
       {run.waitingReason && !run.pendingApproval && ['waiting', 'paused', 'ready'].includes(run.status) ? <div class="run-note"><Icon name="info" size={15} /> {run.waitingReason}{run.nextWakeAt ? ` · nächster Versuch ${relTime(run.nextWakeAt, now)}` : ''}</div> : null}
       {run.error && run.status === 'failed' ? <div class="run-note error"><Icon name="alert" size={15} /> {run.error}</div> : null}
       <Collapse open={expanded}>

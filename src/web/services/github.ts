@@ -50,6 +50,7 @@ export class GitHub {
   listSecrets(owner: string, repo: string) { return this.request<{ secrets: Array<{ name: string; updated_at: string }> }>('GET', `/repos/${owner}/${repo}/actions/secrets?per_page=100`); }
   dispatch(owner: string, repo: string, workflow: string, ref: string, inputs: Record<string, string>) { return this.request('POST', `/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, { ref, inputs }); }
   workflowRuns(owner: string, repo: string, workflow: string) { return this.request<{ workflow_runs: Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string; run_started_at: string; event: string }> }>('GET', `/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=10`); }
+  runJobs(owner: string, repo: string, runId: number) { return this.request<{ jobs: Array<{ id: number; status: string; conclusion: string | null; html_url: string; steps?: Array<{ name: string; status: string; conclusion: string | null; number: number }> }> }>('GET', `/repos/${owner}/${repo}/actions/runs/${runId}/jobs`); }
   actionsPermissions(owner: string, repo: string) { return this.request<{ enabled: boolean }>('GET', `/repos/${owner}/${repo}/actions/permissions`); }
 }
 
@@ -96,6 +97,10 @@ on:
         description: 'Kettenzähler (intern)'
         required: false
         default: '0'
+      task:
+        description: 'Sonderaufgabe (intern), z. B. integration-test:<id>'
+        required: false
+        default: ''
 ${options.cron ? `  schedule:\n    - cron: '${options.cron}'\n` : ''}
 permissions:
   contents: write
@@ -120,7 +125,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Werkzeug-Cache laden
         uses: actions/cache/restore@v4
         with:
@@ -137,7 +142,11 @@ jobs:
           AGENTIX_RUN_ID: \${{ github.event.inputs.run_id }}
           AGENTIX_CHAIN: \${{ github.event.inputs.chain || '0' }}
           AGENTIX_SANDBOX: ${options.sandbox === false ? "''" : 'user'}
+          AGENTIX_TASK: \${{ github.event.inputs.task || '' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          # Alle Repository-Secrets als JSON: der Runner übernimmt nur AGENTIX_SECRET_* und bekannte Anbieter-Secrets
+          # und entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
+          AGENTIX_ALL_SECRETS: \${{ toJSON(secrets) }}
 ${secretLines}
       - name: Werkzeug-Cache speichern
         if: always() && steps.runner.outputs.cache_changed == 'true'

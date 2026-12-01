@@ -115,7 +115,7 @@ export class WorkerHost {
       if (run.lease && run.lease.workerId !== this.id && Date.parse(run.lease.expiresAt) > now) return false;
       const lease = { workerId: this.id, acquiredAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString(), expiresAt: new Date(now + (this.options.leaseMs ?? LEASE_MS)).toISOString() };
       const lost = run.lease && run.lease.workerId !== this.id ? { workerId: run.lease.workerId, expiresAt: run.lease.expiresAt, heartbeatAt: run.lease.heartbeatAt } : null;
-      tx.update(this.repo.path('runs', runId), { lease, ...(lost ? { lastLostLease: lost } : {}), status: 'running', 'chain.sessions': (run.chain?.sessions ?? 0) + 1, 'chain.lastWorkerKind': this.options.kind, 'chain.count': this.options.chain, updatedAt: lease.acquiredAt });
+      tx.update(this.repo.path('runs', runId), { lease, ...(lost ? { lastLostLease: lost } : {}), status: 'running', workerError: null, 'chain.sessions': (run.chain?.sessions ?? 0) + 1, 'chain.lastWorkerKind': this.options.kind, 'chain.count': this.options.chain, updatedAt: lease.acquiredAt });
       return true;
     });
   }

@@ -40,7 +40,7 @@ export class EventBus {
     };
     this.buffer.push(event);
     this.statsDelta['stats.events'] = (this.statsDelta['stats.events'] ?? 0) + 1;
-    if (event.kind === 'tool' && event.status !== 'started') this.statsDelta['stats.toolCalls'] = (this.statsDelta['stats.toolCalls'] ?? 0) + 1;
+    if ((event.kind === 'tool' || (event.kind === 'integration' && event.tool)) && event.status !== 'started') this.statsDelta['stats.toolCalls'] = (this.statsDelta['stats.toolCalls'] ?? 0) + 1;
     if (event.kind === 'file' && event.file?.op === 'read') this.statsDelta['stats.filesRead'] = (this.statsDelta['stats.filesRead'] ?? 0) + 1;
     if (event.kind === 'file' && ['create', 'modify', 'delete', 'move', 'copy', 'extract', 'download', 'save'].includes(event.file?.op ?? '')) this.statsDelta['stats.filesChanged'] = (this.statsDelta['stats.filesChanged'] ?? 0) + 1;
     if (event.kind === 'status' || event.kind === 'message') this.lastActivity = event.title;

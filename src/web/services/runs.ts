@@ -1,7 +1,8 @@
+import { signal } from '@preact/signals';
 import { createRun, workBranchFor } from '../../core/runs';
 import type { ChatMessage, ModeId, Run } from '../../core/types';
 import { makeId } from '../../core/util';
-import { db, effectiveSettings, projects, runs, secrets, toast } from '../state';
+import { db, effectiveSettings, projects, providers, runs, saveSettings, secrets, toast } from '../state';
 import { GitHub, WORKFLOW_FILE } from './github';
 
 export function githubClient() {
@@ -11,16 +12,97 @@ export function githubClient() {
 
 export type DispatchResult = { ok: true } | { ok: false; reason: string };
 
-/** Startet einen Cloud-Worker im Projekt-Repository (workflow_dispatch). */
+/** Sichtbarer Zustand eines angeforderten Workers (GitHub-Actions-Lauf), je Auftrag. */
+export interface DispatchState { state: 'requested' | 'queued' | 'in_progress' | 'picked-up' | 'failed' | 'finished' | 'not-found' | 'error'; since: number; url: string | null; detail: string | null; ghRunId: number | null }
+export const dispatches = signal<Record<string, DispatchState>>({});
+const setDispatch = (key: string, patch: Partial<DispatchState>) => { dispatches.value = { ...dispatches.value, [key]: { ...(dispatches.value[key] ?? { state: 'requested', since: Date.now(), url: null, detail: null, ghRunId: null }), ...patch } }; };
+const claimed = new Set<number>();
+
+/** Startet einen Cloud-Worker im Projekt-Repository (workflow_dispatch) und verfolgt den Lauf sichtbar. */
 export async function dispatchWorker(runId: string | null): Promise<DispatchResult> {
   const setup = effectiveSettings.value.github;
   if (!setup?.installedAt) return { ok: false, reason: 'Kein Cloud-Worker eingerichtet. Öffne die Einrichtung.' };
   const client = githubClient();
   if (!client) return { ok: false, reason: 'Tresor gesperrt – entsperre ihn, damit ein Worker gestartet werden kann.' };
+  const key = runId ?? 'queue';
+  const since = Date.now();
+  setDispatch(key, { state: 'requested', since, url: null, detail: null, ghRunId: null });
+  const synced = await ensureWorkerSecrets().catch((error) => { setDispatch(key, { detail: `Schlüssel-Abgleich nicht möglich: ${error instanceof Error ? error.message : String(error)}` }); return [] as string[]; });
+  if (synced.length) toast(`Fehlende Schlüssel für den Worker hinterlegt: ${synced.join(', ')}`, 'success');
+  // Bereits vorhandene Läufe merken, damit der neue Lauf eindeutig zugeordnet wird.
+  const known = new Set((await client.workflowRuns(setup.owner, setup.repo, WORKFLOW_FILE).catch(() => ({ workflow_runs: [] }))).workflow_runs.map((item) => item.id));
   try {
     await client.dispatch(setup.owner, setup.repo, WORKFLOW_FILE, setup.defaultBranch, { run_id: runId ?? '', chain: '0' });
-    return { ok: true };
-  } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    setDispatch(key, { state: 'error', detail: reason });
+    return { ok: false, reason };
+  }
+  void trackDispatch(key, since, known);
+  return { ok: true };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let secretsCheckedAt = 0;
+/**
+ * Stellt sicher, dass jeder eingerichtete Anbieter-Schlüssel aus dem (entsperrten) Tresor auch als GitHub-Actions-Secret
+ * im Projekt-Repository liegt – sonst arbeitet der Worker ohne Schlüssel. Werte verlassen den Browser nur verschlüsselt.
+ */
+export async function ensureWorkerSecrets(force = false): Promise<string[]> {
+  const setup = effectiveSettings.value.github; const client = githubClient(); const vault = secrets.value;
+  if (!setup?.installedAt || !client || !vault) return [];
+  // Eine GitHub-Anfrage je Worker-Start; nur parallele Doppelaufrufe (gleiche Sekunde) werden zusammengefasst.
+  if (!force && Date.now() - secretsCheckedAt < 1000) return [];
+  secretsCheckedAt = Date.now();
+  const wanted = new Set<string>();
+  for (const provider of providers.value) if (provider.enabled && provider.secretName && provider.secretName !== 'GITHUB_TOKEN' && vault[provider.secretName]) wanted.add(provider.secretName);
+  for (const name of ['TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL']) if (vault[name]) wanted.add(name);
+  for (const name of Object.keys(vault)) if (/^AGENTIX_SECRET_INT_/.test(name)) wanted.add(name);
+  if (!wanted.size) return [];
+  const present = new Set((await client.listSecrets(setup.owner, setup.repo)).secrets.map((item) => item.name));
+  const missing = [...wanted].filter((name) => !present.has(name));
+  for (const name of missing) await client.setSecret(setup.owner, setup.repo, name, vault[name]);
+  if (missing.length) await saveSettings({ github: { ...setup, secrets: [...new Set([...(setup.secrets ?? []), ...missing])] } });
+  return missing;
+}
+
+/**
+ * Verfolgt den angeforderten GitHub-Actions-Lauf: wartend → läuft → vom Worker übernommen bzw. fehlgeschlagen
+ * (mit fehlgeschlagenem Schritt und Link zum Log). Ohne diese Rückmeldung bliebe ein abgestürzter Worker unsichtbar.
+ */
+async function trackDispatch(key: string, since: number, known: Set<number>) {
+  const setup = effectiveSettings.value.github; const client = githubClient();
+  if (!setup || !client) return;
+  let ghRunId: number | null = null;
+  for (let attempt = 0; attempt < 90; attempt += 1) {
+    await sleep(attempt === 0 ? 2500 : 4000);
+    if (dispatches.value[key]?.since !== since) return; // neuere Anforderung übernimmt
+    const run = key === 'queue' ? null : runs.value.find((item) => item.id === key);
+    if (run?.lease && Date.parse(run.lease.expiresAt) > Date.now() && Date.parse(run.lease.acquiredAt) >= since - 60_000) { setDispatch(key, { state: 'picked-up', detail: null }); return; }
+    try {
+      if (!ghRunId) {
+        const list = await client.workflowRuns(setup.owner, setup.repo, WORKFLOW_FILE);
+        const candidate = list.workflow_runs.filter((item) => item.event === 'workflow_dispatch' && Date.parse(item.created_at) >= since - 15_000 && !claimed.has(item.id) && !known.has(item.id)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0];
+        if (!candidate) {
+          if (Date.now() - since > 90_000) { setDispatch(key, { state: 'not-found', detail: 'GitHub hat keinen Worker-Lauf gestartet. Prüfe im Repository unter „Actions“, ob Workflows aktiviert sind.' }); return; }
+          continue;
+        }
+        ghRunId = candidate.id; claimed.add(candidate.id);
+        setDispatch(key, { ghRunId, url: candidate.html_url });
+      }
+      const list = await client.workflowRuns(setup.owner, setup.repo, WORKFLOW_FILE);
+      const current = list.workflow_runs.find((item) => item.id === ghRunId);
+      if (!current) continue;
+      if (current.status !== 'completed') { setDispatch(key, { state: current.status === 'in_progress' ? 'in_progress' : 'queued' }); continue; }
+      if (current.conclusion === 'success') { setDispatch(key, { state: 'finished', detail: null }); return; }
+      let step = '';
+      try { const jobs = await client.runJobs(setup.owner, setup.repo, ghRunId); step = jobs.jobs.flatMap((job) => job.steps ?? []).find((item) => item.conclusion === 'failure')?.name ?? ''; } catch { /* optional */ }
+      const workerError = run?.workerError?.message;
+      setDispatch(key, { state: 'failed', detail: `${current.conclusion === 'cancelled' ? 'Worker-Lauf wurde abgebrochen' : `Worker ist fehlgeschlagen${step ? ` (Schritt „${step}“)` : ''}`}${workerError ? `: ${workerError}` : '.'}` });
+      return;
+    } catch (error) { setDispatch(key, { detail: `Status nicht abrufbar: ${error instanceof Error ? error.message : String(error)}` }); }
+  }
 }
 
 export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; projectId: string | null; preferredModel: string | null }) {

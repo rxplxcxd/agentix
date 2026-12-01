@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 const outfile = 'public/runner/agentix-runner.mjs';
 await build({
   entryPoints: ['runner/index.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile,
-  external: ['playwright'], legalComments: 'none', minify: false,
+  external: ['playwright'], legalComments: 'none', minify: true, keepNames: true,
   banner: { js: "import { createRequire as __agentixCreateRequire } from 'node:module'; const require = __agentixCreateRequire(import.meta.url);" },
 });
 const data = await fs.readFile(outfile);

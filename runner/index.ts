@@ -11,6 +11,10 @@
  *   AGENTIX_SANDBOX=user                     Werkzeuge unter separatem OS-Benutzer ausführen (Linux + sudo)
  */
 import fs from 'node:fs/promises';
+import { IntegrationManager } from './integrations';
+import { CATALOG_BY_ID } from '../src/core/integrations/catalog';
+import type { InstalledIntegration } from '../src/core/integrations/types';
+import { DEFAULT_COST_POLICY } from '../src/core/types';
 import os from 'node:os';
 import path from 'node:path';
 import { FileStore } from './store/fileStore';
@@ -22,7 +26,7 @@ import type { GitHubContext } from './tools/context';
 import { WorkerHost } from './worker';
 import type { WorkerKind } from '../src/core/types';
 
-export const RUNNER_VERSION = '1.0.0';
+export const RUNNER_VERSION = '1.1.0';
 const SANDBOX_USER = 'agentix-tool';
 
 const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY'];
@@ -32,6 +36,12 @@ function log(message: string) { process.stdout.write(`[agentix ${new Date().toIS
 /** Liest Secrets einmalig und entfernt sie aus process.env, damit Kindprozesse sie nicht erben. */
 function takeSecrets() {
   const secrets: Record<string, string> = {};
+  const accept = (name: string, value: string) => { if (value && (SECRET_NAMES.includes(name) || /^CUSTOM_[A-Z0-9_]*API_KEY$/.test(name) || /^AGENTIX_SECRET_/.test(name))) secrets[name.replace(/^AGENTIX_SECRET_/, '')] = value; };
+  // Workflow übergibt alle Repository-Secrets gebündelt (toJSON(secrets)); nur bekannte Namen werden übernommen.
+  if (process.env.AGENTIX_ALL_SECRETS) {
+    try { for (const [name, value] of Object.entries(JSON.parse(process.env.AGENTIX_ALL_SECRETS) as Record<string, string>)) if (typeof value === 'string') accept(name, value); } catch { /* ungültig – ignorieren */ }
+    delete process.env.AGENTIX_ALL_SECRETS;
+  }
   for (const [name, value] of Object.entries(process.env)) {
     if (!value) continue;
     if (SECRET_NAMES.includes(name) || /^CUSTOM_[A-Z0-9_]*API_KEY$/.test(name) || /^AGENTIX_SECRET_/.test(name)) { secrets[name.replace(/^AGENTIX_SECRET_/, '')] = value; delete process.env[name]; }
@@ -99,13 +109,39 @@ export async function main() {
     log,
   });
   log(`Agentix Runner ${RUNNER_VERSION} · Speicher: ${repo.store.kind} · Arbeitsbereich: ${workspace} · Werkzeuge: ${Object.entries(capabilities).filter(([, value]) => value).map(([key]) => key).join(', ')}`);
-  const result = await host.loop();
+  const task = process.env.AGENTIX_TASK ?? '';
+  if (task.startsWith('integration-test:')) return runIntegrationTest(repo, task.slice('integration-test:'.length), { secrets, workspace, cacheDir });
+  let result: Awaited<ReturnType<WorkerHost['loop']>>;
+  try { result = await host.loop(); }
+  catch (error) {
+    // Fehler sichtbar machen: am Auftrag (falls bekannt) und am Worker – bestmöglich, ohne den Originalfehler zu überdecken.
+    const message = `${error instanceof Error ? error.message : String(error)}`.slice(0, 1500);
+    const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${repoSlug}/actions/runs/${process.env.GITHUB_RUN_ID}` : null;
+    const at = new Date().toISOString();
+    const targetRun = process.env.AGENTIX_RUN_ID;
+    if (targetRun) await repo.updateRun(targetRun, { workerError: { at, message, runUrl, workerId: host.id }, currentActivity: `Worker-Fehler: ${message.slice(0, 200)}` }).catch(() => undefined);
+    await repo.updateWorker(host.id, { status: 'offline', endedAt: at, error: message }).catch(() => undefined);
+    throw error;
+  }
   if (process.env.GITHUB_OUTPUT) {
     const changed = await fs.stat(path.join(cacheDir, '.changed')).then(() => 'true', () => 'false');
     await fs.appendFile(process.env.GITHUB_OUTPUT, `cache_changed=${changed}\nchained=${result.chained}\n`);
   }
   log(`Beendet: ${result.outcomes.length} Auftrag/Aufträge bearbeitet${result.chained ? ', Nachfolger angefordert' : ''}.`);
   return result;
+}
+
+/** Sonderaufgabe aus der App: Integration im Worker verbinden, Werkzeuge erkennen, Ergebnis speichern. */
+async function runIntegrationTest(repo: Repo, id: string, context: { secrets: Record<string, string>; workspace: string; cacheDir: string }) {
+  const settings = await repo.settings();
+  const policy = { ...DEFAULT_COST_POLICY, ...(settings?.costPolicy ?? {}) };
+  const manager = new IntegrationManager({ repo, secrets: context.secrets, workspace: context.workspace, cacheDir: context.cacheDir, events: null, policy: () => policy, ledger: repo.ledger(), environment: 'runner', projectId: null, log, allowLocalhost: process.env.AGENTIX_ALLOW_TEST_PROVIDER === '1' });
+  const all = await repo.store.query<InstalledIntegration>(repo.path('integrations'));
+  manager.installed = all.map((doc) => doc.data).filter((item) => item.id === id).map((item) => (item.catalogId && CATALOG_BY_ID.has(item.catalogId) ? { ...item, manifest: { ...CATALOG_BY_ID.get(item.catalogId)!, id: item.id } } : item));
+  const result = await manager.test(id);
+  await manager.close();
+  log(`Integrationstest ${id}: ${result.ok ? 'OK' : 'FEHLER'} – ${result.message}`);
+  return { outcomes: [], chained: false };
 }
 
 const invokedDirectly = process.argv[1] && /runner(\/index)?\.(ts|mjs|js)$|agentix-runner\.mjs$/.test(process.argv[1]);

@@ -48,7 +48,7 @@ export interface AgentOptions {
 }
 
 /** Rangfolge für die Werkzeugauswahl bei kleinen Kontextfenstern. */
-const TOOL_PRIORITY = ['plan_tasks', 'start_task', 'complete_task', 'fail_task', 'report_status', 'list_files', 'read_file', 'write_file', 'edit_file', 'search_files', 'run_command', 'git_status', 'git_diff', 'git_commit', 'spawn_subagent', 'web_search', 'fetch_url', 'run_python', 'download_file', 'archive_list', 'archive_extract', 'preview_web', 'browser_open', 'publish_artifact', 'save_note', 'blender_run', 'blender_render', 'git_push'];
+const TOOL_PRIORITY = ['plan_tasks', 'start_task', 'complete_task', 'fail_task', 'report_status', 'discover_tools', 'list_files', 'read_file', 'write_file', 'edit_file', 'search_files', 'run_command', 'git_status', 'git_diff', 'git_commit', 'spawn_subagent', 'web_search', 'fetch_url', 'run_python', 'download_file', 'archive_list', 'archive_extract', 'preview_web', 'browser_open', 'publish_artifact', 'save_note', 'blender_run', 'blender_render', 'git_push'];
 
 export function selectToolsForBudget(tools: ToolSpec[], budgetTokens: number, required: string[] = []): ToolSpec[] {
   const ordered = [...tools].sort((a, b) => {

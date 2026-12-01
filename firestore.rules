@@ -11,7 +11,7 @@ service cloud.firestore {
     }
 
     function topCollection(name) {
-      return name in ['settings', 'vault', 'projects', 'chats', 'providers', 'models', 'runs', 'workers', 'usage', 'meta', 'automations', 'reservations'];
+      return name in ['settings', 'vault', 'projects', 'chats', 'providers', 'models', 'runs', 'workers', 'usage', 'meta', 'automations', 'reservations', 'integrations'];
     }
 
     function runSub(name) {
@@ -27,7 +27,8 @@ service cloud.firestore {
       return noPlaintextSecret()
         && (collection != 'vault' || (request.resource.data.keys().hasOnly(['version', 'kdf', 'iterations', 'salt', 'iv', 'data', 'updatedAt']) && request.resource.data.data is string))
         && (collection != 'runs' || (request.resource.data.status in ['pending', 'ready', 'running', 'waiting', 'paused', 'failed', 'completed', 'cancelled'] && request.resource.data.prompt is string && request.resource.data.prompt.size() <= 40000))
-        && (collection != 'chats' || (request.resource.data.title is string && request.resource.data.title.size() <= 200));
+        && (collection != 'chats' || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
+        && (collection != 'integrations' || (request.resource.data.enabled is bool && !('secrets' in request.resource.data) && !('accessToken' in request.resource.data) && !('refreshToken' in request.resource.data)));
     }
 
     function validMessage() {

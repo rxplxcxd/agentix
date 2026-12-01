@@ -30,7 +30,7 @@ const BASE = `http://127.0.0.1:${PORT}/`;
 let tmp: string; let preview: ChildProcess; let model: Awaited<ReturnType<typeof startScriptedModel>>;
 let browser: any; let page: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const errors: string[] = [];
-const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>> };
+const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>>, runs: [] as Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string; event: string; run_started_at: string }>, breakWorker: false };
 const runners: ChildProcess[] = [];
 let keypair: { publicKey: Uint8Array; privateKey: Uint8Array };
 let cloneCount = 0;
@@ -56,7 +56,11 @@ function startWorker(inputs: Record<string, string>) {
     AGENTIX_WORKSPACE: workspace, AGENTIX_CACHE_DIR: path.join(tmp, 'cache'), AGENTIX_ALLOW_TEST_PROVIDER: '1', AGENTIX_LOCAL_REMOTE: '1', AGENTIX_LEASE_MS: '4000', AGENTIX_HEARTBEAT_MS: '1000', AGENTIX_EVENT_INTERVAL_MS: '400',
   };
   for (const [name, value] of github.secrets) if (name.startsWith('CUSTOM_')) env[name] = value;
+  if (github.breakWorker) env.AGENTIX_REFRESH_TOKEN = 'abgelaufen'; // simuliert einen Worker, der beim Start scheitert
+  const ghRun = { id: 9000 + cloneCount, status: 'in_progress', conclusion: null as string | null, created_at: new Date().toISOString(), run_started_at: new Date().toISOString(), html_url: `https://github.com/testuser/agentix-workspace/actions/runs/${9000 + cloneCount}`, event: 'workflow_dispatch' };
+  github.runs.unshift(ghRun);
   const child = spawn(process.execPath, [RUNNER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.on('exit', (code) => { ghRun.status = 'completed'; ghRun.conclusion = code === 0 ? 'success' : 'failure'; });
   child.stderr!.on('data', (chunk) => process.stdout.write(`[worker${cloneCount}:err] ${chunk}`));
   if (process.env.AGENTIX_TEST_VERBOSE) child.stdout!.on('data', (chunk) => process.stdout.write(`[worker${cloneCount}] ${chunk}`));
   runners.push(child);
@@ -105,6 +109,10 @@ beforeAll(async () => {
       if (method === 'GET') return github.files.has(file) ? json(200, { sha: 'sha-' + file, encoding: 'base64', content: github.files.get(file)!.toString('base64') }) : json(404, { message: 'Not Found' });
       if (method === 'PUT') { const body = JSON.parse(request.postData() ?? '{}'); github.files.set(file, Buffer.from(body.content, 'base64')); return json(201, { content: { path: file } }); }
     }
+    if (p === '/repos/testuser/agentix-workspace/actions/secrets' && method === 'GET') return json(200, { total_count: github.secrets.size, secrets: [...github.secrets.keys()].map((name) => ({ name, updated_at: new Date().toISOString() })) });
+    if (p === '/repos/testuser/agentix-workspace/actions/workflows/agentix-worker.yml/runs') return json(200, { total_count: github.runs.length, workflow_runs: github.runs.slice(0, 10) });
+    const jobs = p.match(/^\/repos\/testuser\/agentix-workspace\/actions\/runs\/(\d+)\/jobs$/);
+    if (jobs) { const ghRun = github.runs.find((item) => item.id === Number(jobs[1])); return json(200, { jobs: [{ id: 1, status: ghRun?.status, conclusion: ghRun?.conclusion, html_url: ghRun?.html_url, steps: [{ number: 1, name: 'Set up job', status: 'completed', conclusion: 'success' }, { number: 5, name: 'Agentix Runner', status: 'completed', conclusion: ghRun?.conclusion === 'failure' ? 'failure' : 'success' }] }] }); }
     const dispatch = p.match(/^\/repos\/testuser\/agentix-workspace\/actions\/workflows\/agentix-worker\.yml\/dispatches$/);
     if (dispatch && method === 'POST') { const body = JSON.parse(request.postData() ?? '{}'); github.dispatches.push(body.inputs ?? {}); startWorker(body.inputs ?? {}); return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }); }
     return json(404, { message: `Test-Doppelgänger: ${method} ${p} nicht definiert` });
@@ -262,6 +270,27 @@ describe('Agentix im Browser (iPhone)', () => {
     await shot('15-checkpoints');
     await page.getByRole('button', { name: 'Schließen' }).last().click();
   }, 90_000);
+
+  it('Worker scheitert beim Start: Karte zeigt Grund, Log-Link und „Erneut versuchen“; fehlende Schlüssel werden automatisch hinterlegt', async () => {
+    const customSecret = [...github.secrets.keys()].find((name) => name.startsWith('CUSTOM_'))!;
+    const value = github.secrets.get(customSecret)!;
+    github.secrets.delete(customSecret); // Schlüssel liegt nur im Tresor, nicht im Repository
+    github.breakWorker = true;
+    await page.goto(`${BASE}#/chat`);
+    await page.getByLabel('Nachricht').fill('Baue ein kleines 2D-Spiel.');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    const card = page.locator('.run-card').last();
+    await card.waitFor({ timeout: 15_000 });
+    await card.getByText(/Worker ist fehlgeschlagen \(Schritt „Agentix Runner“\)/).waitFor({ timeout: 45_000 });
+    expect(await card.getByRole('link', { name: 'Log bei GitHub öffnen' }).getAttribute('href')).toMatch(/actions\/runs\/9\d+/);
+    await card.getByRole('button', { name: 'Erneut versuchen' }).waitFor();
+    expect(github.secrets.get(customSecret)).toBe(value);
+    await shot('16a-worker-fehlgeschlagen');
+    // Nach Behebung startet der erneute Versuch einen funktionierenden Worker
+    github.breakWorker = false;
+    await card.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await card.getByText(/Worker ist fehlgeschlagen/).waitFor({ state: 'detached', timeout: 30_000 });
+  }, 120_000);
 
   it('Ressourcen-Dashboard zeigt gemessene und vom Anbieter bestätigte Werte korrekt gekennzeichnet', async () => {
     await page.goto(`${BASE}#/resources`);

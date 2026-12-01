@@ -183,27 +183,37 @@ export class FirestoreRestStore implements DocStore {
     });
   }
 
+  /**
+   * Transaktion wie in den offiziellen Firebase-SDKs: Sie beginnt mit dem ersten Lesen (batchGet mit newTransaction).
+   * Hinweis: documents:beginTransaction wird von der produktiven Firestore-Datenbank für Endnutzer-Tokens mit
+   * PERMISSION_DENIED abgelehnt (der Emulator erlaubt es) – deshalb wird es hier nicht verwendet.
+   */
   async runTransaction<T>(fn: (tx: Transaction) => Promise<T>, attempts = 5): Promise<T> {
     let lastError: unknown;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const begin = await this.request('POST', `${this.root}:beginTransaction`, { options: { readWrite: {} } });
-      const transaction = begin.transaction as string;
+      let transaction: string | null = null;
       const writes: Write[] = [];
       const tx: Transaction = {
-        get: (path) => this.get(path, transaction),
-        set: (path, data) => { writes.push({ type: 'set', path, data }); },
-        update: (path, data) => { writes.push({ type: 'update', path, data }); },
-        delete: (path) => { writes.push({ type: 'delete', path }); },
+        get: async <D>(docPath: string) => {
+          this.counters.reads += 1;
+          const rows = await this.request('POST', `${this.root}:batchGet`, { documents: [this.name(docPath)], ...(transaction ? { transaction } : { newTransaction: { readWrite: {} } }) }) as Array<{ transaction?: string; found?: { fields?: Record<string, unknown>; updateTime: string } }>;
+          transaction ??= rows.find((row) => row.transaction)?.transaction ?? null;
+          const found = rows.find((row) => row.found)?.found;
+          return found ? { id: docPath.split('/').at(-1)!, path: docPath, data: decodeFields(found.fields ?? {}) as D, updateTime: found.updateTime } : null;
+        },
+        set: (docPath, data) => { writes.push({ type: 'set', path: docPath, data }); },
+        update: (docPath, data) => { writes.push({ type: 'update', path: docPath, data }); },
+        delete: (docPath) => { writes.push({ type: 'delete', path: docPath }); },
       };
       try {
         const result = await fn(tx);
-        if (writes.length) await this.commit(writes, transaction);
-        else await this.request('POST', `${this.root}:rollback`, { transaction }).catch(() => undefined);
+        if (writes.length) await this.commit(writes, transaction ?? undefined);
+        else if (transaction) await this.request('POST', `${this.root}:rollback`, { transaction }).catch(() => undefined);
         return result;
       } catch (error) {
         lastError = error;
         if ((error as { aborted?: boolean }).aborted || error instanceof PreconditionFailed) { await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1))); continue; }
-        await this.request('POST', `${this.root}:rollback`, { transaction }).catch(() => undefined);
+        if (transaction) await this.request('POST', `${this.root}:rollback`, { transaction }).catch(() => undefined);
         throw error;
       }
     }

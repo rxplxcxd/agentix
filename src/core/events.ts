@@ -14,7 +14,7 @@ export interface ActivityGroup {
 }
 
 /** Ereignisarten, die bei aufeinanderfolgendem Auftreten zu einer Aktivitätsgruppe zusammengefasst werden. */
-const GROUPABLE = new Set(['tool', 'file', 'model', 'artifact']);
+const GROUPABLE = new Set(['tool', 'file', 'model', 'artifact', 'integration']);
 
 const FILE_VERB: Record<FileOp, [string, string]> = {
   read: ['Datei gelesen', 'Dateien gelesen'], create: ['Datei erstellt', 'Dateien erstellt'], modify: ['Datei geändert', 'Dateien geändert'], delete: ['Datei gelöscht', 'Dateien gelöscht'],
@@ -26,11 +26,13 @@ const FILE_VERB: Record<FileOp, [string, string]> = {
 export function summarize(events: AgentEvent[]): string {
   const fileOps = new Map<FileOp, Set<string>>();
   const toolCounts = new Map<string, number>();
-  let modelCalls = 0; let artifacts = 0; let errors = 0;
+  let modelCalls = 0; let artifacts = 0; let errors = 0; let integrationCalls = 0;
   for (const event of events) {
     if (event.status === 'error') errors += 1;
     if (event.kind === 'file' && event.file) {
       const set = fileOps.get(event.file.op) ?? new Set<string>(); set.add(event.file.path); fileOps.set(event.file.op, set);
+    } else if (event.kind === 'integration' && event.tool && event.status !== 'started') {
+      integrationCalls += 1;
     } else if (event.kind === 'tool' && event.tool && event.status !== 'started') {
       toolCounts.set(event.tool, (toolCounts.get(event.tool) ?? 0) + 1);
     } else if (event.kind === 'model' && event.status !== 'started') modelCalls += 1;
@@ -50,6 +52,7 @@ export function summarize(events: AgentEvent[]): string {
   const others = [...toolCounts.entries()].filter(([tool]) => ![...commandTools, 'web_search', 'search_files', 'github_search', 'fetch_url', 'browser_open', 'git_commit', 'git_push', 'github_create_pr', 'read_file', 'write_file', 'edit_file', 'list_files'].includes(tool));
   const otherCount = others.reduce((sum, [, count]) => sum + count, 0);
   if (otherCount) parts.push(`${otherCount} weitere ${otherCount === 1 ? 'Aktion' : 'Aktionen'}`);
+  if (integrationCalls) parts.push(`${integrationCalls} ${integrationCalls === 1 ? 'Integrationsaufruf' : 'Integrationsaufrufe'}`);
   if (modelCalls) parts.push(`${modelCalls} ${modelCalls === 1 ? 'Modellaufruf' : 'Modellaufrufe'}`);
   if (artifacts) parts.push(`${artifacts} ${artifacts === 1 ? 'Ergebnis' : 'Ergebnisse'}`);
   if (errors) parts.push(`${errors} Fehler`);

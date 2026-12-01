@@ -42,6 +42,8 @@ export interface ToolContext {
   signal: AbortSignal;
   planning: PlanningApi;
   spawnSubagent: (args: { role: string; taskId?: string; instructions: string; files?: string[] }) => Promise<ToolResult>;
+  /** Tool Registry durchsuchen und Integrationswerkzeuge für den aufrufenden Agenten freischalten. */
+  discoverTools: (query: string, activate: boolean) => Promise<ToolResult>;
   publishArtifact: (input: { absolutePath: string; title?: string; description?: string; kind?: Artifact['kind'] }) => Promise<Artifact>;
   /** Idempotente Ausführung externer Aktionen über das Ausführungsjournal. */
   idempotent: <T>(tool: string, args: Record<string, unknown>, run: () => Promise<T>, verify?: () => Promise<T | null>) => Promise<{ result: T; replayed: boolean }>;

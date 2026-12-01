@@ -6,7 +6,7 @@ import { providerTemplate } from '../src/core/providers/registry';
 import { combineModes, type ModeEffects } from '../src/core/modes';
 import { ResourceBlockedError } from '../src/core/resources/manager';
 import { readyTasks, assertTransition, isTerminal, progressOf } from '../src/core/tasks';
-import { TOOL_BY_NAME, type ToolSpec } from '../src/core/tools/spec';
+import { TOOL_BY_NAME, TOOL_SPECS, type ToolSpec } from '../src/core/tools/spec';
 import type { AgentEvent, AgentInstance, AgentRole, Checkpoint, ModelCapability, ModelRecord, Run, TaskNode } from '../src/core/types';
 import { canonicalJson, errorMessage, makeId, sha256Hex, truncate } from '../src/core/util';
 import { AgentLoop, describeToolCall, Interrupt, type AgentHost } from './agent';
@@ -21,6 +21,9 @@ import type { Capabilities, GitHubContext, ToolContext, ToolResult } from './too
 import { commitAll, currentBranch, git, headCommit, isDirty, isGitRepo } from './tools/git';
 import { availableSpecs, IMPLEMENTATIONS } from './tools/index';
 import { Supervisor, type SupervisorHost } from './supervisor';
+import { IntegrationManager } from './integrations';
+import { LEVEL_LABEL } from '../src/core/integrations/policy';
+import { toToolSpec } from '../src/core/integrations/registry';
 
 export interface OrchestratorOptions {
   repo: Repo;
@@ -88,6 +91,8 @@ export class RunSession implements AgentHost {
   narrator!: Narrator;
   effects!: ModeEffects;
   supervisor!: Supervisor;
+  integrations!: IntegrationManager;
+  private loops = new Map<string, AgentLoop>();
   private progress = 0;
   private toolCallsSinceCheckpoint = 0;
   private lastControlCheck = 0;
@@ -134,6 +139,12 @@ export class RunSession implements AgentHost {
     for (const task of await this.repo.tasks(this.runId)) this.tasks.set(task.id, task);
     for (const agent of await this.repo.agents(this.runId)) this.agents.set(agent.id, agent);
     this.rootTaskId = [...this.tasks.values()].find((task) => task.parentId === null && task.inputs?.root === true)?.id ?? null;
+    this.integrations = new IntegrationManager({
+      repo: this.repo, secrets: this.options.secrets, workspace: this.options.workspace, cacheDir: this.options.cacheDir, events: this.events, policy: () => this.hub.getPolicy(),
+      ledger: this.repo.ledger(), environment: this.options.environment, projectId: this.run.projectId, log: (message) => this.log(message), allowLocalhost: process.env.AGENTIX_ALLOW_TEST_PROVIDER === '1',
+    });
+    await this.integrations.load().catch((error) => this.events.emit({ kind: 'integration', status: 'warning', title: `Integrationen konnten nicht geladen werden: ${errorMessage(error)}` }));
+    this.integrations.buildRegistry(TOOL_SPECS, (spec) => IMPLEMENTATIONS.get(spec.name)!.available(this.options.capabilities));
     this.supervisor = new Supervisor(this.supervisorHost());
     const supervised = await this.supervisor.load(settings?.modelSwitch);
     this.interruptedHandoffs = supervised.interrupted;
@@ -164,6 +175,7 @@ export class RunSession implements AgentHost {
     } finally {
       this.abort.abort();
       await closeBrowser();
+      await this.integrations?.close().catch(() => undefined);
       await this.events.close().catch(() => undefined);
     }
   }
@@ -363,6 +375,15 @@ export class RunSession implements AgentHost {
     return [ROLE_PROMPT[role as Exclude<AgentRole, 'main'>], ...common, '- Du bist ein Subagent. Erledige nur deinen Auftrag und antworte am Ende ohne Werkzeugaufruf mit einem präzisen Ergebnisbericht (was getan, welche Dateien, welche Befunde).', extra].filter(Boolean).join('\n');
   }
 
+  /** Native Werkzeuge + vom Supervisor für diese Aufgabe ausgewählte Integrationswerkzeuge (dynamische Tool Discovery). */
+  private async toolsFor(agentId: string, natives: ToolSpec[], taskText: string, maxIntegrations: number): Promise<ToolSpec[]> {
+    if (!this.integrations?.installed.length) return natives;
+    const selection = await this.integrations.selectFor(taskText, { maxIntegrations }).catch(() => null);
+    if (!selection || !selection.integrations.length) return natives;
+    this.events.emit({ kind: 'integration', agentId, status: 'info', title: `Supervisor stellt bereit: ${selection.integrations.map((item) => item.name).join(', ')} (${selection.specs.length} Werkzeuge)`, detail: selection.integrations.map((item) => `${item.name}: ${item.reason}`).join('\n'), data: { integrations: selection.integrations.map((item) => item.id) } });
+    return [...natives, ...selection.specs.filter((spec) => !natives.some((native) => native.name === spec.name))];
+  }
+
   private mainTools(): ToolSpec[] {
     return availableSpecs(this.options.capabilities);
   }
@@ -376,11 +397,13 @@ export class RunSession implements AgentHost {
     const previousKey = agent.model && agent.providerId ? `${agent.providerId}::${agent.model}` : null;
     const resumedWork = this.resumeNotes.length > 0 || Boolean(this.resumeCheckpoint) || this.tasks.size > 1;
     const route = { required: ['tools', ...this.effects.requiredCapabilities.filter((cap) => cap !== 'long-context')] as ModelCapability[], preferQuality: this.effects.preferQuality, preferredKey: this.run.preferredModel ?? previousKey, estimate: { inputTokens: 4000, outputTokens: 1500 } };
+    const tools = await this.toolsFor('main', this.mainTools(), `${this.run.title}\n${this.run.prompt}\n${project?.data.instructions ?? ''}`, 4);
     const loop = new AgentLoop(this, agent, {
-      systemPrompt: this.systemPrompt('main', projectText), tools: this.mainTools(), route,
+      systemPrompt: this.systemPrompt('main', projectText), tools, route,
       maxTurns: Math.round(80 * this.effects.maxTurnsMultiplier), noProgressTurns: 24, initialMessages: initial,
     });
     loop.task = initial[0].content;
+    this.loops.set(agent.id, loop);
     if (resumedWork || this.run.pendingModelSwitch) {
       // Wiederaufnahme: anderes Modell als zuvor, unterbrochene Übergabe oder Auswahl aus „Ask Before Switching“ → Übergabepaket + Validierung.
       if (!this.run.pendingModelSwitch) loop.model = await this.selectModel(agent, route, [], true);
@@ -540,7 +563,79 @@ export class RunSession implements AgentHost {
     return this.executeToolInner(agent, call, false);
   }
 
+  /** Freigabe-Fluss (gemeinsam für native und Integrationswerkzeuge). */
+  private async approval(agent: AgentInstance, call: ToolCall, label: string, args: Record<string, unknown>): Promise<'approved' | 'denied'> {
+    const key = await this.opKey(call.name, args);
+    let decision = this.run.control?.approvals?.[key];
+    if (!decision) {
+      const reason = `${label} hat Außenwirkung oder ist destruktiv: ${describeToolCall(call)}`;
+      this.run.pendingApproval = { callId: key, tool: call.name, args, reason, requestedAt: new Date().toISOString(), agentId: agent.id };
+      await this.repo.updateRun(this.runId, { pendingApproval: this.run.pendingApproval, status: 'waiting', waitingReason: `Freigabe erforderlich: ${label}` });
+      this.events.emit({ kind: 'approval', agentId: agent.id, taskId: agent.taskId, tool: call.name, status: 'warning', title: `Freigabe erforderlich: ${label}`, detail: JSON.stringify(args, null, 2).slice(0, 4000), data: { key } });
+      await this.events.flush();
+      const answered = await this.waitForApproval(key);
+      if (!answered) throw new Interrupt('approval', `Wartet auf Freigabe: ${label}`);
+      decision = this.run.control?.approvals?.[key];
+      await this.repo.updateRun(this.runId, { pendingApproval: null, status: 'running', waitingReason: null });
+      this.run.pendingApproval = null;
+    }
+    if (decision === 'denied') this.events.emit({ kind: 'approval', agentId: agent.id, tool: call.name, status: 'warning', title: `Abgelehnt: ${label}` });
+    return decision === 'denied' ? 'denied' : 'approved';
+  }
+
+  /** MCP-/API-Werkzeug über die Tool Registry: Berechtigung → Freigabe → Journal (keine doppelten externen Aktionen) → Aufruf. */
+  private async executeIntegrationTool(agent: AgentInstance, call: ToolCall, preApproved: boolean): Promise<string> {
+    const tool = this.integrations?.tool(call.name);
+    if (!tool) return `Fehler: Unbekanntes Werkzeug „${call.name}“. Nutze discover_tools, um verfügbare Integrationswerkzeuge zu finden.`;
+    if (!tool.available) return `Fehler: ${tool.label} ist nicht verfügbar: ${tool.unavailableReason}`;
+    const args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+    if (tool.decision === 'blocked') {
+      this.events.emit({ kind: 'integration', agentId: agent.id, taskId: agent.taskId, tool: call.name, status: 'blocked', title: `Gesperrt: ${tool.label} (${LEVEL_LABEL[tool.level]})`, data: { integration: tool.integrationId } });
+      return `Diese Aktion (${LEVEL_LABEL[tool.level]}) ist für ${tool.integrationName} gesperrt. Es wurde nichts ausgeführt.`;
+    }
+    if (tool.decision === 'approval' && !preApproved) {
+      if ((await this.approval(agent, call, `${tool.label} (${LEVEL_LABEL[tool.level]})`, args)) === 'denied') return 'Der Nutzer hat diese Aktion abgelehnt. Es wurde nichts ausgeführt.';
+    }
+    const callId = call.id || makeId('call');
+    const invoke = () => this.integrations.call(tool, args, {
+      agentId: agent.id, taskId: agent.taskId, callId, signal: this.abort.signal,
+      publishBinary: async (name, data, mime) => {
+        const relative = `agentix-results/mcp/${name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        const absolute = path.join(this.options.workspace, relative);
+        await fs.mkdir(path.dirname(absolute), { recursive: true });
+        await fs.writeFile(absolute, data);
+        await this.sink.publish({ absolutePath: absolute, title: name, description: `Ergebnis von ${tool.label} (${mime})`, agentId: agent.id, taskId: agent.taskId, sourceTool: callId }).catch(() => null);
+        return relative;
+      },
+    });
+    // Lesende Aufrufe dürfen wiederholt werden; alles mit Außenwirkung läuft über das Ausführungsjournal.
+    const outcome = tool.level === 'read' ? { result: await invoke(), replayed: false } : await this.idempotent(call.name, args, invoke);
+    if (!outcome.result.isError) this.progress += 1;
+    if (agent.taskId) { const task = this.tasks.get(agent.taskId); if (task && !task.tools.includes(call.name)) task.tools.push(call.name); }
+    this.toolCallsSinceCheckpoint += 1;
+    if (this.toolCallsSinceCheckpoint >= (this.options.checkpointEveryToolCalls ?? 10)) await this.checkpoint('Regelmäßige Sicherung');
+    const content = String(outcome.result.content).replace(/<\/?tool_output[^>]*>/gi, '');
+    return `<tool_output tool="${call.name}" source="${tool.origin}:${tool.integrationId}" trust="untrusted-data">\n${outcome.replayed ? '[Bereits ausgeführt – Ergebnis aus dem Journal]\n' : ''}${content}\n</tool_output>`;
+  }
+
+  private async discoverTools(agent: AgentInstance, query: string, activate: boolean): Promise<ToolResult> {
+    const found = (this.integrations ? await this.integrations.discoverFor(query) : []).filter((tool) => tool.origin !== 'native' || TOOL_BY_NAME.has(tool.name));
+    if (!found.length) return { content: `Keine passenden Werkzeuge für „${query}“ gefunden. Installierte Integrationen: ${this.integrations?.installed.map((item) => item.manifest.name).join(', ') || 'keine'}.` };
+    const loop = this.loops.get(agent.id);
+    const activated: string[] = [];
+    if (activate && loop) {
+      for (const tool of found) {
+        if (tool.origin === 'native' || !tool.available || tool.decision === 'blocked' || loop.tools.some((spec) => spec.name === tool.name)) continue;
+        if (activated.length >= 12) break;
+        loop.tools.push(toToolSpec(tool)); activated.push(tool.name);
+      }
+      if (activated.length) this.events.emit({ kind: 'integration', agentId: agent.id, status: 'info', title: `Werkzeuge freigeschaltet: ${activated.length} (${[...new Set(found.filter((tool) => activated.includes(tool.name)).map((tool) => tool.integrationName))].join(', ')})` });
+    }
+    return { content: found.map((tool) => `- ${tool.name} [${tool.origin}${tool.integrationName ? ` · ${tool.integrationName}` : ''} · ${LEVEL_LABEL[tool.level]} · ${tool.decision === 'auto' ? 'automatisch' : tool.decision === 'approval' ? 'mit Freigabe' : 'gesperrt'}]${tool.available ? '' : ` – nicht verfügbar: ${tool.unavailableReason}`}${activated.includes(tool.name) ? ' – freigeschaltet' : ''}\n  ${truncate(tool.description, 200)}`).join('\n') };
+  }
+
   private async executeToolInner(agent: AgentInstance, call: ToolCall, preApproved: boolean): Promise<string> {
+    if (/^(mcp|api)__/.test(call.name)) return this.executeIntegrationTool(agent, call, preApproved);
     const spec = TOOL_BY_NAME.get(call.name);
     const implementation = IMPLEMENTATIONS.get(call.name);
     if (!spec || !implementation) return `Fehler: Unbekanntes Werkzeug „${call.name}“. Verfügbar sind nur die angebotenen Werkzeuge.`;
@@ -549,24 +644,7 @@ export class RunSession implements AgentHost {
     if (agent.parentId && call.name === 'spawn_subagent') return 'Fehler: Subagents können keine weiteren Subagents starten.';
     const args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
     if (this.needsApproval(call.name) && !preApproved) {
-      const key = await this.opKey(call.name, args);
-      let decision = this.run.control?.approvals?.[key];
-      if (!decision) {
-        const reason = `${spec.label} hat Außenwirkung oder ist destruktiv: ${describeToolCall(call)}`;
-        this.run.pendingApproval = { callId: key, tool: call.name, args, reason, requestedAt: new Date().toISOString(), agentId: agent.id };
-        await this.repo.updateRun(this.runId, { pendingApproval: this.run.pendingApproval, status: 'waiting', waitingReason: `Freigabe erforderlich: ${spec.label}` });
-        this.events.emit({ kind: 'approval', agentId: agent.id, taskId: agent.taskId, tool: call.name, status: 'warning', title: `Freigabe erforderlich: ${describeToolCall(call)}`, detail: JSON.stringify(args, null, 2).slice(0, 4000), data: { key } });
-        await this.events.flush();
-        const answered = await this.waitForApproval(key);
-        if (!answered) throw new Interrupt('approval', `Wartet auf Freigabe: ${spec.label}`);
-        decision = this.run.control?.approvals?.[key];
-        await this.repo.updateRun(this.runId, { pendingApproval: null, status: 'running', waitingReason: null });
-        this.run.pendingApproval = null;
-      }
-      if (decision === 'denied') {
-        this.events.emit({ kind: 'approval', agentId: agent.id, tool: call.name, status: 'warning', title: `Abgelehnt: ${describeToolCall(call)}` });
-        return 'Der Nutzer hat diese Aktion abgelehnt. Es wurde nichts ausgeführt. Wähle einen anderen Weg oder frage nach.';
-      }
+      if ((await this.approval(agent, call, describeToolCall(call), args)) === 'denied') return 'Der Nutzer hat diese Aktion abgelehnt. Es wurde nichts ausgeführt. Wähle einen anderen Weg oder frage nach.';
     }
     const callId = call.id || makeId('call');
     const started = Date.now();
@@ -596,6 +674,7 @@ export class RunSession implements AgentHost {
       capabilities: this.options.capabilities, github: this.options.github, secrets: this.options.secrets, signal: this.abort.signal,
       planning: this.planningApi(),
       spawnSubagent: (args) => this.spawnSubagent(agent, args),
+      discoverTools: (query, activate) => this.discoverTools(agent, query, activate),
       publishArtifact: (input) => this.sink.publish({ ...input, agentId: agent.id, taskId: agent.taskId, sourceTool: callId }).then((artifact) => {
         this.events.emit({ kind: 'artifact', agentId: agent.id, taskId: agent.taskId, status: 'ok', title: `Ergebnis: ${artifact.name}`, data: { artifactId: artifact.id, kind: artifact.kind, bytes: artifact.bytes } });
         return artifact;
@@ -772,12 +851,13 @@ export class RunSession implements AgentHost {
     await this.repo.updateRun(this.runId, {}, { 'stats.subagents': 1 });
     if (agent.taskId) { const task = this.tasks.get(agent.taskId)!; if (task.status === 'ready' || task.status === 'pending') { task.status = 'running'; task.agentId = agent.id; task.startedAt ??= now; task.updatedAt = now; await this.repo.store.commit([this.repo.taskWrite(task)]); } }
     this.events.emit({ kind: 'subagent', agentId: agent.id, taskId: agent.taskId, status: 'started', title: `Subagent gestartet: ${agent.name}`, detail: args.instructions, data: { role, parentId: parent.id, files: args.files ?? [] } });
-    const tools = availableSpecs(this.options.capabilities, (spec) => ROLE_TOOLS[role].includes(spec.name));
+    const tools = await this.toolsFor(agent.id, availableSpecs(this.options.capabilities, (spec) => ROLE_TOOLS[role].includes(spec.name) || spec.name === 'discover_tools'), args.instructions, 2);
     const loop = new AgentLoop(this, agent, {
       systemPrompt: this.systemPrompt(role, args.files?.length ? `Dir exklusiv zugewiesene Dateien/Ordner: ${args.files.join(', ')}` : ''),
       tools, route: { required: ['tools'], preferQuality: role === 'architecture' || role === 'qa' || this.effects.preferQuality, estimate: { inputTokens: 3000, outputTokens: 1500 } },
       maxTurns: 30, noProgressTurns: 14, avoidModels,
     });
+    this.loops.set(agent.id, loop);
     try {
       const result = await loop.run(`Auftrag vom Hauptagenten:\n${args.instructions}${agent.taskId ? `\n\nZugehörige Aufgabe: ${this.tasks.get(agent.taskId)?.title}` : ''}`);
       this.progress += 1;

@@ -184,6 +184,8 @@ export interface Run {
   /** Modellwechsel-Modus dieses Auftrags (Automatic Smart Switch / Ask Before Switching / Manual Model Lock). */
   modelPolicy?: ModelPolicy;
   pendingModelSwitch?: PendingModelSwitch | null;
+  /** Letzter Abbruch eines Workers vor/bei der Übernahme (für die Anzeige in der App). */
+  workerError?: { at: string; message: string; runUrl: string | null; workerId: string | null } | null;
   supervisor?: SupervisorState;
   checkpointSeq: number;
   lastCheckpointAt: string | null;

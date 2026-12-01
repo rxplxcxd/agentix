@@ -1,6 +1,6 @@
 import type { ToolPermission } from '../types';
 
-export type ToolCategory = 'planning' | 'files' | 'archive' | 'download' | 'code' | 'git' | 'github' | 'browser' | 'research' | 'blender' | 'unreal' | 'media' | 'agents' | 'artifacts';
+export type ToolCategory = 'planning' | 'files' | 'archive' | 'download' | 'code' | 'git' | 'github' | 'browser' | 'research' | 'blender' | 'unreal' | 'media' | 'agents' | 'artifacts' | 'integration';
 
 export interface ToolSpec {
   name: string;
@@ -32,6 +32,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   { name: 'fail_task', category: 'planning', label: 'Aufgabe als fehlgeschlagen markieren', description: 'Markiert eine Aufgabe als fehlgeschlagen mit Begründung.', permission: 'read', requiresApproval: false, requires: [], parameters: obj({ taskId: str('Aufgaben-ID'), error: str('Grund') }, ['taskId', 'error']) },
   { name: 'report_status', category: 'planning', label: 'Statusmeldung', description: 'Kurze, verständliche Statusmeldung an den Nutzer über die aktuelle Arbeit (1 Satz).', permission: 'read', requiresApproval: false, requires: [], parameters: obj({ message: str('Meldung') }, ['message']) },
   { name: 'save_note', category: 'planning', label: 'Notiz speichern', description: 'Speichert eine Arbeitsnotiz im Agentengedächtnis (bleibt über Checkpoints erhalten).', permission: 'read', requiresApproval: false, requires: [], parameters: obj({ note: str('Notiz') }, ['note']) },
+  { name: 'discover_tools', category: 'planning', label: 'Werkzeuge entdecken', description: 'Durchsucht die Tool Registry (native Werkzeuge, MCP-Server, API-Integrationen) nach passenden Werkzeugen und schaltet gefundene Integrationswerkzeuge für dich frei (activate: true).', permission: 'read', requiresApproval: false, requires: [], parameters: obj({ query: str('wonach suchst du, z. B. „Notion Seite anlegen“'), activate: bool('gefundene Integrationswerkzeuge freischalten') }, ['query']) },
   // Subagents
   { name: 'spawn_subagent', category: 'agents', label: 'Subagent starten', description: 'Startet eine eigenständige Agenteninstanz mit eigener Rolle, eigenem Kontext und eigenem Modell für eine unabhängige Teilaufgabe. Rollen: research, coding, architecture, testing, design, asset, documentation, qa. Mehrere Aufrufe in einer Antwort laufen parallel.', permission: 'execute', requiresApproval: false, requires: [],
     parameters: obj({ role: str('Rolle'), taskId: str('zugehörige Aufgaben-ID'), instructions: str('Auftrag an den Subagent'), files: arr('Dateien/Ordner, die der Subagent exklusiv bearbeiten darf') }, ['role', 'instructions']) },
@@ -92,7 +93,7 @@ export const TOOL_SPECS: ToolSpec[] = [
 export const TOOL_BY_NAME = new Map(TOOL_SPECS.map((tool) => [tool.name, tool]));
 
 export const CATEGORY_LABEL: Record<ToolCategory, string> = {
-  planning: 'Planung', files: 'File Manager', archive: 'Archive Manager', download: 'Download Manager', code: 'Code Runner', git: 'Git', github: 'GitHub Manager', browser: 'Browser Automation', research: 'Recherche', blender: 'Blender Runner', unreal: 'Unreal Engine Runner', media: 'Medien', agents: 'Subagents', artifacts: 'Ergebnisse',
+  planning: 'Planung', integration: 'Integrationen', files: 'File Manager', archive: 'Archive Manager', download: 'Download Manager', code: 'Code Runner', git: 'Git', github: 'GitHub Manager', browser: 'Browser Automation', research: 'Recherche', blender: 'Blender Runner', unreal: 'Unreal Engine Runner', media: 'Medien', agents: 'Subagents', artifacts: 'Ergebnisse',
 };
 
 /** Geplante, noch nicht registrierte Erweiterungen (werden in der UI als „geplant“ und nicht als verfügbar gezeigt). */

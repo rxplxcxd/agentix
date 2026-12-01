@@ -37,7 +37,7 @@ beforeAll(async () => {
   const capabilities = await probeCapabilities(path.join(tmp, 'cache'), { githubToken: false, sandboxUser: null });
   ctx = {
     runId: 'run_tools', agentId: 'main', taskId: null, callId: 'x', workspace: ws, cacheDir: path.join(tmp, 'cache'), repo, events, capabilities, github: null, secrets: {}, signal: new AbortController().signal,
-    planning: {} as ToolContext['planning'], spawnSubagent: async () => ({ content: 'n/a' }),
+    planning: {} as ToolContext['planning'], spawnSubagent: async () => ({ content: 'n/a' }), discoverTools: async () => ({ content: '' }),
     publishArtifact: async (input) => { const artifact = await sink.publish({ ...input, agentId: 'main', taskId: null, sourceTool: 'test' }); artifacts.push(artifact); return artifact; },
     idempotent: async (_tool, _args, run) => ({ result: await run(), replayed: false }),
     assertWritable: () => undefined,
