@@ -127,6 +127,8 @@ export interface InstalledIntegration {
   secretNames: Record<string, string>;
   /** Geheimnis liegt (zusätzlich) im verschlüsselten Browser-Tresor. */
   browserSecrets: string[];
+  /** Secrets, die erfolgreich als GitHub-Actions-Secret für den Worker hochgeladen wurden. */
+  workerSecrets?: string[];
   /** Nutzerentscheidung je Stufe; überschreibt manifest.defaultPolicy. */
   policy: Partial<Record<PermissionLevel, PermissionDecision>>;
   /** Einzelne Werkzeuge gezielt sperren/freigeben. */

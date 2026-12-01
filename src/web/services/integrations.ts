@@ -3,7 +3,7 @@
  * (direkt im Browser für HTTP-Server mit CORS, sonst im Cloud-Worker), Berechtigungen, OAuth-Anmeldung (PKCE) und
  * Suche im offiziellen MCP-Registry. Nichts wird als „verbunden“ angezeigt, was nicht tatsächlich getestet wurde.
  */
-import { CATALOG_BY_ID, DEFAULT_SECRET_MAPPING } from '../../core/integrations/catalog';
+import { ADOPTABLE_SECRETS, CATALOG_BY_ID, DEFAULT_SECRET_MAPPING } from '../../core/integrations/catalog';
 import { applyConfig, customManifest, requiredSecrets, runnerSecretName } from '../../core/integrations/policy';
 import type { InstalledIntegration, IntegrationManifest, McpTransport, PermissionDecision, PermissionLevel } from '../../core/integrations/types';
 import { errorMessage } from '../../core/util';
@@ -34,7 +34,7 @@ export async function installIntegration(manifest: IntegrationManifest, catalogI
   const existing = integrations.value.find((item) => item.id === manifest.id);
   if (existing) return existing;
   const item = blankInstalled(manifest, catalogId);
-  try { await store.set(`integrations/${item.id}`, item as unknown as Record<string, unknown>); }
+  try { await store.set(`integrations/${item.id}`, item as unknown as Record<string, unknown>); await adoptSecrets(item); }
   catch (error) {
     if (/permission|insufficient/i.test(errorMessage(error))) throw new Error('Die Datenbank lehnt Integrationen ab: Die Firestore-Regeln sind noch nicht aktualisiert. Einrichtung → Datenbank → „Regeln kopieren“ und in der Firebase-Konsole veröffentlichen.');
     throw error;
@@ -52,19 +52,69 @@ export async function uninstallIntegration(item: InstalledIntegration) {
   if (secrets.value) for (const name of Object.keys(secrets.value)) if (name.startsWith(vaultSecretName(item.id, ''))) await setSecret(name, null);
 }
 
+/** Übernimmt bereits im Tresor vorhandene Schlüssel (z. B. den GitHub-Token aus der Einrichtung). Liefert übernommene Namen. */
+export async function adoptSecrets(item: InstalledIntegration): Promise<string[]> {
+  const vault = secrets.value; if (!vault) return [];
+  const adopted: string[] = [];
+  for (const [name, source] of Object.entries(ADOPTABLE_SECRETS[item.catalogId ?? item.id] ?? {})) {
+    if (vault[source] && !vault[vaultSecretName(item.id, name)]) { await saveIntegrationSecret(item, name, vault[source]); adopted.push(name); }
+  }
+  return adopted;
+}
+
 /** Speichert einen Schlüssel verschlüsselt im Tresor und – wenn ein Worker eingerichtet ist – als GitHub-Secret. */
 export async function saveIntegrationSecret(item: InstalledIntegration, name: string, value: string) {
   const vaultName = vaultSecretName(item.id, name);
   await setSecret(vaultName, value);
   const setup = effectiveSettings.value.github; const client = githubClient();
-  if (setup?.installedAt && client) await client.setSecret(setup.owner, setup.repo, vaultName, value);
-  await updateIntegration(item.id, { browserSecrets: [...new Set([...(item.browserSecrets ?? []), name])], [`secretNames.${name}`]: vaultName });
+  let uploaded = false;
+  if (setup?.installedAt && client) { await client.setSecret(setup.owner, setup.repo, vaultName, value); uploaded = true; }
+  const current = integrations.value.find((entry) => entry.id === item.id) ?? item;
+  await updateIntegration(item.id, { browserSecrets: [...new Set([...(current.browserSecrets ?? []), name])], ...(uploaded ? { workerSecrets: [...new Set([...(current.workerSecrets ?? []), name])] } : {}), [`secretNames.${name}`]: vaultName });
 }
 
 export function secretValue(item: InstalledIntegration, name: string): string | null {
   const vault = secrets.value; if (!vault) return null;
   const mapped = item.secretNames?.[name];
-  return (mapped ? vault[mapped] : null) ?? vault[vaultSecretName(item.id, name)] ?? null;
+  return vault[vaultSecretName(item.id, name)] ?? (mapped ? vault[mapped] : null) ?? null;
+}
+
+export interface SetupStep { id: string; label: string; state: 'ok' | 'missing' | 'error' | 'pending' | 'skip'; detail: string; action?: 'confirm-cost' | 'config' | 'secret' | 'adopt' | 'oauth' | 'test' | 'unlock' }
+
+/** Einrichtungsstand Schritt für Schritt – ehrlich aus gespeicherten Daten und echten Tests abgeleitet. */
+export function setupSteps(item: InstalledIntegration, costAllowed: boolean, costReason: string | null, workerReady: boolean): SetupStep[] {
+  const manifest = manifestOf(item);
+  const steps: SetupStep[] = [{ id: 'installed', label: 'Installiert', state: 'ok', detail: `${manifest.name} ist in deinem Konto gespeichert.` }];
+  steps.push({ id: 'cost', label: 'Kosten geprüft', state: costAllowed ? 'ok' : 'missing', detail: costAllowed ? manifest.cost.notes : costReason ?? 'Bestätigung fehlt', action: costAllowed ? undefined : 'confirm-cost' });
+  if (manifest.config.length) {
+    const open = manifest.config.filter((field) => field.required && !item.config?.[field.key]);
+    steps.push({ id: 'config', label: 'Konfiguration', state: open.length ? 'missing' : 'ok', detail: open.length ? `Fehlt: ${open.map((field) => field.label).join(', ')}` : 'Alle Pflichtfelder ausgefüllt.', action: open.length ? 'config' : undefined });
+  }
+  const names = requiredSecrets(manifest).filter((name) => manifest.env.find((env) => env.name === name)?.required ?? true);
+  if (manifest.auth.type === 'oauth') names.push('OAUTH_TOKENS');
+  if (names.length) {
+    if (!secrets.value) steps.push({ id: 'vault', label: 'Zugang (Tresor)', state: 'pending', detail: 'Tresor gesperrt – entsperren, um den Zugang zu prüfen.', action: 'unlock' });
+    else {
+      const missing = names.filter((name) => !secretValue(item, name));
+      const adoptable = missing.filter((name) => { const source = ADOPTABLE_SECRETS[item.catalogId ?? item.id]?.[name]; return Boolean(source && secrets.value?.[source]); });
+      steps.push({ id: 'vault', label: 'Zugang im Browser', state: missing.length ? 'missing' : 'ok', detail: missing.length ? `Fehlt: ${missing.map((name) => (name === 'OAUTH_TOKENS' ? 'Anmeldung beim Anbieter' : name)).join(', ')}${adoptable.length ? ' – vorhandener Schlüssel kann übernommen werden.' : ''}` : 'Alle Schlüssel verschlüsselt im Tresor.', action: missing.length ? (adoptable.length ? 'adopt' : manifest.auth.type === 'oauth' && missing.includes('OAUTH_TOKENS') ? 'oauth' : 'secret') : undefined });
+    }
+    const notUploaded = names.filter((name) => !item.workerSecrets?.includes(name));
+    steps.push({ id: 'worker', label: 'Zugang im Cloud-Worker', state: !workerReady ? 'skip' : notUploaded.length ? 'missing' : 'ok', detail: !workerReady ? 'Kein Cloud-Worker eingerichtet – nur Browser-Nutzung.' : notUploaded.length ? `Noch nicht an den Worker übertragen: ${notUploaded.join(', ')} – Schlüssel erneut speichern.` : 'Als verschlüsselte GitHub-Secrets hinterlegt.', action: workerReady && notUploaded.length ? 'secret' : undefined });
+  }
+  const test = item.lastTest;
+  steps.push({ id: 'test', label: 'Verbindung getestet', state: !test ? 'pending' : test.ok ? 'ok' : 'error', detail: !test ? 'Noch nicht getestet.' : test.ok ? `${test.message} (${test.where === 'browser' ? 'Browser' : 'Cloud-Worker'})` : diagnose(test.message), action: test?.ok ? undefined : 'test' });
+  if (manifest.kind === 'mcp') steps.push({ id: 'tools', label: 'Werkzeuge erkannt', state: item.tools?.length ? 'ok' : 'pending', detail: item.tools?.length ? `${item.tools.length} Werkzeuge für Agenten verfügbar.` : 'Werden beim ersten erfolgreichen Test erkannt.' });
+  return steps;
+}
+
+/** Verständliche Ursache für typische Fehlermeldungen. */
+export function diagnose(message: string) {
+  if (/401|unauthori[sz]ed|requires authorization/i.test(message)) return `Der Server verlangt eine Anmeldung, der Schlüssel fehlt oder wurde abgelehnt. Schlüssel prüfen bzw. neu erstellen und speichern. (${message.slice(0, 120)})`;
+  if (/403|forbidden/i.test(message)) return `Zugriff verweigert: Der Schlüssel hat nicht die nötigen Rechte. (${message.slice(0, 120)})`;
+  if (/CORS|Browser-Verbindungen/i.test(message)) return 'Der Server erlaubt keine Verbindungen direkt aus dem Browser – „Im Worker testen“ verwenden.';
+  if (/ENOTFOUND|fetch failed|getaddrinfo|Zeitüberschreitung/i.test(message)) return `Server nicht erreichbar – Adresse prüfen. (${message.slice(0, 120)})`;
+  return message;
 }
 
 export function missingSetup(item: InstalledIntegration): string[] {
@@ -73,7 +123,7 @@ export function missingSetup(item: InstalledIntegration): string[] {
   for (const field of manifest.config) if (field.required && !item.config?.[field.key]) missing.push(field.label);
   for (const name of requiredSecrets(manifest)) {
     const spec = manifest.env.find((env) => env.name === name);
-    if ((spec ? spec.required : true) && !item.browserSecrets?.includes(name) && !item.secretNames?.[name]) missing.push(name);
+    if ((spec ? spec.required : true) && !item.browserSecrets?.includes(name)) missing.push(name);
   }
   if (manifest.auth.type === 'oauth' && !item.browserSecrets?.includes('OAUTH_TOKENS')) missing.push('OAuth-Anmeldung');
   return missing;

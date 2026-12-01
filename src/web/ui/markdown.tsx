@@ -8,7 +8,7 @@ marked.use({
     code({ text, lang }) {
       const language = (lang ?? '').split(/\s/)[0].replace(/[^\w+#-]/g, '');
       const escaped = text.replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!);
-      return `<div class="code-block"><div class="code-head"><span>${language || 'Text'}</span><button type="button" class="code-copy" data-copy>Kopieren</button></div><pre><code class="${language ? `language-${language}` : ''}">${escaped}</code></pre></div>`;
+      return `<div class="code-block"><div class="code-head"><span>${language || 'Text'}</span><button type="button" class="code-copy" data-copy>Kopieren</button></div><pre><code class="${language ? `language-${language}` : ''}">${escaped}</code></pre><button type="button" class="code-copy code-copy-bottom" data-copy aria-label="Code kopieren">Kopieren</button></div>`;
     },
     table(token) {
       const header = `<tr>${token.header.map((cell) => `<th${cell.align ? ` style="text-align:${cell.align}"` : ''}>${this.parser.parseInline(cell.tokens)}</th>`).join('')}</tr>`;
@@ -41,6 +41,15 @@ function loadHighlighter() {
   return highlighter;
 }
 
+/** Text in die Zwischenablage (mit Rückfall für ältere iOS-Versionen). */
+export async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const area = document.createElement('textarea'); area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
+    document.body.append(area); area.select(); const ok = document.execCommand('copy'); area.remove(); return ok;
+  }
+}
+
 export function renderMarkdown(text: string) {
   return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ADD_ATTR: ['target', 'data-copy'] });
 }
@@ -63,10 +72,16 @@ export function Markdown({ text, class: className, caret }: { text: string; clas
     if (blocks.length) void loadHighlighter().then((hljs) => blocks.forEach((block) => { if (!block.dataset.highlighted) { try { hljs.highlightElement(block); } catch { /* unbekannte Sprache */ } } }));
   }, [html]);
   const onClick = (event: MouseEvent) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-copy]');
-    if (!button) return;
-    const code = button.closest('.code-block')?.querySelector('code')?.textContent ?? '';
-    void navigator.clipboard.writeText(code).then(() => { button.textContent = 'Kopiert'; setTimeout(() => { button.textContent = 'Kopieren'; }, 1600); });
+    const target = event.target as HTMLElement;
+    const button = target.closest<HTMLButtonElement>('[data-copy]');
+    if (button) {
+      const code = button.closest('.code-block')?.querySelector('code')?.textContent ?? '';
+      void copyText(code).then(() => { for (const item of button.closest('.code-block')?.querySelectorAll<HTMLButtonElement>('[data-copy]') ?? []) { item.textContent = 'Kopiert ✓'; setTimeout(() => { item.textContent = 'Kopieren'; }, 1600); } });
+      return;
+    }
+    // Inline-Code (z. B. ein Befehl im Fließtext) per Tippen kopieren
+    const inline = target.closest('code');
+    if (inline && !inline.closest('pre')) void copyText(inline.textContent ?? '').then(() => { inline.classList.add('copied'); setTimeout(() => inline.classList.remove('copied'), 1200); });
   };
   return <div ref={ref} class={`prose ${className ?? ''}`} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 }

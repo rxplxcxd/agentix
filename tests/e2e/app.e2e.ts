@@ -337,14 +337,26 @@ describe('Agentix im Browser (iPhone)', () => {
       const sheet = page.locator('.sheet');
       await sheet.getByText('Offiziell').first().waitFor();
       await sheet.getByRole('button', { name: 'Installieren' }).click();
-      await sheet.getByText('Kostenloses Kontingent: bitte bestätigen').waitFor();
-      await sheet.getByText('Kostenlose Nutzung bestätigt').click();
-      await sheet.getByText('Kostenloses Kontingent: bitte bestätigen').waitFor({ state: 'detached' });
+      const check = sheet.locator('.setup-check');
+      await check.getByText('Nächster Schritt: Kosten geprüft').waitFor();
+      await check.getByRole('button', { name: 'Bestätigen' }).click();
+      await check.getByText('Nächster Schritt: Zugang im Browser').waitFor();
       await sheet.getByLabel('Tavily API-Key').fill('tvly-e2e-key-123');
       await sheet.getByRole('button', { name: 'Speichern' }).first().click();
       await sheet.locator('.secret-row').getByText('hinterlegt').waitFor();
+      await check.getByText('Nächster Schritt: Verbindung getestet').waitFor(); // Tresor und Worker erledigt
+      await check.locator('li.step-ok', { hasText: 'Zugang im Cloud-Worker' }).waitFor();
       expect(await until(async () => github.secrets.get('AGENTIX_SECRET_INT_TAVILY_TAVILY_API_KEY'), 10_000, 'GitHub-Secret der Integration')).toBe('tvly-e2e-key-123');
       await page.getByRole('button', { name: 'Schließen' }).last().click();
+      // GitHub übernimmt den Token aus der Einrichtung automatisch (Tresor + Worker-Secret)
+      await page.getByLabel('Integrationen durchsuchen').fill('github');
+      await card('GitHub').click();
+      await sheet.getByRole('button', { name: 'Installieren' }).click();
+      await sheet.locator('.setup-check li.step-ok', { hasText: 'Zugang im Browser' }).waitFor();
+      expect(await until(async () => github.secrets.get('AGENTIX_SECRET_INT_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN'), 10_000, 'GitHub-Token übernommen')).toBeTruthy();
+      await shot('17b-github-checkliste');
+      await page.getByRole('button', { name: 'Schließen' }).last().click();
+      await page.getByLabel('Integrationen durchsuchen').fill('');
       // Eigener Server (Streamable HTTP, Bearer-Token) – Test direkt im Browser
       await page.getByRole('tab', { name: /Eigener Server/ }).click();
       await page.getByLabel('Name *').fill('Teamkalender');
@@ -354,12 +366,13 @@ describe('Agentix im Browser (iPhone)', () => {
       await page.getByLabel(/Stichwörter/).fill('kalender, termin');
       await page.getByRole('button', { name: 'Hinzufügen' }).click();
       await sheet.getByRole('heading', { name: 'Teamkalender' }).waitFor();
-      await sheet.getByText('Kosten unbekannt: bitte bestätigen').waitFor(); // Zero-Cost: unbekannte Kosten erst nach Bestätigung
+      await sheet.locator('.setup-check').getByText(/Kosten unbekannt: bitte bestätigen/).first().waitFor(); // Zero-Cost: unbekannte Kosten erst nach Bestätigung
       expect(await sheet.getByRole('button', { name: 'Im Browser testen' }).isDisabled()).toBe(true);
-      await sheet.getByText('Kostenlose Nutzung bestätigt').click();
+      await sheet.locator('.setup-check').getByRole('button', { name: 'Bestätigen' }).click();
       await sheet.getByRole('button', { name: 'Im Browser testen' }).click();
       await sheet.getByText(/2 Werkzeuge erkannt · Protokoll 2026-07-28/).first().waitFor({ timeout: 20_000 });
       await sheet.locator('.int-status').getByText('Verbunden').waitFor();
+      await sheet.locator('.setup-check').getByText('Einsatzbereit').waitFor();
       await sheet.locator('.tool-list').getByText('create_event').waitFor();
       await sheet.locator('.tool-list li', { hasText: 'create_event' }).getByText('Lesen und schreiben').waitFor();
       await sheet.getByLabel('Berechtigung Lesen und schreiben').selectOption('auto');
@@ -434,6 +447,7 @@ describe('Agentix im Browser (iPhone)', () => {
       await page.waitForTimeout(600);
       const chatResult = await audit();
       if (chatResult.offenders.length || chatResult.docOverflow > 0 || chatResult.unreachable.length) results[`${size ? 'desktop' : 'iphone'}:chat-run`] = chatResult;
+      expect(await page.evaluate(() => Math.min(...[...document.querySelectorAll('.msg-assistant .msg-body')].map((el) => el.getBoundingClientRect().width)))).toBeGreaterThan(200);
       if (!size) { await shot('layout-chat-run'); await page.locator('.workspace-bar').click(); }
       const workspace = page.locator(size ? '.workspace-pane' : '.sheet');
       await workspace.getByRole('tab', { name: /Modelle/ }).click();

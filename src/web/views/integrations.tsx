@@ -4,7 +4,7 @@ import { DECISION_LABEL, evaluateIntegrationCost, importMcpConfig, LEVEL_LABEL, 
 import { STATUS_LABEL, type InstalledIntegration, type IntegrationCategory, type IntegrationManifest, type IntegrationStatus, type McpTransport, PERMISSION_LEVELS, type PermissionDecision } from '../../core/integrations/types';
 import { errorMessage, formatNumber } from '../../core/util';
 import { navigate, relTime, route, useNow } from '../hooks';
-import { addCustomServer, addFromRegistry, installIntegration, manifestOf, missingSetup, saveIntegrationSecret, searchMcpRegistry, secretValue, setPolicy, startOAuth, testInBrowser, testInWorker, uninstallIntegration, updateIntegration, type RegistryEntry } from '../services/integrations';
+import { addCustomServer, addFromRegistry, adoptSecrets, installIntegration, manifestOf, saveIntegrationSecret, searchMcpRegistry, secretValue, setPolicy, setupSteps, startOAuth, testInBrowser, testInWorker, uninstallIntegration, updateIntegration, type RegistryEntry, type SetupStep } from '../services/integrations';
 import { cloud, effectiveSettings, integrations, secrets, toast, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { Button, Card, Empty, Field, PageHeader, Pill, Sheet, Tabs, Toggle, useConfirm } from '../ui/primitives';
@@ -33,6 +33,7 @@ function IntegrationCard({ manifest, installed, onOpen }: { manifest: Integratio
       <div class="int-card-top"><span class="int-icon" aria-hidden="true">{manifest.name.slice(0, 1)}</span><div class="int-card-title"><strong class="clamp1">{manifest.name}</strong><small class="muted clamp1">{manifest.publisher}</small></div>{installed ? <Pill tone={STATUS_TONE[installed.status]} dot>{STATUS_LABEL[installed.status]}</Pill> : null}</div>
       <p class="clamp2 small">{manifest.description}</p>
       <div class="tag-row"><VerificationPill manifest={manifest} /><Pill>{KIND_LABEL[manifest.kind]}</Pill><Pill tone={cost.tone}>{cost.text}</Pill>{manifest.support !== 'ready' ? <Pill tone="amber">{SUPPORT_LABEL[manifest.support]}</Pill> : null}</div>
+      {installed ? (() => { const steps = setupSteps(installed, evaluateIntegrationCost(effectiveSettings.value.costPolicy, manifest, installed.freeConfirmed).allowed, null, Boolean(effectiveSettings.value.github?.installedAt)); const done = steps.filter((step) => step.state === 'ok' || step.state === 'skip').length; return <div class="int-progress"><i><b style={{ width: `${(done / steps.length) * 100}%` }} /></i>{done}/{steps.length} eingerichtet</div>; })() : null}
     </button>
   );
 }
@@ -49,12 +50,32 @@ function transportText(transport: McpTransport | null) {
 
 function SecretInput({ item, name, label }: { item: InstalledIntegration; name: string; label: string }) {
   const [value, setValue] = useState(''); const [busy, setBusy] = useState(false);
-  const stored = Boolean(secretValue(item, name)) || item.browserSecrets?.includes(name) || Boolean(item.secretNames?.[name]);
+  const stored = Boolean(secretValue(item, name)) || (!secrets.value && Boolean(item.browserSecrets?.includes(name)));
   return (
     <form class="row-wrap secret-row" onSubmit={async (event) => { event.preventDefault(); if (!value.trim()) return; setBusy(true); try { await saveIntegrationSecret(item, name, value.trim()); setValue(''); toast(`${name} verschlüsselt gespeichert.`, 'success'); } catch (error) { toast(errorMessage(error), 'error'); } finally { setBusy(false); } }}>
       <label class="grow"><span class="field-label">{label} {stored ? <Pill tone="green">hinterlegt</Pill> : <Pill tone="amber">fehlt</Pill>}</span><input type="password" autoComplete="off" value={value} placeholder={stored ? '•••••• (neu setzen)' : name} onInput={(event) => setValue((event.target as HTMLInputElement).value)} aria-label={label} /></label>
       <Button type="submit" size="sm" loading={busy} disabled={!value.trim() || !secrets.value}>Speichern</Button>
     </form>
+  );
+}
+
+const STEP_ICON: Record<SetupStep['state'], string> = { ok: 'check', missing: 'alert', error: 'close', pending: 'clock', skip: 'info' };
+
+/** Visuelle Einrichtungs-Checkliste: was ist erledigt, was fehlt, und der passende nächste Schritt. */
+function SetupChecklist({ steps, onAction, busy }: { steps: SetupStep[]; onAction: (step: SetupStep) => void; busy: string | null }) {
+  const done = steps.filter((step) => step.state === 'ok' || step.state === 'skip').length;
+  const next = steps.find((step) => step.state !== 'ok' && step.state !== 'skip');
+  return (
+    <div class="setup-check" aria-label="Einrichtungsstand">
+      <div class="setup-progress"><div class="setup-ring" style={{ '--p': `${Math.round((done / steps.length) * 100)}` } as never}><span>{done}/{steps.length}</span></div><div><strong>{next ? `Nächster Schritt: ${next.label}` : 'Einsatzbereit'}</strong><p class="small muted">{next ? next.detail : 'Alle Schritte erledigt – Agenten können die Integration nutzen.'}</p></div></div>
+      <ol class="setup-steps">{steps.map((step) => (
+        <li key={step.id} class={`step-${step.state}`}>
+          <span class="step-dot"><Icon name={STEP_ICON[step.state]} size={12} /></span>
+          <div class="grow"><strong>{step.label}</strong><p class="small muted">{step.detail}</p></div>
+          {step.action && step.action !== 'config' && step.action !== 'secret' ? <Button size="sm" variant={step === next ? 'primary' : 'secondary'} loading={busy === step.action} onClick={() => onAction(step)}>{{ 'confirm-cost': 'Bestätigen', adopt: 'Übernehmen', oauth: 'Anmelden', test: 'Testen', unlock: 'Entsperren' }[step.action]}</Button> : null}
+        </li>
+      ))}</ol>
+    </div>
   );
 }
 
@@ -65,15 +86,22 @@ function InstalledPanel({ item }: { item: InstalledIntegration }) {
   const [config, setConfig] = useState<Record<string, string>>(item.config ?? {});
   const { ask, dialog } = useConfirm();
   const cost = evaluateIntegrationCost(effectiveSettings.value.costPolicy, manifest, item.freeConfirmed);
-  const missing = missingSetup(item);
   const run = async (label: string, fn: () => Promise<{ ok: boolean; message: string } | void>) => { setBusy(label); try { const result = await fn(); if (result) toast(result.message, result.ok ? 'success' : 'error'); } catch (error) { toast(errorMessage(error), 'error'); } finally { setBusy(null); } };
   const http = [manifest.transport, ...(manifest.alternatives ?? [])].some((transport) => transport && transport.type !== 'stdio');
   const secretsNeeded = requiredSecrets(manifest);
+  const steps = setupSteps(item, cost.allowed, cost.reason, Boolean(effectiveSettings.value.github?.installedAt));
+  const onStep = (step: SetupStep) => {
+    if (step.action === 'confirm-cost') void updateIntegration(item.id, { freeConfirmed: true });
+    else if (step.action === 'adopt') void run('adopt', async () => { const names = await adoptSecrets(item); return { ok: names.length > 0, message: names.length ? `Übernommen: ${names.join(', ')}` : 'Nichts zu übernehmen.' }; });
+    else if (step.action === 'oauth') void run('oauth', async () => { await startOAuth(item); });
+    else if (step.action === 'test') void run('test', () => (http ? testInBrowser(item) : testInWorker(item)));
+    else if (step.action === 'unlock') toast('Oben rechts auf das Schloss tippen und den Tresor entsperren.', 'info');
+  };
   return (
     <div class="stack">
+      <SetupChecklist steps={steps} onAction={onStep} busy={busy} />
       <div class="int-status"><Pill tone={STATUS_TONE[item.status]} dot>{STATUS_LABEL[item.status]}</Pill>{item.statusDetail ? <span class="muted small">{item.statusDetail}</span> : null}</div>
       {item.lastTest ? <div class={`run-note ${item.lastTest.ok ? '' : 'error'}`}><Icon name={item.lastTest.ok ? 'check' : 'alert'} size={14} /> Letzter Test ({item.lastTest.where === 'browser' ? 'Browser' : 'Cloud-Worker'}, {relTime(item.lastTest.at, now)}): {item.lastTest.message}</div> : null}
-      {!cost.allowed ? <div class="run-note error"><Icon name="shield" size={14} /> {cost.reason}</div> : null}
       {cost.requiresConfirmation && manifest.cost.service !== 'paid' && manifest.cost.software !== 'paid' ? <Toggle checked={item.freeConfirmed} onChange={(value) => void updateIntegration(item.id, { freeConfirmed: value })} label="Kostenlose Nutzung bestätigt" description={`Ich nutze ${manifest.name} ohne hinterlegte Zahlungsmethode bzw. im kostenlosen Kontingent. ${manifest.cost.notes}`} /> : null}
       <Toggle checked={item.enabled} onChange={(value) => void updateIntegration(item.id, { enabled: value })} label="Aktiv" description="Nur aktive Integrationen stellt der Supervisor den Agenten bereit." />
       {manifest.config.length ? (
@@ -92,7 +120,6 @@ function InstalledPanel({ item }: { item: InstalledIntegration }) {
           {manifest.auth.type === 'oauth' ? <div class="row-wrap"><Button icon="key" loading={busy === 'oauth'} disabled={!secrets.value} onClick={() => void run('oauth', async () => { await startOAuth(item); })}>{item.browserSecrets?.includes('OAUTH_TOKENS') ? 'Neu anmelden' : `Bei ${manifest.publisher} anmelden`}</Button>{item.browserSecrets?.includes('OAUTH_TOKENS') ? <Pill tone="green">angemeldet</Pill> : null}<small class="muted">{manifest.auth.note}</small></div> : null}
         </Card>
       ) : null}
-      {missing.length ? <div class="run-note"><Icon name="info" size={14} /> Noch offen: {missing.join(', ')}</div> : null}
       <div class="row-wrap">
         {http ? <Button icon="bolt" loading={busy === 'browser'} disabled={!cost.allowed} onClick={() => void run('browser', () => testInBrowser(item))}>Im Browser testen</Button> : null}
         {manifest.kind !== 'native' ? <Button icon="cloud" loading={busy === 'worker'} disabled={!cloud.value || !cost.allowed} onClick={() => void run('worker', () => testInWorker(item))}>Im Worker testen</Button> : null}

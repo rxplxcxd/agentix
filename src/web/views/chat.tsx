@@ -11,6 +11,7 @@ import { startAgentRun } from '../services/runs';
 import { chats, cloud, composerPreset, db, effectiveSettings, models, projects, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { TypedMarkdown } from '../ui/typewriter';
+import { copyText } from '../ui/markdown';
 import { Button, IconButton, Meter, Pill, QualityBadge, Sheet, Toggle } from '../ui/primitives';
 import { RunCard, WorkspacePanel, type WorkspaceTab } from './run';
 
@@ -72,6 +73,7 @@ function MessageView({ message, run, onWorkspace, onFile, fresh }: { message: Ch
     return (
       <div class="msg msg-user">
         <div class="bubble">{message.text}</div>
+        <button type="button" class="msg-copy" aria-label="Nachricht kopieren" onClick={() => void copyText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Kopiert' : 'Kopieren'}</button>
         {run ? <RunCard run={run} onOpenWorkspace={() => onWorkspace(run)} onOpenFile={(path) => onFile(run, path)} /> : message.runId ? <div class="run-note"><Icon name="info" size={14} /> Auftrag wird geladen…</div> : null}
       </div>
     );
@@ -86,7 +88,7 @@ function MessageView({ message, run, onWorkspace, onFile, fresh }: { message: Ch
           {message.model ? <span>{message.model}</span> : null}
           {message.usage ? <span>{formatNumber(message.usage.inputTokens)} → {formatNumber(message.usage.outputTokens)} Tokens</span> : null}
           {message.runId ? <span>Agentenergebnis</span> : null}
-          {message.text ? <button type="button" class="link small" onClick={() => void navigator.clipboard.writeText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? 'Kopiert' : 'Kopieren'}</button> : null}
+          {message.text ? <button type="button" class="msg-copy" aria-label="Antwort kopieren" onClick={() => void copyText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Kopiert' : 'Kopieren'}</button> : null}
         </div>
       </div>
     </div>

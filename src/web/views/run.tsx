@@ -7,10 +7,10 @@ import { RATING_LABEL } from '../../core/supervisor/compat';
 import { TRIGGER_LABEL } from '../../core/supervisor/switch';
 import { formatBytes, formatDuration } from '../../core/util';
 import { clock, relTime, useNow, useQuery } from '../hooks';
-import { answerApproval, buildRunReport, cancelRun, chooseModelSwitch, continueRun, dispatches, downloadText, githubClient, pauseRun, requestModelSwitch, resumeRun, sendInstruction, setRunModelPolicy, setRunPriority } from '../services/runs';
+import { answerApproval, buildRunReport, buildRunTranscript, cancelRun, chooseModelSwitch, continueRun, dispatches, downloadText, githubClient, pauseRun, requestModelSwitch, resumeRun, sendInstruction, setRunModelPolicy, setRunPriority } from '../services/runs';
 import { db, effectiveSettings, models, toast, workers } from '../state';
 import { Icon } from '../ui/icons';
-import { DiffView, Markdown } from '../ui/markdown';
+import { copyText, DiffView, Markdown } from '../ui/markdown';
 import { Button, Card, Collapse, Empty, IconButton, Meter, Pill, QualityBadge, Sheet, StatusPill, Tabs, useConfirm } from '../ui/primitives';
 
 export function useRunData(runId: string | null, live = true) {
@@ -149,7 +149,8 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
   const progress = progressOf(data.tasks, data.tasks.find((task) => task.parentId === null)?.id ?? null);
   const subagents = data.agents.filter((agent) => agent.parentId);
   const images = data.artifacts.filter((artifact) => artifact.kind === 'image').slice(-4);
-  const [expanded, setExpanded] = useState(true);
+  // Laufende Aufträge offen, abgeschlossene kompakt – weniger Scrollen im Chat.
+  const [expanded, setExpanded] = useState(() => !['completed', 'cancelled'].includes(run.status));
   const time = elapsed(run, now);
   return (
     <article class={`run-card run-${run.status}`} aria-live="polite">
@@ -159,7 +160,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
           <span class="run-title"><strong>{run.currentActivity || run.title}</strong><small><StatusPill status={run.status} />{progress.total ? <span>{progress.done}/{progress.total} Aufgaben</span> : null}{subagents.length ? <span>{subagents.length} Subagents</span> : null}{time != null ? <span>{formatDuration(time)}</span> : null}{run.checkpointSeq ? <span>Checkpoint #{run.checkpointSeq}</span> : null}</small></span>
           <Icon name="down" size={16} class={`ev-chev ${expanded ? 'open' : ''}`} />
         </button>
-        <div class="run-head-actions"><RunControls run={run} compact now={now} /><Button size="sm" variant="ghost" icon="panel" onClick={onOpenWorkspace} aria-label="Arbeitsbereich öffnen">Details</Button></div>
+        <div class="run-head-actions"><RunControls run={run} compact now={now} /><CopyRunButton run={run} data={data} /><Button size="sm" variant="ghost" icon="panel" onClick={onOpenWorkspace} aria-label="Arbeitsbereich öffnen">Details</Button></div>
       </header>
       {progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}
       {run.pendingApproval ? (
@@ -176,7 +177,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
       {run.error && run.status === 'failed' ? <div class="run-note error"><Icon name="alert" size={15} /> {run.error}</div> : null}
       <Collapse open={expanded}>
         {run.status !== 'failed' || run.repo ? <SteerBox run={run} /> : null}
-        <Timeline events={data.events} agents={data.agents} onOpenFile={onOpenFile} limit={14} />
+        <Timeline events={data.events} agents={data.agents} onOpenFile={onOpenFile} limit={6} />
         {images.length ? <div class="run-thumbs">{images.map((artifact) => <ArtifactThumb key={artifact.id} artifact={artifact} />)}</div> : null}
       </Collapse>
     </article>
@@ -421,6 +422,12 @@ export type WorkspaceTab = 'activity' | 'tasks' | 'agents' | 'models' | 'files' 
 const RATING_TONE = { full: 'green', mostly: 'blue', limited: 'amber', unsuitable: 'red' } as const;
 const SWITCH_MODE = { auto: 'Automatic Smart Switch', ask: 'Ask Before Switching', lock: 'Manual Model Lock' } as const;
 
+/** Gesamten Agentenverlauf (Nachrichten, Werkzeuge mit Ein-/Ausgaben, Diffs, Ergebnis) in die Zwischenablage. */
+export function CopyRunButton({ run, data }: { run: Run; data: ReturnType<typeof useRunData> }) {
+  const [done, setDone] = useState(false);
+  return <IconButton icon={done ? 'check' : 'copy'} label="Verlauf kopieren" onClick={async () => { if (await copyText(buildRunTranscript(run, data.events, data.agents))) { setDone(true); setTimeout(() => setDone(false), 1500); toast('Agentenverlauf kopiert.', 'success'); } }} />;
+}
+
 /** Auftrag als Markdown-Bericht herunterladen (Aufgaben, Ergebnisse, Dateien, Checkpoints, Modellwechsel). */
 function IconButtonExport({ run, data }: { run: Run; data: ReturnType<typeof useRunData> }) {
   const [busy, setBusy] = useState(false);
@@ -526,7 +533,7 @@ export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTa
   const errors = data.events.filter((event) => event.status === 'error').length;
   return (
     <div class="workspace">
-      <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact now={now} /><IconButtonExport run={run} data={data} /></div>
+      <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact now={now} /><CopyRunButton run={run} data={data} /><IconButtonExport run={run} data={data} /></div>
       <ModelSwitchCard run={run} />
       <SteerBox run={run} />
       <Tabs compact value={tab} onChange={onTab} tabs={[

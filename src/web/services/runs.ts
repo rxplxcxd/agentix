@@ -207,6 +207,26 @@ export function buildRunReport(run: Run, data: { tasks: TaskNode[]; agents: Agen
   return parts.filter((part, index, all) => !(part === '' && all[index - 1] === '')).join('\n');
 }
 
+/** Kompletter Agentenverlauf als Text: Nachrichten, Werkzeugaufrufe mit Eingaben und Ergebnissen, Dateien, Ergebnis. */
+export function buildRunTranscript(run: Run, events: AgentEvent[], agents: AgentInstance[] = []) {
+  const name = new Map(agents.map((agent) => [agent.id, agent.name]));
+  const time = (iso: string) => new Date(iso).toLocaleTimeString('de-DE');
+  const lines = [`# ${run.title}`, `Status: ${run.status}`, '', '## Auftrag', run.prompt, '', '## Verlauf'];
+  for (const event of events) {
+    if (event.status === 'started' && event.kind !== 'tool' && event.kind !== 'integration') continue;
+    const who = name.get(event.agentId) ?? event.agentId;
+    if (event.kind === 'message') { lines.push('', `[${time(event.at)}] ${who}:`, event.detail ?? event.title); continue; }
+    if ((event.kind === 'tool' || event.kind === 'integration') && event.status === 'started') continue;
+    lines.push(`[${time(event.at)}] ${who} · ${event.kind}${event.tool ? ` (${event.tool})` : ''}: ${event.title}${event.durationMs != null ? ` – ${Math.round(event.durationMs)} ms` : ''}`);
+    const args = (event.data as { args?: unknown; input?: unknown } | null)?.args ?? (event.data as { input?: unknown } | null)?.input;
+    if (args) lines.push(`  Eingabe: ${typeof args === 'string' ? args : JSON.stringify(args)}`);
+    if (event.file?.diff) lines.push('  Änderungen:', event.file.diff.split('\n').map((line) => `    ${line}`).join('\n'));
+    else if (event.detail && event.kind !== 'model') lines.push(`  ${event.detail.slice(0, 4000).replace(/\n/g, '\n  ')}`);
+  }
+  lines.push('', '## Ergebnis', run.result ?? run.error ?? '(noch kein Ergebnis)');
+  return lines.join('\n');
+}
+
 export function downloadText(name: string, text: string, mime = 'text/markdown') {
   const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }));
   const link = document.createElement('a'); link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();

@@ -44,10 +44,10 @@ export const INTEGRATION_CATALOG: IntegrationManifest[] = [
     sources: [REGISTRY('io.github.github/github-mcp-server'), { label: 'github/github-mcp-server', url: 'https://github.com/github/github-mcp-server' }], docsUrl: 'https://github.com/github/github-mcp-server',
     transport: { type: 'stdio', command: 'docker', args: ['run', '-i', '--rm', '-e', 'GITHUB_PERSONAL_ACCESS_TOKEN', 'ghcr.io/github/github-mcp-server:2.3.0'], package: { registry: 'oci', name: 'ghcr.io/github/github-mcp-server', version: '2.3.0' }, cwd: 'scratch' },
     alternatives: [remote('https://api.githubcopilot.com/mcp/')],
-    auth: { type: 'none' }, env: [secretEnv('GITHUB_PERSONAL_ACCESS_TOKEN', 'Fein granularer GitHub-Token (Standard: der bereits eingerichtete Agentix-Token GITHUB_TOKEN)')],
+    auth: { type: 'bearer', secret: 'GITHUB_PERSONAL_ACCESS_TOKEN', label: 'GitHub-Token (Fine-grained)', signupUrl: 'https://github.com/settings/personal-access-tokens/new' }, env: [secretEnv('GITHUB_PERSONAL_ACCESS_TOKEN', 'GitHub-Token (Fine-grained) – wird automatisch aus der Einrichtung übernommen')],
     cost: { software: 'free', serverOperation: 'runner', service: 'free', notes: 'MIT-Lizenz; GitHub-API im Rahmen deines Kontos.', sources: [{ label: 'github-mcp-server (MIT)', url: 'https://github.com/github/github-mcp-server' }] },
     resources: { network: ['ghcr.io', 'api.github.com'], requires: ['docker'], notes: 'Docker ist auf GitHub-gehosteten Ubuntu-Workern vorhanden.' },
-    setup: ['Keine zusätzliche Einrichtung: verwendet den Token aus „Einrichtung → GitHub“ (Secret GITHUB_TOKEN).', 'Für Schreibzugriffe (Issues, PRs) muss der Token die passenden Repository-Rechte haben.'],
+    setup: ['Installieren – der GitHub-Token aus „Einrichtung → GitHub“ wird automatisch übernommen (Tresor + Worker).', 'Kein Token vorhanden? github.com → Settings → Developer settings → Fine-grained tokens → „Generate new token“: Repository auswählen, Rechte Contents, Issues, Pull requests, Metadata (Read and write).', '„Im Browser testen“ – erwartet: Werkzeuge erkannt.'],
     support: 'ready', tags: ['git', 'code', 'issues'], keywords: ['github', 'pull request', 'issue', 'repository', 'repo', 'actions', 'veröffentlichen', 'publish'], nativeTools: ['git_push', 'github_create_pr', 'github_issue', 'github_search'],
   }),
   entry({
@@ -304,4 +304,6 @@ export const VERIFICATION_LABEL: Record<Verification, string> = { official: 'Off
 export const SUPPORT_LABEL: Record<IntegrationManifest['support'], string> = { ready: 'Einsatzbereit nach Einrichtung', 'needs-own-instance': 'Eigene Instanz nötig', 'needs-app-registration': 'Eigene App-Registrierung nötig', 'catalog-only': 'Nur Information – nicht installierbar' };
 
 /** Standardzuordnung von Integrations-Secrets zu bereits vorhandenen Agentix-Secrets. */
-export const DEFAULT_SECRET_MAPPING: Record<string, Record<string, string>> = { github: { GITHUB_PERSONAL_ACCESS_TOKEN: 'GITHUB_TOKEN' }, 'brave-search': { BRAVE_API_KEY: 'BRAVE_API_KEY' }, tavily: { TAVILY_API_KEY: 'TAVILY_API_KEY' } };
+export const DEFAULT_SECRET_MAPPING: Record<string, Record<string, string>> = { 'brave-search': { BRAVE_API_KEY: 'BRAVE_API_KEY' }, tavily: { TAVILY_API_KEY: 'TAVILY_API_KEY' } };
+/** Vorhandene Tresor-Einträge, die eine Integration automatisch übernimmt (Name im Tresor je Integrations-Secret). */
+export const ADOPTABLE_SECRETS: Record<string, Record<string, string>> = { github: { GITHUB_PERSONAL_ACCESS_TOKEN: 'GITHUB_PAT' }, 'brave-search': { BRAVE_API_KEY: 'BRAVE_API_KEY' }, tavily: { TAVILY_API_KEY: 'TAVILY_API_KEY' } };

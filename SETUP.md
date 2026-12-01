@@ -92,6 +92,11 @@ Hinweis zu Browser-Tests: Einige Anbieter erlauben keine direkten Aufrufe aus de
 2. Der Cloud-Worker im Projekt-Repository wurde bereits aktualisiert (Runner 1.1.0, Node 24, Secrets gebündelt). Wer ein anderes Repository nutzt: Einrichtung → Cloud-Worker → „Worker installieren“ erneut ausführen.
 
 ## 8b. Integrationen (optional)
+Jede installierte Integration zeigt oben eine **Checkliste mit Fortschrittsring** (z. B. „4/6“). Grün = erledigt, gelb = fehlt, rot = Fehler. Neben dem nächsten offenen Schritt steht der passende Knopf („Bestätigen“, „Übernehmen“, „Anmelden“, „Testen“). Bei Fehlern steht die Ursache im Klartext darunter (z. B. „Schlüssel fehlt oder wurde abgelehnt“, „Server erlaubt keine Browser-Verbindung – im Worker testen“).
+
+**Beispiel GitHub:** Installieren → der Token aus „Einrichtung → GitHub“ wird automatisch übernommen (bei älteren Installationen: „Übernehmen“ tippen) → „Testen“. Wird der Token abgelehnt: auf github.com unter Settings → Developer settings → Fine-grained tokens einen neuen Token mit Zugriff auf dein Repository und den Rechten Contents, Issues, Pull requests (Read and write) erstellen, im Feld „Zugang“ speichern, erneut testen.
+
+Allgemein:
 1. Seite **Integrationen** öffnen, Integration wählen, „Installieren“.
 2. Zugang einrichten: Schlüssel eingeben (verschlüsselt im Tresor und als GitHub-Secret) oder bei OAuth-Anbietern „Anmelden“.
 3. Bei unbekannten Kosten bzw. kostenlosem Kontingent „Kostenlose Nutzung bestätigt“ setzen (keine Zahlungsmethode beim Anbieter).

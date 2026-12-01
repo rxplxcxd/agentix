@@ -68,7 +68,7 @@ export class IntegrationManager {
 
   private secret(item: InstalledIntegration, name: string): string | null {
     const mapped = item.secretNames?.[name];
-    const candidates = [mapped, runnerSecretName(item.id, name)].filter(Boolean).map((value) => value!.replace(/^AGENTIX_SECRET_/, ''));
+    const candidates = [runnerSecretName(item.id, name), mapped].filter(Boolean).map((value) => value!.replace(/^AGENTIX_SECRET_/, ''));
     for (const candidate of candidates) if (this.deps.secrets[candidate]) return this.deps.secrets[candidate];
     return null;
   }
