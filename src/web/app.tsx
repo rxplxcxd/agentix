@@ -1,8 +1,9 @@
+import { signal } from '@preact/signals';
 import { useEffect, useState } from 'preact/hooks';
 import { navigate, relTime, route, useMedia } from './hooks';
-import { authErrorMessage, firebaseConfigured, resetPassword, signInEmail, signInGoogle, signOutUser } from './services/firebase';
+import { authErrorMessage, completeGoogleRedirect, firebaseConfigured, googleRedirectUri, resetPassword, signInEmail, signInGoogle, signInGoogleRedirect, signOutUser } from './services/firebase';
 import { resumeStalledRuns } from './services/runs';
-import { chats, cloud, dataError, db, integrations, online, runs, secrets, toasts, user, vaultBlob } from './state';
+import { chats, cloud, dataError, db, integrations, online, runs, secrets, toast, toasts, user, vaultBlob } from './state';
 import { Icon } from './ui/icons';
 import { Button, Field, Sheet } from './ui/primitives';
 import { ChatView } from './views/chat';
@@ -37,6 +38,7 @@ const NAV = [
   { page: 'settings', label: 'Einstellungen', icon: 'settings' },
 ];
 
+const googleSetupHint = signal(false);
 export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [mode, setMode] = useState<'login' | 'create'>('login');
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
@@ -46,7 +48,8 @@ export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => voi
   return (
     <Sheet open={open} title="Anmelden" onClose={onClose}>
       <p class="muted">Mit Anmeldung werden Chats, Aufträge und Checkpoints dauerhaft in deinem Firebase-Projekt gespeichert – getrennt pro Konto. Cloud-Worker arbeiten weiter, wenn die App geschlossen ist.</p>
-      {!standalone ? <Button variant="primary" icon="user" loading={busy} onClick={() => void run(signInGoogle)} class="block">Mit Google anmelden</Button> : <p class="run-note"><Icon name="info" size={14} /> In der Homescreen-App ist die Google-Anmeldung per Pop-up auf iOS nicht zuverlässig. Nutze E-Mail/Passwort oder öffne Agentix einmal in Safari.</p>}
+      <Button variant="primary" icon="user" loading={busy} onClick={() => void run(standalone ? signInGoogleRedirect : signInGoogle)} class="block">Mit Google anmelden</Button>
+      {standalone || googleSetupHint.value ? <details class="run-note" open={googleSetupHint.value}><summary>Google zeigt „redirect_uri_mismatch“?</summary><span>Einmalig nötig: In der <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud Console → Anmeldedaten</a> (Projekt deiner Firebase-App) den OAuth-Client „Web client (auto created by Google Service)“ öffnen und unter „Autorisierte Weiterleitungs-URIs“ <code>{googleRedirectUri()}</code> hinzufügen, speichern, 1–5 Minuten warten.</span></details> : null}
       <div class="divider"><span>oder mit E-Mail</span></div>
       <form class="stack" onSubmit={(event) => { event.preventDefault(); void run(() => signInEmail(email.trim(), password, mode === 'create')); }}>
         <Field label="E-Mail"><input type="email" autoComplete="email" inputMode="email" value={email} onInput={(event) => setEmail((event.target as HTMLInputElement).value)} required /></Field>
@@ -104,6 +107,8 @@ export function App() {
   const [auth, setAuth] = useState(false);
   const [vault, setVault] = useState(false);
   const [palette, setPalette] = useState(false);
+  // Rückkehr vom Google-Login (Homescreen-App, Weiterleitung)
+  useEffect(() => { void completeGoogleRedirect().then((error) => { if (location.hash === '#/chat') navigate('chat'); if (error === 'redirect_uri_mismatch') { googleSetupHint.value = true; setAuth(true); } else if (error) toast(error, 'error'); }, (error) => toast(authErrorMessage(error), 'error')); }, []);
   useEffect(() => { const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette((value) => !value); } }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, []);
   // Rückkehr von einer OAuth-Anmeldung (Integrationen) verarbeiten, sobald die Integrationen geladen sind.
   useEffect(() => { if (cloud.value && secrets.value && new URLSearchParams(location.search).has('code')) void import('./services/integrations').then((module) => module.completeOAuthRedirect()); }, [cloud.value, secrets.value, integrations.value.length > 0]);

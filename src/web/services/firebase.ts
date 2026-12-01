@@ -52,6 +52,39 @@ export async function signInGoogle() {
   provider.setCustomParameters({ prompt: 'select_account' });
   return authModule.signInWithPopup(auth, provider);
 }
+/**
+ * Google-Anmeldung für die iOS-Homescreen-App: OpenID-Connect-Weiterleitung direkt zurück zur App-Adresse
+ * (kein Pop-up, keine Firebase-Hilfsseite auf fremder Domain – deren Speicher ist in iOS-Web-Apps getrennt).
+ * Die Client-ID des von Firebase angelegten Google-Clients wird automatisch über createAuthUri ermittelt.
+ */
+export const googleRedirectUri = () => `${location.origin}${location.pathname}`;
+export async function signInGoogleRedirect() {
+  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${firebaseConfig.apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ providerId: 'google.com', continueUri: googleRedirectUri() }) });
+  const body = await response.json() as { authUri?: string; error?: { message: string } };
+  const clientId = body.authUri ? new URL(body.authUri).searchParams.get('client_id') : null;
+  if (!clientId) throw new Error(`Google-Anmeldung ist im Firebase-Projekt nicht aktiviert (${body.error?.message ?? 'keine Client-ID'}).`);
+  const nonce = crypto.randomUUID(); const state = crypto.randomUUID();
+  localStorage.setItem('agentix-google', JSON.stringify({ nonce, state, at: Date.now() }));
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  for (const [key, value] of Object.entries({ client_id: clientId, redirect_uri: googleRedirectUri(), response_type: 'id_token', scope: 'openid email profile', nonce, state, prompt: 'select_account' })) url.searchParams.set(key, value);
+  location.assign(url.toString());
+}
+/** Beim Start: Rückkehr von Google (#id_token=…) verarbeiten. Liefert eine Fehlermeldung oder null. */
+export async function completeGoogleRedirect(): Promise<string | null> {
+  if (!/[#&](id_token|error)=/.test(location.hash)) return null;
+  const params = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', `${location.pathname}#/chat`);
+  const saved = JSON.parse(localStorage.getItem('agentix-google') ?? '{}') as { nonce?: string; state?: string };
+  localStorage.removeItem('agentix-google');
+  if (params.get('error')) return params.get('error') === 'redirect_uri_mismatch' ? 'redirect_uri_mismatch' : `Google: ${params.get('error_description') ?? params.get('error')}`;
+  const idToken = params.get('id_token');
+  if (!idToken || !saved.state || params.get('state') !== saved.state) return 'Google-Anmeldung abgelehnt (ungültiger Status).';
+  try { if (JSON.parse(atob(idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).nonce !== saved.nonce) return 'Google-Anmeldung abgelehnt (Nonce).'; } catch { return 'Ungültiges Google-Token.'; }
+  const { auth, authModule } = await loadFirebase();
+  await authModule.signInWithCredential(auth, authModule.GoogleAuthProvider.credential(idToken));
+  return null;
+}
+
 export async function signInEmail(email: string, password: string, create: boolean) {
   const { auth, authModule } = await loadFirebase();
   return create ? authModule.createUserWithEmailAndPassword(auth, email, password) : authModule.signInWithEmailAndPassword(auth, email, password);
