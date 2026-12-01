@@ -49,6 +49,8 @@ export interface ResourceManagerDeps {
   now?: () => number;
   onEvent?: (event: ResourceEvent) => void;
   cacheTtlMs?: number;
+  /** Verbrauch nach erfolgreichen Aufrufen im Hintergrund buchen (Browser: Antwort nicht auf den Schreibvorgang warten lassen). */
+  backgroundRecord?: boolean;
 }
 
 const DAY_MS = 86_400_000;
@@ -289,7 +291,8 @@ export class ResourceManager {
     try {
       const response = await call();
       const samples = this.samples.get(key) ?? []; samples.push({ at: this.now(), amount: 1 }); this.samples.set(key, samples.slice(-500));
-      await this.recordSafe({ providerId: request.providerId, model: request.model, at: new Date(this.now()).toISOString(), requests: 1, failed: 0, rateLimited: 0, inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, cachedTokens: response.usage.cachedTokens, reasoningTokens: response.usage.reasoningTokens, live: response.rateLimit, blockedUntil: null });
+      const recording = this.recordSafe({ providerId: request.providerId, model: request.model, at: new Date(this.now()).toISOString(), requests: 1, failed: 0, rateLimited: 0, inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, cachedTokens: response.usage.cachedTokens, reasoningTokens: response.usage.reasoningTokens, live: response.rateLimit, blockedUntil: null });
+      if (this.deps.backgroundRecord) { this.cache.delete(key); void recording; } else await recording;
       return response;
     } catch (error) {
       const providerError = error instanceof ProviderError ? error : null;

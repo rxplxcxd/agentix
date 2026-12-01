@@ -64,6 +64,10 @@ describe('Runner-Persistenz über die Firestore-REST-API (als Nutzer, Regeln akt
     const repo = new Repo(store, alice.uid);
     const run = createRun({ id: 'run_lease', title: 'Lease', prompt: 'x' });
     await store.commit([{ type: 'set', path: repo.path('runs', run.id), data: run as unknown as Record<string, unknown> }]);
+    // Wie in Produktion: keine Server-Transaktionen (die echte Datenbank lehnt sie für Nutzer-Tokens ab).
+    const seen: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => { seen.push(`${String(input)} ${typeof init?.body === 'string' ? init.body : ''}`); return realFetch(input, init); }) as typeof fetch;
     // Zwei Worker versuchen gleichzeitig die Lease zu erhalten – genau einer gewinnt.
     const acquire = (workerId: string) => store.runTransaction(async (tx) => {
       const doc = await tx.get<Run>(repo.path('runs', run.id));
@@ -78,7 +82,10 @@ describe('Runner-Persistenz über die Firestore-REST-API (als Nutzer, Regeln akt
       tx.update(repo.path('runs', run.id), { lease: { workerId: 'w2', expiresAt: new Date(Date.now() + 60_000).toISOString(), heartbeatAt: new Date().toISOString(), acquiredAt: new Date().toISOString() }, status: 'running' });
       return true;
     })]);
+    globalThis.fetch = realFetch;
     expect(results.filter(Boolean)).toHaveLength(1);
+    expect(seen.some((line) => /beginTransaction|newTransaction|"transaction"/.test(line))).toBe(false);
+    expect(seen.some((line) => line.includes(':commit') && line.includes('currentDocument'))).toBe(true);
     const stored = (await repo.run(run.id))!.data;
     expect(['w1', 'w2']).toContain(stored.lease!.workerId);
     // Feldpfade, Inkremente und exklusives Journal

@@ -32,10 +32,11 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
   const store = db.value!;
   const now = new Date().toISOString();
   const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done' };
-  await store.batch([
+  // Nicht auf die Server-Bestätigung warten: Der lokale Cache zeigt die Nachricht sofort, die Anfrage startet parallel.
+  const saving = store.batch([
     { type: 'set', path: `chats/${chatId}/messages/${userMessage.id}`, data: userMessage as unknown as Record<string, unknown> },
     { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: now, updatedAt: now } },
-  ]);
+  ]).catch((error) => { console.warn('Nachricht nicht gespeichert', error); });
   const startedAt = Date.now();
   onUpdate({ text: '', model: null, error: null, done: false, phase: 'routing', startedAt });
   const route = await chooseChatModel(preferredKey);
@@ -72,6 +73,7 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
       { type: 'set', path: `chats/${chatId}/messages/${assistant.id}`, data: assistant as unknown as Record<string, unknown> },
       { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: assistant.createdAt, updatedAt: assistant.createdAt } },
     ]);
+    await saving;
     void learnFromExchange({ chatId, history, userText: text, answer: state.text, usedIds: recall.ids, model, endpoint: browserEndpoint(provider) });
     return state;
   } catch (error) {

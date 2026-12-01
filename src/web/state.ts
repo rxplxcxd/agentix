@@ -56,11 +56,23 @@ export const effectiveSettings = computed<Settings>(() => {
 });
 
 /** Verbrauchsbuch auf derselben Firestore-Struktur wie der Runner. */
+/** Vortage ändern sich kaum – einmal laden und 30 Minuten merken. */
+const pastUsage = new Map<string, { at: number; row: UsageRow | null }>();
 function ledger(): UsageLedger {
   return {
     read: async (providerId, model, days) => {
       const store = db.value; if (!store) return [];
-      const rows = await Promise.all(days.map((day) => store.get<UsageRow>(`usage/${usageRowId(day, providerId, model)}`)));
+      const today = dayKey(new Date(), 'UTC');
+      const rows = await Promise.all(days.map(async (day) => {
+        // Heute: aus der Live-Beobachtung (kein Netzwerk-Roundtrip vor jeder Antwort).
+        if (day === today && store.kind === 'firestore') return usage.value.find((row) => row.day === day && row.providerId === providerId && row.model === model) ?? null;
+        const id = usageRowId(day, providerId, model);
+        const cached = pastUsage.get(id);
+        if (cached && Date.now() - cached.at < 30 * 60_000) return cached.row;
+        const row = await store.get<UsageRow>(`usage/${id}`).catch(() => null);
+        pastUsage.set(id, { at: Date.now(), row });
+        return row;
+      }));
       return rows.filter((row): row is UsageRow => Boolean(row)).map((row) => ({ ...emptyUsageRow(providerId, model, row.day), ...row }));
     },
     record: async (input: UsageRecordInput) => {
@@ -78,6 +90,7 @@ export const resources = new ResourceManager({
   getModel: (providerId, model) => models.value.find((item) => item.providerId === providerId && item.modelId === model) ?? null,
   onEvent: (event) => { if (event.level === 'blocked' || event.level === 'critical') toast(event.message, event.level === 'blocked' ? 'error' : 'info'); },
   cacheTtlMs: 15_000,
+  backgroundRecord: true,
 });
 
 let unsubs: Unsub[] = [];

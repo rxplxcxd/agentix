@@ -184,36 +184,36 @@ export class FirestoreRestStore implements DocStore {
   }
 
   /**
-   * Transaktion wie in den offiziellen Firebase-SDKs: Sie beginnt mit dem ersten Lesen (batchGet mit newTransaction).
-   * Hinweis: documents:beginTransaction wird von der produktiven Firestore-Datenbank für Endnutzer-Tokens mit
-   * PERMISSION_DENIED abgelehnt (der Emulator erlaubt es) – deshalb wird es hier nicht verwendet.
+   * Transaktion wie in den Firebase-Web- und Mobil-SDKs: optimistisch auf dem Client. Gelesen wird normal, beim
+   * Schreiben trägt jede Änderung eines gelesenen Dokuments die Vorbedingung „unverändert seit dem Lesen“
+   * (updateTime bzw. exists:false). Hat ein anderer Worker dazwischen geschrieben, schlägt der Commit atomar fehl
+   * und die Transaktion wird mit frischen Daten wiederholt.
+   * Server-Transaktionen (beginTransaction bzw. batchGet mit newTransaction) lehnt die produktive Datenbank für
+   * Endnutzer-Tokens mit PERMISSION_DENIED ab – nur der Emulator erlaubt sie.
    */
   async runTransaction<T>(fn: (tx: Transaction) => Promise<T>, attempts = 5): Promise<T> {
     let lastError: unknown;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      let transaction: string | null = null;
+      const versions = new Map<string, string | null>();
       const writes: Write[] = [];
+      const guard = (docPath: string) => (versions.has(docPath) ? (versions.get(docPath) ? { updateTime: versions.get(docPath)! } : { exists: false }) : undefined);
       const tx: Transaction = {
         get: async <D>(docPath: string) => {
-          this.counters.reads += 1;
-          const rows = await this.request('POST', `${this.root}:batchGet`, { documents: [this.name(docPath)], ...(transaction ? { transaction } : { newTransaction: { readWrite: {} } }) }) as Array<{ transaction?: string; found?: { fields?: Record<string, unknown>; updateTime: string } }>;
-          transaction ??= rows.find((row) => row.transaction)?.transaction ?? null;
-          const found = rows.find((row) => row.found)?.found;
-          return found ? { id: docPath.split('/').at(-1)!, path: docPath, data: decodeFields(found.fields ?? {}) as D, updateTime: found.updateTime } : null;
+          const doc = await this.get<D>(docPath);
+          versions.set(docPath, doc?.updateTime ?? null);
+          return doc;
         },
-        set: (docPath, data) => { writes.push({ type: 'set', path: docPath, data }); },
-        update: (docPath, data) => { writes.push({ type: 'update', path: docPath, data }); },
-        delete: (docPath) => { writes.push({ type: 'delete', path: docPath }); },
+        set: (docPath, data) => { writes.push({ type: 'set', path: docPath, data, precondition: guard(docPath) }); },
+        update: (docPath, data) => { writes.push({ type: 'update', path: docPath, data, precondition: guard(docPath) }); },
+        delete: (docPath) => { writes.push({ type: 'delete', path: docPath, precondition: guard(docPath) }); },
       };
       try {
         const result = await fn(tx);
-        if (writes.length) await this.commit(writes, transaction ?? undefined);
-        else if (transaction) await this.request('POST', `${this.root}:rollback`, { transaction }).catch(() => undefined);
+        if (writes.length) await this.commit(writes);
         return result;
       } catch (error) {
         lastError = error;
-        if ((error as { aborted?: boolean }).aborted || error instanceof PreconditionFailed) { await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1))); continue; }
-        if (transaction) await this.request('POST', `${this.root}:rollback`, { transaction }).catch(() => undefined);
+        if ((error as { aborted?: boolean }).aborted || error instanceof PreconditionFailed) { await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1) + Math.random() * 150)); continue; }
         throw error;
       }
     }

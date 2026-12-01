@@ -26,7 +26,7 @@ import type { GitHubContext } from './tools/context';
 import { WorkerHost } from './worker';
 import type { WorkerKind } from '../src/core/types';
 
-export const RUNNER_VERSION = '1.4.0';
+export const RUNNER_VERSION = '1.4.1';
 const SANDBOX_USER = 'agentix-tool';
 
 const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY'];
@@ -58,8 +58,8 @@ async function setupSandboxUser(dirs: string[]): Promise<string | null> {
   const group = (await runProcess('id', ['-gn'], { cwd: os.tmpdir(), timeoutMs: 5000, keepEnv: true })).stdout.trim();
   const exists = (await runProcess('id', [SANDBOX_USER], { cwd: os.tmpdir(), timeoutMs: 5000, keepEnv: true })).exitCode === 0;
   if (!exists) {
-    const created = await runProcess('sudo', ['-n', 'useradd', '--create-home', '--shell', '/bin/bash', '--gid', group, SANDBOX_USER], { cwd: os.tmpdir(), timeoutMs: 20_000, keepEnv: true });
-    if (created.exitCode !== 0) { log(`Sandbox-Benutzer konnte nicht angelegt werden: ${created.stderr}`); return null; }
+    const created = await runProcess('sudo', ['-n', 'useradd', '--create-home', '--shell', '/bin/bash', '--gid', group, SANDBOX_USER], { cwd: os.tmpdir(), timeoutMs: 8000, keepEnv: true });
+    if (created.exitCode !== 0) { log(`Sandbox-Benutzer konnte nicht angelegt werden (${created.timedOut ? 'Zeitüberschreitung' : `Exit ${created.exitCode}`}): ${created.stderr.trim() || 'keine Ausgabe'} – Werkzeuge laufen ohne separaten Benutzer.`); return null; }
   }
   for (const dir of dirs) await runProcess('chmod', ['-R', 'g+rwX', dir], { cwd: os.tmpdir(), timeoutMs: 120_000, keepEnv: true });
   // .git bleibt für den Sandbox-Benutzer unzugänglich (keine Zugangsdaten, keine History-Manipulation).
@@ -90,8 +90,9 @@ export async function main() {
     baseBranch: process.env.AGENTIX_BASE_BRANCH ?? process.env.GITHUB_REF_NAME ?? 'main', workBranch: '',
     apiUrl: process.env.GITHUB_API_URL ?? 'https://api.github.com', serverUrl: process.env.GITHUB_SERVER_URL ?? 'https://github.com',
   } : null;
-  const sandboxUser = await setupSandboxUser([workspace, cacheDir]);
-  const capabilities = await probeCapabilities(cacheDir, { githubToken: Boolean(github), sandboxUser });
+  // Sandbox und Werkzeugerkennung parallel – spart beim Worker-Start Sekunden.
+  const [sandboxUser, probed] = await Promise.all([setupSandboxUser([workspace, cacheDir]), probeCapabilities(cacheDir, { githubToken: Boolean(github), sandboxUser: null })]);
+  const capabilities = { ...probed, sandboxUser };
   const runAs = (command: string, args: string[], options: { cwd: string; timeoutMs: number; env?: Record<string, string>; input?: string }): Promise<ProcessResult> => {
     if (!sandboxUser) return runProcess(command, args, options);
     const envPairs = Object.entries({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: `/home/${sandboxUser}`, LANG: 'C.UTF-8', PYTHONUNBUFFERED: '1', CI: 'true', ...(options.env ?? {}) }).map(([key, value]) => `${key}=${value}`);

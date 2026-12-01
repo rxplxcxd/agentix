@@ -44,7 +44,8 @@ async function ensureChat(chatId: string | null, title: string, projectId: strin
   if (chatId) return chatId;
   const id = makeId('chat'); const now = new Date().toISOString();
   const chat: Chat = { id, title: title.slice(0, 80) || 'Neues Gespräch', projectId, archived: false, lastMessageAt: now, createdAt: now, updatedAt: now };
-  await db.value!.set(`chats/${id}`, chat as unknown as Record<string, unknown>);
+  // Lokaler Cache übernimmt sofort; die Server-Bestätigung wird nicht abgewartet (schnellere erste Antwort).
+  void db.value!.set(`chats/${id}`, chat as unknown as Record<string, unknown>).catch((error) => toast(`Chat konnte nicht gespeichert werden: ${error instanceof Error ? error.message : String(error)}`, 'error'));
   navigate('chat', id);
   return id;
 }

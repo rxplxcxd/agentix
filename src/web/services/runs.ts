@@ -3,7 +3,7 @@ import { createRun, workBranchFor } from '../../core/runs';
 import type { AgentEvent, AgentInstance, Artifact, ChatMessage, Checkpoint, HandoffRecord, ModeId, ModelPolicy, Run, TaskNode } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, projects, providers, runs, saveSettings, secrets, toast } from '../state';
-import { GitHub, WORKFLOW_FILE } from './github';
+import { GitHub, RUNNER_PATH, WORKFLOW_FILE } from './github';
 
 export function githubClient() {
   const token = secrets.value?.GITHUB_PAT;
@@ -18,6 +18,26 @@ export const dispatches = signal<Record<string, DispatchState>>({});
 const setDispatch = (key: string, patch: Partial<DispatchState>) => { dispatches.value = { ...dispatches.value, [key]: { ...(dispatches.value[key] ?? { state: 'requested', since: Date.now(), url: null, detail: null, ghRunId: null }), ...patch } }; };
 const claimed = new Set<number>();
 
+/**
+ * Hält den Runner im Projekt-Repository aktuell: Weicht die Prüfsumme der ausgelieferten Version von der installierten ab,
+ * wird das neue Bundle (SHA-256 geprüft) vor dem Worker-Start ins Repository geschrieben. So kommen Fehlerbehebungen
+ * ohne Neuinstallation an. Höchstens alle 10 Minuten geprüft.
+ */
+let runnerCheckedAt = 0;
+export async function ensureRunnerCurrent(client: GitHub): Promise<string | null> {
+  const setup = effectiveSettings.value.github;
+  if (!setup?.installedAt || Date.now() - runnerCheckedAt < 10 * 60_000) return null;
+  runnerCheckedAt = Date.now();
+  const manifest = await (await fetch(`${import.meta.env.BASE_URL}runner/manifest.json`, { cache: 'no-store' })).json() as { sha256: string; runnerVersion: string };
+  if (manifest.sha256 === setup.runnerSha) return null;
+  const runner = new Uint8Array(await (await fetch(`${import.meta.env.BASE_URL}runner/agentix-runner.mjs`, { cache: 'no-store' })).arrayBuffer());
+  const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', runner))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (digest !== manifest.sha256) throw new Error('Prüfsumme des neuen Runners stimmt nicht – Aktualisierung übersprungen.');
+  await client.putFile(setup.owner, setup.repo, RUNNER_PATH, runner, `agentix: Runner ${manifest.runnerVersion} aktualisieren`, setup.defaultBranch);
+  await saveSettings({ github: { ...setup, runnerSha: manifest.sha256, runnerVersion: manifest.runnerVersion } });
+  return manifest.runnerVersion;
+}
+
 /** Startet einen Cloud-Worker im Projekt-Repository (workflow_dispatch) und verfolgt den Lauf sichtbar. */
 export async function dispatchWorker(runId: string | null): Promise<DispatchResult> {
   // Eigener Worker im Dauerbetrieb holt Aufträge selbst ab – kein GitHub-Lauf nötig.
@@ -31,6 +51,8 @@ export async function dispatchWorker(runId: string | null): Promise<DispatchResu
   setDispatch(key, { state: 'requested', since, url: null, detail: null, ghRunId: null });
   const synced = await ensureWorkerSecrets().catch((error) => { setDispatch(key, { detail: `Schlüssel-Abgleich nicht möglich: ${error instanceof Error ? error.message : String(error)}` }); return [] as string[]; });
   if (synced.length) toast(`Fehlende Schlüssel für den Worker hinterlegt: ${synced.join(', ')}`, 'success');
+  const updated = await ensureRunnerCurrent(client).catch((error) => { setDispatch(key, { detail: `Runner-Aktualisierung nicht möglich: ${error instanceof Error ? error.message : String(error)}` }); return null; });
+  if (updated) toast(`Worker auf Version ${updated} aktualisiert.`, 'success');
   // Bereits vorhandene Läufe merken, damit der neue Lauf eindeutig zugeordnet wird.
   const known = new Set((await client.workflowRuns(setup.owner, setup.repo, WORKFLOW_FILE).catch(() => ({ workflow_runs: [] }))).workflow_runs.map((item) => item.id));
   try {

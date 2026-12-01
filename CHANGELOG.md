@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1 – 01.12.2026
+
+### Behoben
+- **Agentenmodus startete nie**: Der Worker brach in der echten Datenbank mit `Firestore 403 PERMISSION_DENIED` ab, weil er Server-Transaktionen nutzte (nur der Emulator erlaubt sie für Nutzer-Tokens). Leases laufen jetzt wie in den Firebase-SDKs optimistisch mit Vorbedingungen (`updateTime`/`exists`); ein Test stellt sicher, dass keine Server-Transaktionen mehr verwendet werden.
+- **Runner aktualisiert sich selbst**: Vor jedem Worker-Start wird geprüft, ob im Projekt-Repository die aktuelle Runner-Version liegt, und sie wird bei Bedarf (SHA-256 geprüft) ersetzt.
+- **Schnellerer Worker-Start**: Sandbox-Einrichtung und Werkzeugerkennung laufen parallel, kürzere Zeitgrenze.
+- **Schnellere Chat-Antworten**: Die Limitprüfung nutzt die live beobachteten Verbrauchsdaten statt pro Anfrage mehrerer Datenbankabrufe; Nachricht speichern, Chat anlegen und Verbrauch buchen warten nicht mehr auf die Server-Bestätigung.
+
 ## 2.3.0 – 01.12.2026
 
 ### Neu
