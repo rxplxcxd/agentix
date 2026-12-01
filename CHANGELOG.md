@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.5.2 – 01.12.2026
+### Chat
+- **Modellauswahl kennt den Status vorher:** Gruppen „Sofort verfügbar“, „Über Cloud-Worker“, „Gerade pausiert“ (mit Grund und „wieder ab …“) und „Nicht nutzbar“ (mit Grund). Eingestellte Modelle erscheinen nicht mehr.
+- **Automatisches Ausweichen statt Fehlermeldung:** Fällt ein Modell aus (eingestellt/404, Tageslimit, Störung, Schlüssel), antwortet in derselben Nachricht das nächste kostenlose Modell; unter der Antwort steht ein kurzer Hinweis.
+- Eingestellte Modelle (404) werden sofort aus der Auswahl genommen; der Katalog wird im Hintergrund aufgefrischt und findet Nachfolger.
+- Verbindungsabbruch: ein erneuter Versuch am selben Modell; danach anderes Modell. Ohne Internet eine klare Meldung.
+- Die irreführende Meldung „aus dem Browser nicht erreichbar (CORS)“ bei Gemini entfällt – Google erlaubt Browser-Aufrufe (per Preflight geprüft); es war ein Verbindungsabbruch.
+- **Jedes Modell im normalen Chat:** Anbieter ohne Browser-Zugriff antworten über den Cloud-Worker (ein Modellaufruf, keine Werkzeuge, kein Agent). Bei Anbietern mit unbekanntem Verhalten erkennt die App eine CORS-Sperre selbst und merkt sie sich.
+### iPhone
+- Tastatur: Die App folgt exakt dem sichtbaren Bereich (Höhe und Versatz), Verrutschen des Dokuments wird zurückgesetzt – das Eingabefeld bleibt über der Tastatur sichtbar, auch nach dem Schließen.
+### CI
+- CORS-Prüfung aller Anbieter-Endpunkte (nur Preflight, ohne Schlüssel und Kosten).
+
 ## 2.5.1 – 01.12.2026
 ### Behoben (aus dem Protokoll eines echten Auftrags)
 - Ein einzelner vorübergehender Fehler (5xx, Zeitüberschreitung, Netzwerk, kurzes Minutenlimit) löst keine Übergabe mehr aus: zwei Wiederholungen am selben Modell mit Wartezeit, sichtbar im Verlauf.

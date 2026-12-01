@@ -34,7 +34,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 export function startNotifications() {
   let previous: Map<string, Run> | null = null;
   return effect(() => {
-    const current = runs.value;
+    const current = runs.value.filter((run) => !run.chatRelay);
     const prefs = effectiveSettings.value.notifications ?? { enabled: true, system: false };
     if (previous && prefs.enabled) {
       for (const change of changes(previous, current)) {

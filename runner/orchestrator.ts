@@ -139,6 +139,7 @@ export class RunSession implements AgentHost {
     // Verständliche Einordnung jedes Modellfehlers (Ursache, Sperre, nötige Nutzeraktion) – Grundlage für Chat-Meldungen.
     this.hub.onFailureAnalysis = (model, analysis) => this.events.emit({ kind: 'model', status: 'warning', title: `${model.label}: ${analysis.summary}${analysis.blockedUntil ? ` – gesperrt bis ${new Date(analysis.blockedUntil).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' })}` : ''}`, detail: analysis.userAction, data: { failure: analysis.cls, scope: analysis.scope, providerId: model.providerId, model: model.modelId, blockedUntil: analysis.blockedUntil, userAction: analysis.userAction } });
     const { policy, settings } = await this.hub.load();
+    if (this.run.chatRelay) { try { return await this.relayChat(this.run.chatRelay); } finally { await this.events.close().catch(() => undefined); } }
     this.sink = new ArtifactSink(this.repo, this.runId, this.options.github, this.options.workspace);
     this.effects = combineModes(this.run.modes ?? []);
     this.narrator = new Narrator((title, agentId, taskId) => this.events.emit({ kind: 'status', agentId, taskId, title, data: { source: 'narrator' } }), () => new Map([...this.agents.values()].map((agent) => [agent.id, agent.role])));
@@ -1004,6 +1005,45 @@ export class RunSession implements AgentHost {
   }
 
   // ───────────────────────────── Abschluss ─────────────────────────────
+
+  /**
+   * Chat-Antwort stellvertretend für den Browser: Anbieter ohne Browser-Zugriff (CORS) werden über den Worker gefragt.
+   * Genau ein Modellaufruf ohne Werkzeuge, Ergebnis landet als normale Antwort im Chat.
+   */
+  private async relayChat(relay: NonNullable<Run['chatRelay']>): Promise<RunOutcome> {
+    const chatId = this.run.chatId;
+    const stamp = () => new Date().toISOString();
+    const write = async (data: Record<string, unknown>) => {
+      if (!chatId) return;
+      const now = stamp(); const id = `run_${this.runId}`;
+      await this.repo.store.commit([
+        { type: 'set', path: this.repo.path('chats', chatId, 'messages', id), data: { id, chatId, role: 'assistant', text: '', createdAt: now, runId: this.runId, relay: true, ...data } },
+        { type: 'update', path: this.repo.path('chats', chatId), data: { lastMessageAt: now, updatedAt: now } },
+      ]);
+    };
+    const fail = async (reason: string): Promise<RunOutcome> => {
+      this.events.emit({ kind: 'error', status: 'error', title: reason });
+      await write({ status: 'error', error: reason });
+      await this.repo.updateRun(this.runId, { status: 'failed', error: reason, endedAt: stamp(), lease: null, currentActivity: reason, waitingReason: null });
+      return { status: 'failed', reason, yielded: false, resumeAt: null };
+    };
+    const model = this.hub.models.find((item) => item.id === relay.modelKey) ?? null;
+    if (!model) return fail(`${relay.modelKey.split(/::|\//).pop()} ist im Worker nicht verfügbar (deaktiviert, gesperrt, kostenpflichtig oder ohne Repository-Secret).`);
+    await this.repo.updateRun(this.runId, { status: 'running', startedAt: stamp(), currentActivity: `${model.label} antwortet`, waitingReason: null, nextWakeAt: null });
+    this.events.emit({ kind: 'model', status: 'started', title: `Chat-Antwort über den Worker: ${model.label}`, data: { providerId: model.providerId, model: model.modelId } });
+    try {
+      const estimate = { inputTokens: estimateTokens(relay.messages), outputTokens: 1500 };
+      const response = await this.hub.chat(model, { messages: relay.messages, maxTokens: 4000 }, { purpose: 'chat', holder: `relay:${this.runId}`, estimate });
+      const text = (response.text ?? '').trim() ? response.text : '';
+      if (!text) return fail(`${model.label} hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}.`);
+      await write({ text, status: 'done', providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens } });
+      this.events.emit({ kind: 'model', status: 'ok', title: `${model.label} hat geantwortet.` });
+      await this.repo.updateRun(this.runId, { status: 'completed', result: truncate(text, 20_000), endedAt: stamp(), lease: null, currentActivity: 'Abgeschlossen', waitingReason: null });
+      return { status: 'completed', reason: 'Abgeschlossen', yielded: false, resumeAt: null };
+    } catch (error) {
+      return fail(`${model.label}: ${errorMessage(error).slice(0, 400)}`);
+    }
+  }
 
   private async writeChatMessage(text: string) {
     if (!this.run.chatId) return;

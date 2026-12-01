@@ -127,6 +127,8 @@ beforeAll(async () => {
   await page.route('https://llm.e2e.test/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    // Eingestelltes Modell: Anbieter antwortet 404 (wie Google bei gemini-2.5-flash für neue Nutzer).
+    if (request.method() === 'POST' && JSON.parse(request.postData() ?? '{}').model === 'eingestellt-1') return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify({ error: { message: 'This model is no longer available to new users.' } }) });
     const target = request.url().replace('https://llm.e2e.test/v1', model.url);
     const response = await fetch(target, { method: request.method(), headers: { 'content-type': 'application/json' }, body: request.postData() ?? undefined });
     const headers: Record<string, string> = { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*', 'content-type': response.headers.get('content-type') ?? 'application/json' };
@@ -248,6 +250,31 @@ describe('Agentix im Browser (iPhone)', () => {
     expect(full).toContain('Ich plane die Arbeit in drei Schritten.');
     expect(partial).toBeLessThan(full.length);
     await shot('06b-schreibmaschine');
+  }, 60_000);
+
+  it('Eingestelltes Modell: Chat weicht automatisch aus, Hinweis statt Fehler, Modell verschwindet aus der Auswahl', async () => {
+    const uidValue = await until(async () => {
+      const accounts = await (await fetch(`http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:query`, { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: '{}' })).json();
+      return accounts.userInfo?.find((info: { email: string }) => info.email === 'nutzer@example.test')?.localId as string | undefined;
+    }, 10_000, 'Nutzer-ID');
+    const existing = (await adminQuery(`users/${uidValue}`, 'models'))[0];
+    const retiredKey = `${existing.providerId}::eingestellt-1`;
+    await adminSet(`users/${uidValue}/models/${retiredKey.replace(/\//g, '|')}`, { ...existing, id: retiredKey, modelId: 'eingestellt-1', label: 'eingestellt-1', stale: false });
+    await page.goto(`${BASE}#/chat`);
+    await page.getByRole('button', { name: 'Modell und Limits' }).click();
+    await page.getByRole('radio', { name: /eingestellt-1/ }).click();
+    await page.getByRole('button', { name: 'Schließen' }).click();
+    await page.getByLabel('Nachricht').fill('Hallo nach dem Ausfall');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    const answer = page.locator('.msg-assistant').last();
+    await answer.locator('.msg-notice', { hasText: 'eingestellt-1: vom Anbieter eingestellt' }).waitFor({ timeout: 30_000 });
+    expect(await answer.locator('.run-note.error').count()).toBe(0);
+    expect((await answer.locator('.prose').innerText()).length).toBeGreaterThan(5);
+    await until(async () => (await adminGet(`users/${uidValue}/models/${retiredKey}`))?.stale === true, 10_000, 'Modell als eingestellt markiert');
+    await page.getByRole('button', { name: 'Modell und Limits' }).click();
+    expect(await page.getByRole('radio', { name: /eingestellt-1/ }).count()).toBe(0);
+    await shot('06c-ausweichen');
+    await page.getByRole('button', { name: 'Schließen' }).click();
   }, 60_000);
 
   it('Agentenauftrag: Live-Timeline, Worker-Abbruch, Recovery, Ergebnis', async () => {

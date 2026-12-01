@@ -52,6 +52,7 @@ export async function routeModel(models: ModelRecord[], providers: ProviderConfi
     const provider = providerById.get(model.providerId) ?? null;
     let rejected: string | null = null;
     if (!model.enabled) rejected = 'Modell deaktiviert.';
+    else if (model.stale) rejected = 'Vom Anbieter eingestellt oder nicht mehr gelistet.';
     else if (request.exclude?.includes(model.id)) rejected = 'Ausgeschlossen (bereits fehlgeschlagen oder limitiert).';
     else if (request.only && !request.only.includes(model.id)) rejected = 'Manual Model Lock: anderes Modell festgelegt.';
     else if (!provider) rejected = 'Provider nicht eingerichtet.';

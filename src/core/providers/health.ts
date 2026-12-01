@@ -119,6 +119,15 @@ export class HealthBook {
     return null;
   }
 
+  /** Aktiver Sperreintrag (Anbieter vor Modell) oder null – z. B. für „wieder ab …“ in der Modellauswahl. */
+  entry(providerId: string, modelKey: string, now = Date.now()): HealthEntry | null {
+    for (const key of [healthKey('provider', providerId), healthKey('model', modelKey)]) {
+      const entry = this.entries[key];
+      if (entry?.until && Date.parse(entry.until) > now) return entry;
+    }
+    return null;
+  }
+
   failures(providerId: string, modelKey: string) {
     return Math.max(this.entries[healthKey('provider', providerId)]?.failures ?? 0, this.entries[healthKey('model', modelKey)]?.failures ?? 0);
   }

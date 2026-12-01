@@ -96,8 +96,8 @@ function AgentTabs({ current }: { current: 'tasks' | 'agents' }) {
 
 export function AgentsView() {
   if (!cloud.value) return <div class="content"><PageHeader title="Agenten" /><AgentTabs current="agents" /><CloudOnly /></div>;
-  const active = runs.value.filter((run) => ['running', 'waiting', 'ready', 'paused'].includes(run.status)).slice(0, 6);
-  const recent = runs.value.filter((run) => !active.includes(run)).slice(0, 4);
+  const active = runs.value.filter((run) => !run.chatRelay).filter((run) => ['running', 'waiting', 'ready', 'paused'].includes(run.status)).slice(0, 6);
+  const recent = runs.value.filter((run) => !run.chatRelay && !active.includes(run)).slice(0, 4);
   return (
     <div class="content">
       <PageHeader title="Agenten" actions={<Button variant="primary" icon="compose" onClick={() => navigate('chat')}>Neuer Auftrag</Button>}>Jede gestartete Instanz mit Modell und Verlauf.</PageHeader>
@@ -131,12 +131,12 @@ export function TasksView({ runId }: { runId: string | null }) {
   const [filter, setFilter] = useState<'active' | 'all' | 'done' | 'failed'>('active');
   const [open, setOpen] = useState<string | null>(runId);
   if (!cloud.value) return <div class="content"><PageHeader title="Agenten" /><AgentTabs current="tasks" /><CloudOnly /></div>;
-  const list = runs.value.filter((run) => filter === 'all' || (filter === 'active' ? ['running', 'waiting', 'ready', 'paused', 'pending'].includes(run.status) : filter === 'done' ? run.status === 'completed' : ['failed', 'cancelled'].includes(run.status))).sort((a, b) => a.priority - b.priority || b.updatedAt.localeCompare(a.updatedAt));
+  const list = runs.value.filter((run) => !run.chatRelay).filter((run) => filter === 'all' || (filter === 'active' ? ['running', 'waiting', 'ready', 'paused', 'pending'].includes(run.status) : filter === 'done' ? run.status === 'completed' : ['failed', 'cancelled'].includes(run.status))).sort((a, b) => a.priority - b.priority || b.updatedAt.localeCompare(a.updatedAt));
   return (
     <div class="content">
       <PageHeader title="Agenten" actions={<Button variant="primary" icon="compose" onClick={() => navigate('chat')}>Neuer Auftrag</Button>}>Alles, woran deine Agenten arbeiten.</PageHeader>
       <AgentTabs current="tasks" />
-      <Tabs value={filter} onChange={setFilter} tabs={[{ id: 'active', label: 'Aktiv', count: runs.value.filter((run) => ['running', 'waiting', 'ready', 'paused'].includes(run.status)).length }, { id: 'all', label: 'Alle' }, { id: 'done', label: 'Erledigt' }, { id: 'failed', label: 'Fehler/abgebrochen' }]} />
+      <Tabs value={filter} onChange={setFilter} tabs={[{ id: 'active', label: 'Aktiv', count: runs.value.filter((run) => !run.chatRelay).filter((run) => ['running', 'waiting', 'ready', 'paused'].includes(run.status)).length }, { id: 'all', label: 'Alle' }, { id: 'done', label: 'Erledigt' }, { id: 'failed', label: 'Fehler/abgebrochen' }]} />
       {list.length ? <div class="task-runs">{list.map((run) => <RunTaskCard key={run.id} run={run} open={open === run.id} onOpen={() => setOpen(open === run.id ? null : run.id)} />)}</div> : <Empty icon="tasks" title="Keine Aufträge in dieser Ansicht" />}
     </div>
   );

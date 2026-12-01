@@ -6,9 +6,9 @@ import { TOOL_SPECS } from '../../core/tools/spec';
 import type { Chat, ChatMessage, ModeId, ModelPolicy, Run, WorkflowTemplate } from '../../core/types';
 import { formatDuration, formatNumber, makeId } from '../../core/util';
 import { navigate, relTime, useMedia, useNow, useQuery } from '../hooks';
-import { chooseChatModel, sendDirectMessage, type StreamState } from '../services/chat';
+import { chatModelOptions, chooseChatModel, sendDirectMessage, type ChatAvailability, type StreamState } from '../services/chat';
 import { startAgentRun } from '../services/runs';
-import { chats, cloud, composerPreset, db, memory, effectiveSettings, models, projects, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
+import { chats, cloud, composerPreset, db, memory, effectiveSettings, models, projects, providerHealth, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { TypedMarkdown } from '../ui/typewriter';
 import { Thinker, useElapsed } from '../ui/thinker';
@@ -78,7 +78,7 @@ function MessageView({ message, run, onWorkspace, onFile, fresh, runsLoaded }: {
       <div class="msg msg-user">
         <div class="bubble">{message.text}</div>
         <button type="button" class="msg-copy" aria-label="Nachricht kopieren" onClick={() => void copyText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Kopiert' : 'Kopieren'}</button>
-        {run ? <RunCard run={run} onOpenWorkspace={() => onWorkspace(run)} onOpenFile={(path) => onFile(run, path)} /> : message.runId ? <div class="run-note"><Icon name="info" size={14} /> {runsLoaded ? 'Dieser Auftrag wurde gelöscht oder ist nicht mehr verfügbar.' : 'Auftrag wird geladen…'}</div> : null}
+        {message.relay ? <RelayStatus run={run} /> : run ? <RunCard run={run} onOpenWorkspace={() => onWorkspace(run)} onOpenFile={(path) => onFile(run, path)} /> : message.runId ? <div class="run-note"><Icon name="info" size={14} /> {runsLoaded ? 'Dieser Auftrag wurde gelöscht oder ist nicht mehr verfügbar.' : 'Auftrag wird geladen…'}</div> : null}
       </div>
     );
   }
@@ -94,10 +94,11 @@ function MessageView({ message, run, onWorkspace, onFile, fresh, runsLoaded }: {
       <div class="msg-body">
         {message.text ? <TypedMarkdown text={message.text} animate={fresh} /> : null}
         {message.error ? <div class="run-note error"><Icon name="alert" size={15} /> {message.error}</div> : null}
+        {message.notice ? <div class="msg-notice"><Icon name="info" size={13} /><span>{message.notice}</span></div> : null}
         <div class="msg-meta">
           {message.model ? <span>{message.model}</span> : null}
           {message.usage ? <span>{formatNumber(message.usage.inputTokens)} → {formatNumber(message.usage.outputTokens)} Tokens</span> : null}
-          {message.runId ? <span>Agentenergebnis</span> : null}
+          {message.relay ? <span>über Cloud-Worker</span> : message.runId ? <span>Agentenergebnis</span> : null}
           {message.memoryIds?.length ? <button type="button" class="memory-chip" title={(memory.value?.items ?? []).filter((item) => message.memoryIds!.includes(item.id)).map((item) => `• ${item.text}`).join('\n') || 'Erinnerungen wurden inzwischen gelöscht'} onClick={() => navigate('settings')}><Icon name="brain" size={12} />{message.memoryIds.length} {message.memoryIds.length === 1 ? 'Erinnerung' : 'Erinnerungen'}</button> : null}
           {message.text ? <button type="button" class="msg-copy" aria-label="Antwort kopieren" onClick={() => void copyText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Kopiert' : 'Kopieren'}</button> : null}
         </div>
@@ -112,8 +113,52 @@ function StreamThinking({ stream, historyLength }: { stream: StreamState; histor
   const label = stream.model?.label.split('/').pop() ?? null;
   const statuses = stream.phase === 'routing' || !label
     ? ['Wähle ein kostenloses Modell', 'Prüfe Limits und Verfügbarkeit']
-    : [`Anfrage an ${label}`, `${label} verarbeitet deine Nachricht`, historyLength ? `Mit ${historyLength} Nachrichten Kontext` : '', stream.model?.capabilities.includes('reasoning') ? 'Reasoning-Modell: denkt vor der Antwort nach' : ''];
-  return <Thinker statuses={statuses} meta={seconds >= 2 ? `${seconds} s` : null} />;
+    : stream.phase === 'relay' ? [`Starte Cloud-Worker für ${label}`, 'Der Worker-Start dauert meist 30–60 s']
+    : stream.phase === 'retrying' ? [`Verbindung zu ${label} wird erneut aufgebaut`]
+    : [stream.notice ? `${stream.notice} – frage ${label}` : `Anfrage an ${label}`, `${label} verarbeitet deine Nachricht`, historyLength ? `Mit ${historyLength} Nachrichten Kontext` : '', stream.model?.capabilities.includes('reasoning') ? 'Reasoning-Modell: denkt vor der Antwort nach' : ''];
+  return <Thinker statuses={statuses.filter(Boolean)} meta={seconds >= 2 ? `${seconds} s` : null} />;
+}
+
+/** Status einer Chat-Antwort, die über den Cloud-Worker läuft (aus dem echten Auftragsstatus). */
+function RelayStatus({ run }: { run: Run | null }) {
+  const startedAt = run ? Date.parse(run.createdAt) : null;
+  const seconds = useElapsed(run && !['completed', 'failed', 'cancelled'].includes(run.status) ? startedAt : null);
+  if (!run || ['completed', 'failed', 'cancelled'].includes(run.status)) return null;
+  const text = run.status === 'running' ? (run.currentActivity ?? 'Modell antwortet') : run.workerError ? `Worker-Problem: ${run.workerError.message}` : 'Cloud-Worker startet';
+  return <div class="relay-status"><Thinker statuses={[text]} meta={seconds >= 2 ? `${seconds} s` : null} /></div>;
+}
+
+const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString('de-DE', { hour: '2-digit', minute: '2-digit', ...(Date.parse(iso) - Date.now() > 20 * 3600_000 ? { day: '2-digit', month: '2-digit' } : {}) }) : null);
+
+/** Modellauswahl mit Status vorab: direkt, über Cloud-Worker, pausiert (mit Zeitpunkt) oder nicht nutzbar (mit Grund). */
+function ModelChoices({ preferred, setPreferred }: { preferred: string | null; setPreferred: (key: string | null) => void }) {
+  void providerHealth.value; void models.value; void secrets.value;
+  const options = chatModelOptions();
+  const groups: Array<{ title: string; hint: string | null; items: ChatAvailability[] }> = [
+    { title: 'Sofort verfügbar', hint: null, items: options.filter((option) => option.state === 'direct') },
+    { title: 'Über Cloud-Worker', hint: 'Diese Anbieter erlauben keine Aufrufe direkt aus dem Browser. Die Antwort kommt über deinen Cloud-Worker – der Start dauert meist 30–60 s.', items: options.filter((option) => option.state === 'relay') },
+    { title: 'Gerade pausiert', hint: 'Limit erreicht oder Störung – Agentix nutzt sie automatisch wieder, sobald sie frei sind.', items: options.filter((option) => option.state === 'blocked') },
+    { title: 'Nicht nutzbar', hint: null, items: options.filter((option) => option.state === 'unavailable') },
+  ];
+  const pick = (key: string | null) => setPreferred(key);
+  return (
+    <div class="model-list" role="radiogroup" aria-label="Modell">
+      <button type="button" role="radio" aria-checked={preferred === null} class={`model-option ${preferred === null ? 'active' : ''}`} onClick={() => pick(null)}><span><strong>Automatisch</strong><small class="muted">schnellstes verfügbares kostenloses Modell, wechselt bei Ausfall selbst</small></span>{preferred === null ? <Icon name="check" size={16} /> : null}</button>
+      {groups.filter((group) => group.items.length).map((group) => (
+        <div class="model-group" key={group.title}>
+          <div class="model-group-title">{group.title}<span class="muted"> · {group.items.length}</span></div>
+          {group.hint ? <p class="muted small model-group-hint">{group.hint}</p> : null}
+          {group.items.map(({ model, state, reason, until }) => {
+            const disabled = state === 'blocked' || state === 'unavailable';
+            const active = preferred === model.id;
+            const sub = state === 'blocked' ? `${reason ?? 'pausiert'}${until ? ` · wieder ab ${time(until)}` : ''}` : state === 'unavailable' ? reason : `${model.providerId}${model.capabilities.includes('reasoning') ? ' · Reasoning' : ''}${state === 'relay' ? ' · über Worker' : ''}`;
+            return <button type="button" role="radio" aria-checked={active} aria-disabled={disabled} disabled={disabled} key={model.id} class={`model-option ${active ? 'active' : ''} ${disabled ? 'is-off' : ''}`} onClick={() => !disabled && pick(model.id)}><span><strong>{model.label.split('/').pop()}</strong><small class="muted">{sub}</small></span>{active ? <Icon name="check" size={16} /> : state === 'relay' ? <Icon name="cloud" size={15} /> : null}</button>;
+          })}
+        </div>
+      ))}
+      {!options.length ? <p class="muted small">Noch keine Modelle eingerichtet – unter „KI einrichten“ einen kostenlosen Anbieter hinzufügen.</p> : null}
+    </div>
+  );
 }
 
 /** Kompakte Limit-Anzeige direkt im Chat (aufklappbares Panel). */
@@ -140,12 +185,7 @@ function LimitButton({ modelKey, agent, preferred, setPreferred }: { modelKey: s
         <div class="limit-panel">
           {!agent ? (
             <section><h3>Modell für diesen Chat</h3>
-              <div class="model-list" role="radiogroup" aria-label="Modell">
-                {[null, ...models.value.filter((item) => item.enabled && item.costClass !== 'paid').map((item) => item.id)].map((key) => {
-                  const item = key ? models.value.find((entry) => entry.id === key) : null;
-                  return <button type="button" role="radio" aria-checked={preferred === key} key={key ?? 'auto'} class={`model-option ${preferred === key ? 'active' : ''}`} onClick={() => setPreferred(key)}><span><strong>{item ? item.label.split('/').pop() : 'Automatisch'}</strong><small class="muted">{item ? `${item.providerId}${item.capabilities.includes('reasoning') ? ' · Reasoning' : ''}` : 'schnellstes verfügbares kostenloses Modell'}</small></span>{preferred === key ? <Icon name="check" size={16} /> : null}</button>;
-                })}
-              </div>
+              <ModelChoices preferred={preferred} setPreferred={setPreferred} />
             </section>
           ) : <section><h3>Agentenmodell</h3><p class="muted small">Agenten nutzen automatisch das beste kostenlose Modell mit Werkzeugen und wechseln bei Limits. Den Wechselmodus legst du über „+“ fest.</p></section>}
           <section><h3>Aktuelles Modell</h3><p><strong>{model?.label ?? 'Automatische Auswahl'}</strong>{model ? <span class="muted"> · {model.providerId}</span> : null}</p>
@@ -244,6 +284,8 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const [busy, setBusy] = useState(false);
   const [preferred, setPreferred] = useState<string | null>(effectiveSettings.value.defaultChatModel);
   const [chatModel, setChatModel] = useState<string | null>(null);
+  // Eingestelltes oder entferntes Wunschmodell nicht weiter anbieten – zurück zur automatischen Auswahl.
+  useEffect(() => { if (preferred && models.value.length && !models.value.some((item) => item.id === preferred && item.enabled && !item.stale)) setPreferred(null); }, [models.value, preferred]);
   const [workspaceRun, setWorkspaceRun] = useState<string | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1100px)').matches ? 'live' : 'activity'));
   const [mobileWorkspace, setMobileWorkspace] = useState(false);
@@ -279,7 +321,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   useLayoutEffect(() => { const el = input.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 220)}px`; } }, [text]);
   const activeRun = chatRuns.find((run) => run.id === workspaceRun) ?? [...chatRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
   // Agentenergebnis erst nach Abschluss zeigen – aber nur ausblenden, wenn der Auftrag bekannt und noch offen ist.
-  const visibleMessages = (messages ?? []).filter((message) => { if (!(message.runId && message.role === 'assistant') || message.kind === 'progress') return true; const run = chatRuns.find((item) => item.id === message.runId); return !run || run.status === 'completed'; });
+  const visibleMessages = (messages ?? []).filter((message) => { if (!(message.runId && message.role === 'assistant') || message.kind === 'progress' || message.relay) return true; const run = chatRuns.find((item) => item.id === message.runId); return !run || run.status === 'completed'; });
 
   const agentModel = useMemo(() => models.value.filter((model) => model.enabled && model.capabilities.includes('tools')).sort((a, b) => b.qualityTier - a.qualityTier)[0] ?? null, [models.value]);
   const modeIssues = agent && modes.length ? checkModeSupport(modes, agentModel, TOOL_SPECS.map((tool) => tool.name), { reasoningSupported: Boolean(agentModel?.capabilities.includes('reasoning')) }) : [];

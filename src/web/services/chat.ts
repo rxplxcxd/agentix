@@ -3,11 +3,12 @@ import { learnFromExchange, memoryContext } from './memory';
 import { chat, type ChatMsg, ProviderError } from '../../core/providers/chat';
 import { providerTemplate } from '../../core/providers/registry';
 import { ResourceBlockedError } from '../../core/resources/manager';
-import { routeModel } from '../../core/router';
-import type { ChatMessage, ModelRecord, ProviderConfig } from '../../core/types';
+import { providerReachable, routeModel } from '../../core/router';
+import { createRun } from '../../core/runs';
+import { modelDocId, type ChatMessage, type ModelRecord, type ProviderConfig } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
-import { analyzeFailure, HealthBook } from '../../core/providers/health';
+import { analyzeFailure, HealthBook, type FailureClass } from '../../core/providers/health';
 
 export function browserEndpoint(provider: ProviderConfig) {
   const template = providerTemplate(provider.templateId);
@@ -17,11 +18,76 @@ export function browserEndpoint(provider: ProviderConfig) {
   return { template, baseUrl: (provider.baseUrl || template.baseUrl).replace(/\/$/, ''), apiKey: key ?? null };
 }
 
-/** Modell für den direkten Chat im Browser (nur kostenlose, CORS-fähige Provider mit Schlüssel im Tresor). */
-export async function chooseChatModel(preferredKey: string | null) {
+// ---------------------------------------------------------------------------------------------------------------
+// Browser-Erreichbarkeit: Bei Anbietern mit unbekanntem CORS-Verhalten wird beim ersten Netzwerkfehler geprüft, ob der
+// Server erreichbar ist (no-cors-Anfrage). Erreichbar + CORS-Fehler ⇒ Anbieter erlaubt keine Browser-Aufrufe; das
+// Ergebnis wird je Gerät gemerkt, damit die Modellauswahl es vorher weiß.
+// ---------------------------------------------------------------------------------------------------------------
+const CORS_KEY = 'agentix.browserCors';
+function corsMemory(): Record<string, 'ok' | 'blocked'> { try { return JSON.parse(localStorage.getItem(CORS_KEY) ?? '{}') ?? {}; } catch { return {}; } }
+function rememberCors(templateId: string, value: 'ok' | 'blocked') { try { const current = corsMemory(); if (current[templateId] === value) return; localStorage.setItem(CORS_KEY, JSON.stringify({ ...current, [templateId]: value })); } catch { /* privater Modus */ } }
+
+/** Kann der Browser diesen Anbieter direkt aufrufen? null = ja, sonst Grund. */
+export function browserReason(provider: ProviderConfig): string | null {
+  const template = providerTemplate(provider.templateId);
+  if (template && template.browserCors !== true && corsMemory()[template.id] === 'blocked') return 'Anbieter erlaubt keine direkten Browser-Aufrufe (geprüft).';
+  const hasBrowserSecret = Boolean(secrets.value && (secrets.value[provider.secretName ?? ''] || (provider.templateId === 'github-models' && secrets.value.GITHUB_PAT)));
+  return providerReachable({ ...provider, hasBrowserSecret }, 'browser');
+}
+
+/** Kann der Cloud-Worker stellvertretend antworten? null = ja, sonst Grund. */
+export function relayReason(provider: ProviderConfig): string | null {
+  const settings = effectiveSettings.value;
+  if (settings.workerTarget !== 'own' && !settings.github?.installedAt) return 'Kein Cloud-Worker eingerichtet.';
+  if (provider.templateId === 'ollama-local') return 'Nur mit lokalem PC-Worker verfügbar.';
+  return providerReachable(provider, 'runner');
+}
+
+export type ChatAvailability = { model: ModelRecord; state: 'direct' | 'relay' | 'blocked' | 'unavailable'; reason: string | null; until: string | null };
+
+/** Status jedes Modells für die Modellauswahl – vor dem Senden bekannt, nicht erst nach einem Fehler. */
+export function chatModelOptions(): ChatAvailability[] {
+  const book = new HealthBook(providerHealth.value);
+  const policy = effectiveSettings.value.costPolicy;
+  const result: ChatAvailability[] = [];
+  for (const model of models.value) {
+    if (!model.enabled || model.stale || model.costClass === 'paid') continue;
+    if (policy.zeroCostMode && model.costClass !== 'free' && model.costClass !== 'local' && model.costClass !== 'unknown') continue;
+    const provider = providers.value.find((item) => item.id === model.providerId);
+    if (!provider) continue;
+    const entry = book.entry(model.providerId, model.id);
+    if (entry) { result.push({ model, state: 'blocked', reason: entry.reason, until: entry.until }); continue; }
+    const direct = browserReason(provider);
+    if (!direct) { result.push({ model, state: 'direct', reason: null, until: null }); continue; }
+    const relay = relayReason(provider);
+    result.push(relay ? { model, state: 'unavailable', reason: direct.includes('Schlüssel') ? direct : `${direct} ${relay}`, until: null } : { model, state: 'relay', reason: direct, until: null });
+  }
+  const order = { direct: 0, relay: 1, blocked: 2, unavailable: 3 } as const;
+  return result.sort((a, b) => order[a.state] - order[b.state] || a.model.label.localeCompare(b.model.label));
+}
+
+/** Modell für den direkten Chat im Browser (nur kostenlose, im Browser erreichbare Provider mit Schlüssel im Tresor). */
+export async function chooseChatModel(preferredKey: string | null, exclude: string[] = []) {
   const usable = providers.value.map((provider) => ({ ...provider, hasBrowserSecret: Boolean(secrets.value && (secrets.value[provider.secretName ?? ''] || (provider.templateId === 'github-models' && secrets.value.GITHUB_PAT))) }));
   const book = new HealthBook(providerHealth.value);
-  return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser', blocked: (providerId, modelKey) => book.blocked(providerId, modelKey) });
+  const cors = corsMemory();
+  return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser', exclude,
+    blocked: (providerId, modelKey) => {
+      const provider = usable.find((item) => item.id === providerId);
+      const template = provider ? providerTemplate(provider.templateId) : null;
+      if (template && template.browserCors !== true && cors[template.id] === 'blocked') return 'Anbieter erlaubt keine direkten Browser-Aufrufe.';
+      return book.blocked(providerId, modelKey);
+    } });
+}
+
+/** Unterscheidet CORS-Sperre von echtem Verbindungsabbruch: Ist der Server ohne CORS erreichbar, blockiert CORS. */
+async function probeCors(baseUrl: string): Promise<'blocked' | 'offline' | 'unknown'> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+  try {
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 6000);
+    await fetch(baseUrl, { mode: 'no-cors', cache: 'no-store', signal: controller.signal }).finally(() => clearTimeout(timer));
+    return 'blocked';
+  } catch { return 'unknown'; }
 }
 
 /** Fehler eines Chat-Aufrufs ins gemeinsame Sperrbuch eintragen – Worker und Browser meiden das Modell dann ebenfalls. */
@@ -35,14 +101,88 @@ export async function recordChatFailure(model: ModelRecord, provider: ProviderCo
   return analysis;
 }
 
-export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean; phase?: 'routing' | 'waiting' | 'streaming'; startedAt?: number }
+export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean; phase?: 'routing' | 'waiting' | 'streaming' | 'retrying' | 'relay'; startedAt?: number; notice?: string | null }
+
+const shortLabel = (model: ModelRecord) => model.label.split('/').pop() ?? model.label;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Kurzer, verständlicher Grund für den Hinweis unter der Antwort. */
+function shortReason(cls: FailureClass, summary: string) {
+  const map: Partial<Record<FailureClass, string>> = {
+    'model-gone': 'vom Anbieter eingestellt', 'quota-day': 'Tageslimit erreicht', 'quota-month': 'Monatskontingent erschöpft', 'rate-limit': 'Minutenlimit erreicht',
+    outage: 'Anbieter gestört', network: 'nicht erreichbar', timeout: 'keine Antwort', auth: 'Schlüssel abgelehnt', 'payment-required': 'verlangt Guthaben',
+    unsupported: 'für Chat nicht geeignet', 'tool-schema': 'Anfrage abgelehnt', 'bad-request': 'Anfrage abgelehnt', 'resource-guard': 'Limit-Schutz aktiv',
+  };
+  return map[cls] ?? summary.slice(0, 80);
+}
+
+let catalogRefreshAt = 0;
+/** Eingestelltes Modell: aus der Auswahl nehmen und den Katalog im Hintergrund auffrischen (findet Nachfolger). */
+async function retireModel(model: ModelRecord) {
+  await db.value?.update(`models/${modelDocId(model.id)}`, { stale: true, updatedAt: new Date().toISOString() }).catch(() => undefined);
+  if (Date.now() - catalogRefreshAt < 10 * 60_000) return;
+  catalogRefreshAt = Date.now();
+  void import('./modelHub').then((hub) => hub.syncModelCatalog()).catch(() => undefined);
+}
+
+function buildMessages(chatId: string, history: ChatMessage[], text: string) {
+  const recall = memoryContext(chatId, [text, ...history.slice(-2).map((message) => message.text.slice(0, 400))].join('\n'));
+  const messages: ChatMsg[] = [
+    { role: 'system', content: [
+      'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
+      personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
+      recall.prompt,
+    ].filter(Boolean).join('\n\n') },
+    ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked' && message.kind !== 'progress').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
+    { role: 'user', content: text },
+  ];
+  return { messages, recall };
+}
 
 /**
- * Direkter Chat: Antwort wird echt gestreamt (SSE) und erst nach Abschluss gespeichert (2 Writes pro Austausch).
- * Jeder Aufruf läuft über den Resource Manager (Kostenpolitik, Limits, Verbrauchsbuch).
+ * Antwort über den Cloud-Worker für Anbieter, die keine Browser-Aufrufe erlauben. Die Antwort erscheint als normale
+ * Chat-Nachricht, sobald der Worker fertig ist (Start eines GitHub-Workers dauert meist 30–60 s).
+ */
+async function sendViaWorker(chatId: string, history: ChatMessage[], text: string, model: ModelRecord, onUpdate: (state: StreamState) => void): Promise<StreamState> {
+  const store = db.value!;
+  const startedAt = Date.now();
+  if (store.kind !== 'firestore') { const state = { text: '', model, error: 'Antworten über den Cloud-Worker brauchen die Cloud-Datenbank – bitte anmelden.', done: true }; onUpdate(state); return state; }
+  const { messages } = buildMessages(chatId, history, text);
+  const id = makeId('run');
+  const run = createRun({ id, title: `Chat · ${text.split('\n')[0].slice(0, 70)}`, prompt: text, chatId, modes: [], preferredModel: model.id });
+  run.chatRelay = { modelKey: model.id, messages: messages.map((message) => ({ role: message.role as 'system' | 'user' | 'assistant', content: message.content })) };
+  const now = new Date().toISOString();
+  const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done', runId: id, relay: true };
+  await store.batch([
+    { type: 'set', path: `runs/${id}`, data: run as unknown as Record<string, unknown> },
+    { type: 'set', path: `chats/${chatId}/messages/${userMessage.id}`, data: userMessage as unknown as Record<string, unknown> },
+    { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: now, updatedAt: now } },
+  ]);
+  onUpdate({ text: '', model, error: null, done: false, phase: 'relay', startedAt });
+  const { dispatchWorker } = await import('./runs');
+  const result = await dispatchWorker(id);
+  if (!result.ok) {
+    await store.update(`runs/${id}`, { status: 'failed', error: result.reason, currentActivity: result.reason, endedAt: new Date().toISOString() }).catch(() => undefined);
+    const state = { text: '', model, error: `Worker konnte nicht gestartet werden: ${result.reason}`, done: true };
+    onUpdate(state); return state;
+  }
+  const state = { text: '', model, error: null, done: true };
+  onUpdate(state);
+  return state;
+}
+
+/**
+ * Chat: Antwort wird echt gestreamt (SSE) und erst nach Abschluss gespeichert. Fällt ein Modell aus (eingestellt,
+ * Limit, Störung, Verbindungsabbruch), antwortet automatisch das nächste geeignete kostenlose Modell – mit kurzem
+ * Hinweis statt Fehlermeldung. Anbieter ohne Browser-Zugriff antworten über den Cloud-Worker.
  */
 export async function sendDirectMessage(chatId: string, history: ChatMessage[], text: string, preferredKey: string | null, onUpdate: (state: StreamState) => void, signal: AbortSignal) {
   const store = db.value!;
+  const options = chatModelOptions();
+  const preferredOption = preferredKey ? options.find((option) => option.model.id === preferredKey) ?? null : null;
+  const relayTarget = preferredOption?.state === 'relay' ? preferredOption.model : (!options.some((option) => option.state === 'direct') ? options.find((option) => option.state === 'relay')?.model ?? null : null);
+  if (relayTarget) return sendViaWorker(chatId, history, text, relayTarget, onUpdate);
+
   const now = new Date().toISOString();
   const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done' };
   // Nicht auf die Server-Bestätigung warten: Der lokale Cache zeigt die Nachricht sofort, die Anfrage startet parallel.
@@ -52,56 +192,81 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
   ]).catch((error) => { console.warn('Nachricht nicht gespeichert', error); });
   const startedAt = Date.now();
   onUpdate({ text: '', model: null, error: null, done: false, phase: 'routing', startedAt });
-  const route = await chooseChatModel(preferredKey);
-  if (!route.chosen) {
-    const state = { text: '', model: null, error: route.explanation, done: true };
+  const { messages, recall } = buildMessages(chatId, history, text);
+  const excluded: string[] = [];
+  const notes: string[] = [];
+  const retried = new Set<string>();
+  const finish = async (state: StreamState, model: ModelRecord | null, status: 'error' | 'blocked') => {
     onUpdate(state);
-    await store.set(`chats/${chatId}/messages/${makeId('msg')}`, { id: makeId('msg'), chatId, role: 'assistant', text: '', createdAt: new Date().toISOString(), status: 'blocked', error: route.explanation });
+    await store.set(`chats/${chatId}/messages/${makeId('msg')}`, { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), ...(model ? { providerId: model.providerId, model: model.modelId } : {}), status, error: state.error });
     return state;
-  }
-  const model = route.chosen;
-  const provider = providers.value.find((item) => item.id === model.providerId)!;
-  const recall = memoryContext(chatId, [text, ...history.slice(-2).map((message) => message.text.slice(0, 400))].join('\n'));
-  const messages: ChatMsg[] = [
-    { role: 'system', content: [
-      'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
-      personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
-      recall.prompt,
-    ].filter(Boolean).join('\n\n') },
-    ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
-    { role: 'user', content: text },
-  ];
-  const state: StreamState = { text: '', model, error: null, done: false, phase: 'waiting', startedAt };
-  onUpdate({ ...state });
-  try {
-    const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
-    const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; state.phase = 'streaming'; onUpdate({ ...state }); } }));
-    state.text = response.text || state.text;
-    // Eine leere Antwort ist kein Ergebnis – sichtbar melden statt einer leeren Sprechblase.
-    if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge nutzen – im Chatmodus gibt es keine. Für Arbeit mit Werkzeugen den Agentenmodus wählen.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
-    state.done = true;
-    onUpdate({ ...state });
-    const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, ...(recall.ids.length ? { memoryIds: recall.ids } : {}), status: 'done' };
-    await store.batch([
-      { type: 'set', path: `chats/${chatId}/messages/${assistant.id}`, data: assistant as unknown as Record<string, unknown> },
-      { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: assistant.createdAt, updatedAt: assistant.createdAt } },
-    ]);
-    await saving;
-    void learnFromExchange({ chatId, history, userText: text, answer: state.text, usedIds: recall.ids, model, endpoint: browserEndpoint(provider) });
-    return state;
-  } catch (error) {
-    let message = error instanceof Error ? error.message : String(error);
-    if (error instanceof ProviderError && error.kind === 'network') message = `${providerTemplate(provider.templateId)?.label} ist aus dem Browser nicht erreichbar (CORS/Netzwerk). Nutze den Agentenmodus – dort ruft der Cloud-Worker das Modell auf.`;
-    if (error instanceof ResourceBlockedError) message = `Resource Protection: ${error.message}`;
-    if (signal.aborted) message = 'Abgebrochen.';
-    else {
-      const analysis = await recordChatFailure(model, provider, error).catch(() => null);
-      if (analysis?.blockedUntil && analysis.scope !== 'none') message += ` – ${analysis.scope === 'provider' ? 'Anbieter' : 'Modell'} wird bis ${new Date(analysis.blockedUntil).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} gemieden; nächste Nachricht nutzt automatisch ein anderes kostenloses Modell.`;
-      if (analysis?.userAction) message += ` ${analysis.userAction}`;
+  };
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const route = await chooseChatModel(preferredKey, excluded);
+    if (!route.chosen) {
+      const error = notes.length ? `Gerade konnte kein kostenloses Modell antworten (${notes.join(' · ')}). Bitte später erneut senden.` : route.explanation;
+      return finish({ text: '', model: null, error, done: true }, null, 'blocked');
     }
-    state.error = message; state.done = true;
+    const model = route.chosen;
+    const provider = providers.value.find((item) => item.id === model.providerId)!;
+    const template = providerTemplate(provider.templateId);
+    const notice = notes.length ? notes.join(' · ') : null;
+    const state: StreamState = { text: '', model, error: null, done: false, phase: retried.has(model.id) ? 'retrying' : 'waiting', startedAt, notice };
     onUpdate({ ...state });
-    await store.set(`chats/${chatId}/messages/${makeId('msg')}`, { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, status: 'error', error: message });
-    return state;
+    try {
+      const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
+      const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; state.phase = 'streaming'; onUpdate({ ...state }); } }));
+      state.text = response.text || state.text;
+      // Eine leere Antwort ist kein Ergebnis – sichtbar melden statt einer leeren Sprechblase.
+      if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge nutzen – im Chatmodus gibt es keine. Für Arbeit mit Werkzeugen den Agentenmodus wählen.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
+      if (template && template.browserCors !== true) rememberCors(template.id, 'ok');
+      state.done = true;
+      state.notice = notice ? `${notice} – geantwortet hat ${shortLabel(model)}.` : null;
+      onUpdate({ ...state });
+      const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, ...(recall.ids.length ? { memoryIds: recall.ids } : {}), ...(state.notice ? { notice: state.notice } : {}), status: 'done' };
+      await store.batch([
+        { type: 'set', path: `chats/${chatId}/messages/${assistant.id}`, data: assistant as unknown as Record<string, unknown> },
+        { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: assistant.createdAt, updatedAt: assistant.createdAt } },
+      ]);
+      await saving;
+      void learnFromExchange({ chatId, history, userText: text, answer: state.text, usedIds: recall.ids, model, endpoint: browserEndpoint(provider) });
+      return state;
+    } catch (error) {
+      if (signal.aborted) return finish({ ...state, error: 'Abgebrochen.', done: true }, model, 'error');
+      // Bereits gestreamter Text bleibt erhalten – kein stilles Neustarten mitten in der Antwort.
+      if (state.text.trim()) return finish({ ...state, error: 'Die Verbindung brach während der Antwort ab – die Antwort ist unvollständig. Bitte erneut senden.', done: true }, model, 'error');
+      const kind = error instanceof ProviderError ? error.kind : null;
+      if (kind === 'network') {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return finish({ ...state, error: 'Keine Internetverbindung. Bitte erneut senden, sobald du wieder online bist.', done: true }, model, 'error');
+        if (template && template.browserCors !== true && await probeCors(browserEndpoint(provider).baseUrl) === 'blocked') {
+          rememberCors(template.id, 'blocked');
+          notes.push(`${template.label} erlaubt keine Browser-Aufrufe`);
+          continue;
+        }
+      }
+      // Einmaliger Verbindungsabbruch, Zeitüberschreitung oder Serverfehler: dasselbe Modell kurz erneut fragen.
+      if ((kind === 'network' || kind === 'timeout' || kind === 'server') && !retried.has(model.id)) {
+        retried.add(model.id);
+        onUpdate({ ...state, phase: 'retrying' });
+        await sleep(kind === 'server' ? 2500 : 1200);
+        continue;
+      }
+      const analysis = error instanceof ResourceBlockedError
+        ? { cls: 'resource-guard' as FailureClass, summary: error.message, markModelStale: false, switchModel: true }
+        : await recordChatFailure(model, provider, error).catch(() => null);
+      if (analysis?.markModelStale) await retireModel(model);
+      const stop = !analysis || !analysis.switchModel || analysis.cls === 'context' || analysis.cls === 'content-filter' || analysis.cls === 'unknown';
+      if (stop) {
+        let message = error instanceof Error ? error.message : String(error);
+        if (analysis?.cls === 'context') message = 'Der Chat ist zu lang für das Kontextfenster dieses Modells. Starte einen neuen Chat oder wähle ein Modell mit größerem Kontext.';
+        return finish({ ...state, error: message, done: true }, model, 'error');
+      }
+      notes.push(`${shortLabel(model)}: ${shortReason(analysis.cls, analysis.summary)}`);
+      excluded.push(model.id);
+      // Fest gewähltes Modell fällt aus: ab jetzt automatisch das beste verfügbare.
+      if (preferredKey === model.id) preferredKey = null;
+    }
   }
+  return finish({ text: '', model: null, error: `Gerade konnte kein kostenloses Modell antworten (${notes.join(' · ')}). Bitte später erneut senden.`, done: true }, null, 'blocked');
 }

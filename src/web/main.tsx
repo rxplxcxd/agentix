@@ -3,16 +3,33 @@ import './styles.css';
 import { App } from './app';
 import { startSession } from './state';
 
-// Tastatur auf iOS: sichtbare Höhe als CSS-Variable, damit der Eingabebereich nie verdeckt wird.
+// Tastatur auf iOS: Safari verschiebt beim Fokussieren den sichtbaren Bereich (visualViewport.offsetTop) und lässt
+// das Dokument dabei teilweise verrutschen. Die App-Hülle folgt deshalb exakt dem sichtbaren Bereich (Höhe UND
+// Versatz), und jedes Verrutschen des Dokuments wird sofort zurückgesetzt – das Eingabefeld bleibt über der Tastatur.
 function trackViewport() {
   const viewport = window.visualViewport;
-  const update = () => {
+  const root = document.documentElement;
+  let frame = 0;
+  const apply = () => {
+    frame = 0;
+    if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+    if (root.scrollTop) root.scrollTop = 0;
+    if (document.body.scrollTop) document.body.scrollTop = 0;
     const height = viewport ? viewport.height : window.innerHeight;
-    document.documentElement.style.setProperty('--vvh', `${height}px`);
-    document.documentElement.style.setProperty('--kb', `${Math.max(0, window.innerHeight - height - (viewport?.offsetTop ?? 0))}px`);
+    const top = viewport ? Math.max(0, viewport.offsetTop) : 0;
+    root.style.setProperty('--vvh', `${Math.round(height)}px`);
+    root.style.setProperty('--vvtop', `${Math.round(top)}px`);
+    root.style.setProperty('--kb', `${Math.max(0, Math.round(window.innerHeight - height - top))}px`);
+    root.classList.toggle('keyboard-open', window.innerHeight - height > 120);
   };
-  viewport?.addEventListener('resize', update); viewport?.addEventListener('scroll', update); window.addEventListener('resize', update);
-  update();
+  const update = () => { if (!frame) frame = requestAnimationFrame(apply); };
+  // iOS meldet die Endgröße teils erst nach der Tastaturanimation – zusätzliche verzögerte Messungen.
+  const settle = () => { update(); setTimeout(update, 120); setTimeout(update, 420); setTimeout(update, 800); };
+  viewport?.addEventListener('resize', update); viewport?.addEventListener('scroll', update);
+  window.addEventListener('resize', update); window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('focusin', settle); window.addEventListener('focusout', settle);
+  window.addEventListener('orientationchange', settle);
+  apply();
 }
 
 trackViewport();

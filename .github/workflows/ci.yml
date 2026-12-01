@@ -62,6 +62,9 @@ jobs:
           path: ~/.cache/agentix
           key: agentix-ci-tools-${{ github.run_id }}
           restore-keys: agentix-ci-tools-
+      - name: CORS-Prüfung der Anbieter (nur Preflight, ohne Schlüssel)
+        run: node scripts/cors-probe.mjs
+        continue-on-error: true
       - name: Online-Tests
         run: npx vitest run --config vitest.online.config.ts
         env:

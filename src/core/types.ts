@@ -176,6 +176,10 @@ export interface ChatMessage {
   memoryIds?: string[];
   status?: 'streaming' | 'done' | 'error' | 'blocked';
   error?: string;
+  /** Antwort kam über den Cloud-Worker, weil der Anbieter keine Browser-Aufrufe erlaubt. */
+  relay?: boolean;
+  /** Kurzer Hinweis zur Antwort, z. B. automatischer Modellwechsel nach einem Ausfall. */
+  notice?: string;
 }
 
 export interface RunControl {
@@ -215,6 +219,8 @@ export interface Run {
   pendingModelSwitch?: PendingModelSwitch | null;
   /** Folgeauftrag: setzt auf dem Ergebnis und Arbeitsbranch dieses Auftrags auf. */
   parentRunId?: string | null;
+  /** Reine Chat-Antwort über den Worker (Anbieter ohne Browser-Zugriff): ein Modellaufruf, keine Werkzeuge. */
+  chatRelay?: { modelKey: string; messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> } | null;
   /** Letzter Abbruch eines Workers vor/bei der Übernahme (für die Anzeige in der App). */
   workerError?: { at: string; message: string; runUrl: string | null; workerId: string | null } | null;
   supervisor?: SupervisorState;
