@@ -3,16 +3,32 @@ import { checkModeSupport, MODES } from '../../core/modes';
 import type { ResourceSnapshot } from '../../core/resources/model';
 import { workerSnapshots } from '../../core/resources/worker';
 import { TOOL_SPECS } from '../../core/tools/spec';
-import type { Chat, ChatMessage, ModeId, Run } from '../../core/types';
+import type { Chat, ChatMessage, ModeId, ModelPolicy, Run, WorkflowTemplate } from '../../core/types';
 import { formatDuration, formatNumber, makeId } from '../../core/util';
 import { navigate, relTime, useMedia, useNow, useQuery } from '../hooks';
 import { chooseChatModel, sendDirectMessage, type StreamState } from '../services/chat';
 import { startAgentRun } from '../services/runs';
-import { chats, cloud, db, effectiveSettings, models, projects, resources, runs, secrets, toast, usage, workers } from '../state';
+import { chats, cloud, composerPreset, db, effectiveSettings, models, projects, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
 import { Icon } from '../ui/icons';
-import { Markdown } from '../ui/markdown';
+import { TypedMarkdown } from '../ui/typewriter';
 import { Button, IconButton, Meter, Pill, QualityBadge, Sheet, Toggle } from '../ui/primitives';
 import { RunCard, WorkspacePanel, type WorkspaceTab } from './run';
+
+function TemplateRow({ onUse }: { onUse: (template: WorkflowTemplate) => void }) {
+  const templates = effectiveSettings.value.templates ?? [];
+  if (!templates.length) return null;
+  return (
+    <div class="templates">
+      <div class="side-title">Deine Vorlagen</div>
+      <div class="template-row">{templates.map((template) => (
+        <div class="template-chip" key={template.id}>
+          <button type="button" class="template-use" onClick={() => onUse(template)}><Icon name={template.agent ? 'agent' : 'chat'} size={15} /><span class="clamp1">{template.title}</span></button>
+          <button type="button" class="template-del" aria-label={`Vorlage ${template.title} löschen`} onClick={() => void saveSettings({ templates: templates.filter((item) => item.id !== template.id) })}><Icon name="close" size={12} /></button>
+        </div>
+      ))}</div>
+    </div>
+  );
+}
 
 const SUGGESTIONS = [
   { icon: 'code', title: 'Repository verbessern', text: 'Analysiere mein Repository, finde die drei wichtigsten Schwachstellen und behebe sie mit Tests.', agent: true, modes: ['coding', 'planning'] as ModeId[] },
@@ -38,13 +54,19 @@ function useStickToBottom(dep: unknown, enabled: boolean) {
     const el = ref.current; if (!el) return;
     const onScroll = () => { const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120; stick.current = near; setAway(!near); };
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    // Inhalt wächst auch ohne neue Nachricht (Schreibmaschine, Timeline, aufklappende Gruppen) – unten bleiben, wenn man unten war.
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (stick.current && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight; }) : null;
+    const observeChild = () => { resize?.disconnect(); if (el.firstElementChild) resize?.observe(el.firstElementChild); };
+    observeChild();
+    const mutation = typeof MutationObserver !== 'undefined' ? new MutationObserver(observeChild) : null;
+    mutation?.observe(el, { childList: true });
+    return () => { el.removeEventListener('scroll', onScroll); resize?.disconnect(); mutation?.disconnect(); };
   }, []);
   useLayoutEffect(() => { const el = ref.current; if (!el) return; if (!enabled) { el.scrollTop = 0; stick.current = true; setAway(false); return; } if (stick.current) el.scrollTop = el.scrollHeight; }, [dep, enabled]);
   return { ref, away: enabled && away, jump: () => { const el = ref.current; if (el) { stick.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); } } };
 }
 
-function MessageView({ message, run, onWorkspace, onFile }: { message: ChatMessage; run: Run | null; onWorkspace: (run: Run) => void; onFile: (run: Run, path: string) => void }) {
+function MessageView({ message, run, onWorkspace, onFile, fresh }: { message: ChatMessage; run: Run | null; onWorkspace: (run: Run) => void; onFile: (run: Run, path: string) => void; fresh: boolean }) {
   const [copied, setCopied] = useState(false);
   if (message.role === 'user') {
     return (
@@ -58,7 +80,7 @@ function MessageView({ message, run, onWorkspace, onFile }: { message: ChatMessa
     <div class={`msg msg-assistant ${message.status === 'error' || message.status === 'blocked' ? 'msg-error' : ''}`}>
       <div class="msg-avatar" aria-hidden="true"><Icon name="sparkle" size={16} /></div>
       <div class="msg-body">
-        {message.text ? <Markdown text={message.text} /> : null}
+        {message.text ? <TypedMarkdown text={message.text} animate={fresh} /> : null}
         {message.error ? <div class="run-note error"><Icon name="alert" size={15} /> {message.error}</div> : null}
         <div class="msg-meta">
           {message.model ? <span>{message.model}</span> : null}
@@ -107,10 +129,26 @@ function LimitButton({ modelKey }: { modelKey: string | null }) {
   );
 }
 
-function ModesSheet({ open, onClose, modes, setModes, agent, setAgent }: { open: boolean; onClose: () => void; modes: ModeId[]; setModes: (modes: ModeId[]) => void; agent: boolean; setAgent: (value: boolean) => void }) {
+export const SWITCH_MODE_LABEL: Record<ModelPolicy['mode'], { title: string; text: string }> = {
+  auto: { title: 'Automatic Smart Switch', text: 'Bei Limit oder Ausfall übernimmt automatisch das beste geeignete kostenlose Modell.' },
+  ask: { title: 'Ask Before Switching', text: 'Agentix sichert den Stand und schlägt geeignete Modelle vor – du wählst aus.' },
+  lock: { title: 'Manual Model Lock', text: 'Nur das gewählte Modell arbeitet. Ist es nicht verfügbar, wird der Auftrag gesichert und pausiert.' },
+};
+
+function ModesSheet({ open, onClose, modes, setModes, agent, setAgent, policy, setPolicy }: { open: boolean; onClose: () => void; modes: ModeId[]; setModes: (modes: ModeId[]) => void; agent: boolean; setAgent: (value: boolean) => void; policy: ModelPolicy; setPolicy: (policy: ModelPolicy) => void }) {
+  const toolModels = models.value.filter((model) => model.enabled && model.capabilities.includes('tools') && model.costClass !== 'paid');
   return (
     <Sheet open={open} title="Arbeitsmodus" onClose={onClose}>
       <Toggle checked={agent} onChange={setAgent} label="Agentenmodus (Cloud-Worker)" description="Der Auftrag wird dauerhaft gespeichert und von einem Cloud-Worker mit echten Werkzeugen bearbeitet – auch wenn du die App schließt." />
+      {agent ? (
+        <div class="switch-modes" role="radiogroup" aria-label="Modellwechsel">
+          <h3>Modellwechsel bei Limits</h3>
+          {(Object.keys(SWITCH_MODE_LABEL) as Array<ModelPolicy['mode']>).map((mode) => (
+            <button type="button" role="radio" aria-checked={policy.mode === mode} key={mode} class={`mode-item ${policy.mode === mode ? 'active' : ''}`} onClick={() => setPolicy({ mode, lockedModel: mode === 'lock' ? policy.lockedModel ?? toolModels[0]?.id ?? null : null })}><strong>{SWITCH_MODE_LABEL[mode].title}</strong><small>{SWITCH_MODE_LABEL[mode].text}</small></button>
+          ))}
+          {policy.mode === 'lock' ? <select value={policy.lockedModel ?? ''} onChange={(event) => setPolicy({ mode: 'lock', lockedModel: (event.target as HTMLSelectElement).value || null })} aria-label="Festgelegtes Modell">{toolModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select> : null}
+        </div>
+      ) : null}
       <div class="mode-list">
         {MODES.map((mode) => {
           const active = modes.includes(mode.id);
@@ -135,6 +173,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const [agent, setAgent] = useState(false);
   const [modes, setModes] = useState<ModeId[]>([]);
   const [modesOpen, setModesOpen] = useState(false);
+  const [policy, setPolicy] = useState<ModelPolicy>(effectiveSettings.value.modelSwitch ?? { mode: 'auto', lockedModel: null });
   const [projectId, setProjectId] = useState<string | null>(chat?.projectId ?? null);
   const [stream, setStream] = useState<StreamState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -144,12 +183,29 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('activity');
   const [mobileWorkspace, setMobileWorkspace] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  // Nur Antworten, die während dieser Ansicht eintreffen, werden getippt – ältere erscheinen sofort.
+  const mountedAt = useRef(Date.now());
   const input = useRef<HTMLTextAreaElement>(null);
   const desktop = useMedia('(min-width: 1100px)');
   const touch = useMedia('(pointer: coarse)');
 
 
-  useEffect(() => { setProjectId(chat?.projectId ?? null); setWorkspaceRun(null); setStream(null); }, [chatId]);
+  useEffect(() => { setProjectId(chat?.projectId ?? null); setWorkspaceRun(null); setStream(null); mountedAt.current = Date.now(); }, [chatId]);
+  // Vorbelegung aus Befehlspalette oder Vorlage übernehmen
+  useEffect(() => {
+    const preset = composerPreset.value; if (!preset) return;
+    composerPreset.value = null;
+    if (preset.agent && !cloud.value) toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error');
+    setAgent(preset.agent && cloud.value); setModes(preset.modes); setText(preset.text);
+    if (preset.projectId !== undefined) setProjectId(preset.projectId ?? null);
+    setTimeout(() => input.current?.focus(), 50);
+  }, [composerPreset.value]);
+  const saveTemplate = async () => {
+    const title = text.split('\n')[0].slice(0, 60);
+    const template: WorkflowTemplate = { id: makeId('tpl'), title, prompt: text, agent, modes, projectId, modelPolicy: agent ? policy : null, createdAt: new Date().toISOString() };
+    await saveSettings({ templates: [template, ...(effectiveSettings.value.templates ?? [])].slice(0, 30) });
+    toast(`Vorlage „${title}“ gespeichert – abrufbar auf der Startseite und mit ⌘K.`, 'success');
+  };
   useEffect(() => { void chooseChatModel(preferred).then((route) => setChatModel(route.chosen?.id ?? null)); }, [preferred, models.value, secrets.value]);
   useLayoutEffect(() => { const el = input.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 220)}px`; } }, [text]);
   const activeRun = chatRuns.find((run) => run.id === workspaceRun) ?? [...chatRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
@@ -166,7 +222,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
     try {
       const id = await ensureChat(chatId, prompt.split('\n')[0], projectId);
       if (useAgent) {
-        const { run } = await startAgentRun({ chatId: id, prompt, modes: useModes, projectId, preferredModel: effectiveSettings.value.defaultAgentModel });
+        const { run } = await startAgentRun({ chatId: id, prompt, modes: useModes, projectId, preferredModel: policy.mode === 'lock' ? policy.lockedModel : effectiveSettings.value.defaultAgentModel, modelPolicy: policy });
         setWorkspaceRun(run.id);
       } else {
         abort.current = new AbortController();
@@ -192,6 +248,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
               <p class="lede">Frag direkt oder übergib einen Auftrag an deine Cloud-Agenten. Sie planen, arbeiten mit echten Werkzeugen, sichern Checkpoints und setzen nach Unterbrechungen fort – ohne laufenden PC.</p>
               {!cloud.value ? <div class="run-note"><Icon name="cloud" size={15} /> Melde dich an, um Agentenaufträge in der Cloud zu speichern. Ohne Anmeldung bleibt alles lokal auf diesem Gerät.</div> : null}
               {cloud.value && !effectiveSettings.value.github?.installedAt ? <div class="run-note"><Icon name="settings" size={15} /> Für Agentenaufträge fehlt noch ein Cloud-Worker. <button type="button" class="link" onClick={() => navigate('setup')}>Einrichtung öffnen</button></div> : null}
+              <TemplateRow onUse={(template) => { setAgent(template.agent && cloud.value); setModes(template.modes); setText(template.prompt); if (template.modelPolicy) setPolicy(template.modelPolicy); setProjectId(template.projectId); setTimeout(() => input.current?.focus(), 50); }} />
               <div class="suggestions">{SUGGESTIONS.map((item) => (
                 <button type="button" key={item.title} class="suggestion" onClick={() => { if (item.agent && !cloud.value) { setText(item.text); return; } void send({ text: item.text, agent: item.agent, modes: item.modes }); }}>
                   <Icon name={item.icon} size={18} /><strong>{item.title}</strong><small>{item.text}</small>{item.agent ? <Pill tone="violet">Agent</Pill> : null}
@@ -201,11 +258,11 @@ export function ChatView({ chatId }: { chatId: string | null }) {
           ) : (
             <div class="messages">
               {messages === undefined ? <p class="muted center">Lädt…</p> : null}
-              {visibleMessages.map((message) => <MessageView key={message.id} message={message} run={message.role === 'user' && message.runId ? chatRuns.find((run) => run.id === message.runId) ?? null : null} onWorkspace={openWorkspace} onFile={(run) => openWorkspace(run)} />)}
+              {visibleMessages.map((message) => <MessageView key={message.id} fresh={message.role === 'assistant' && Date.parse(message.createdAt) > mountedAt.current - 1500} message={message} run={message.role === 'user' && message.runId ? chatRuns.find((run) => run.id === message.runId) ?? null : null} onWorkspace={openWorkspace} onFile={(run) => openWorkspace(run)} />)}
               {stream ? (
                 <div class="msg msg-assistant streaming">
                   <div class="msg-avatar" aria-hidden="true"><Icon name="sparkle" size={16} /></div>
-                  <div class="msg-body">{stream.text ? <Markdown text={stream.text} /> : <div class="thinking"><span /><span /><span /> <small>{stream.model?.label ?? 'Modell'} antwortet…</small></div>}{stream.error ? <div class="run-note error">{stream.error}</div> : null}</div>
+                  <div class="msg-body">{stream.text ? <TypedMarkdown text={stream.text} animate streaming={!stream.done} /> : <div class="thinking"><span /><span /><span /> <small>{stream.model?.label ?? 'Modell'} antwortet…</small></div>}{stream.error ? <div class="run-note error">{stream.error}</div> : null}</div>
                 </div>
               ) : null}
             </div>
@@ -230,6 +287,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
                   <option value="">Modell automatisch</option>{models.value.filter((model) => model.enabled && model.costClass !== 'paid').map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
                 </select> : null}
                 <LimitButton modelKey={agent ? agentModel?.id ?? null : chatModel} />
+                {text.trim().length > 8 ? <IconButton icon="history" label="Als Vorlage speichern" onClick={() => void saveTemplate()} /> : null}
               </div>
               {stream && !stream.done ? <IconButton icon="stop" label="Antwort stoppen" class="send stop" onClick={() => abort.current?.abort()} /> : <button type="submit" class="send" disabled={!text.trim() || busy} aria-label="Senden"><Icon name="send" size={18} /></button>}
             </div>
@@ -239,7 +297,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
       </section>
       {desktop && activeRun ? <aside class="workspace-pane"><WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /></aside> : null}
       <Sheet open={!desktop && mobileWorkspace && Boolean(activeRun)} title="Arbeitsbereich" onClose={() => setMobileWorkspace(false)} wide>{activeRun ? <WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /> : null}</Sheet>
-      <ModesSheet open={modesOpen} onClose={() => setModesOpen(false)} modes={modes} setModes={setModes} agent={agent} setAgent={(value) => { if (value && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(value); }} />
+      <ModesSheet open={modesOpen} onClose={() => setModesOpen(false)} modes={modes} setModes={setModes} policy={policy} setPolicy={setPolicy} agent={agent} setAgent={(value) => { if (value && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(value); }} />
     </div>
   );
 }

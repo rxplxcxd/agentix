@@ -30,6 +30,17 @@ export async function startScriptedModel(script: Script, options: { delayMs?: nu
     counter += 1;
     if (decision.httpStatus) { res.writeHead(decision.httpStatus, { 'Content-Type': 'application/json', ...(decision.retryAfterSec ? { 'retry-after': String(decision.retryAfterSec) } : {}) }).end(JSON.stringify({ error: { message: decision.httpStatus === 429 ? 'Rate limit exceeded' : 'error' } })); return; }
     const toolCalls = (decision.calls ?? []).map((call, index) => ({ id: `call_${counter}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    if (body.stream) {
+      // Server-Sent Events wie bei OpenAI-kompatiblen Anbietern: Text in Stücken, danach Abschluss mit Nutzung.
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      const text = decision.text ?? '';
+      const pieces = text.match(/.{1,6}/gs) ?? [];
+      for (const piece of pieces) { res.write(`data: ${JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, delta: { content: piece } }] })}\n\n`); await new Promise((resolve) => setTimeout(resolve, 25)); }
+      if (toolCalls.length) res.write(`data: ${JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, delta: { tool_calls: toolCalls.map((call, index) => ({ index, ...call })) } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, delta: {}, finish_reason: toolCalls.length ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: JSON.stringify(messages).length >> 2, completion_tokens: 40, total_tokens: (JSON.stringify(messages).length >> 2) + 40 } })}\n\n`);
+      res.end('data: [DONE]\n\n');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json', ...(options.rateHeaders === false ? {} : { 'x-ratelimit-limit-requests': '1000', 'x-ratelimit-remaining-requests': String(Math.max(0, 1000 - counter)), 'x-ratelimit-reset-requests': '20h' }) });
     res.end(JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, finish_reason: toolCalls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: decision.text ?? '', ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }], usage: { prompt_tokens: JSON.stringify(messages).length >> 2, completion_tokens: 40, total_tokens: (JSON.stringify(messages).length >> 2) + 40 } }));
   });

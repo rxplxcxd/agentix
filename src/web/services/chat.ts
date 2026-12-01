@@ -54,6 +54,8 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
     const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
     const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; onUpdate({ ...state }); } }));
     state.text = response.text || state.text;
+    // Eine leere Antwort ist kein Ergebnis – sichtbar melden statt einer leeren Sprechblase.
+    if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge nutzen – im Chatmodus gibt es keine. Für Arbeit mit Werkzeugen den Agentenmodus wählen.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
     state.done = true;
     onUpdate({ ...state });
     const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, status: 'done' };

@@ -5,6 +5,7 @@ import type { UsageLedger, UsageRecordInput } from '../core/resources/manager';
 import { emptyUsageRow, usageRowId } from '../core/resources/manager';
 import { DEFAULT_COST_POLICY, DEFAULT_RESOURCE_PROTECTION, DEFAULT_WORKER_BUDGET, type Chat, type ModelRecord, type Project, type ProviderConfig, type Run, type Settings, type UsageRow, type WorkerRecord } from '../core/types';
 import { dayKey } from '../core/util';
+import type { InstalledIntegration } from '../core/integrations/types';
 import { LocalDB, type DocDB, type Unsub } from './services/db';
 import { firebaseConfigured, observeAuth, openFirestore } from './services/firebase';
 import { openVault, sealVault, type VaultBlob, type VaultSecrets } from './services/vault';
@@ -25,6 +26,9 @@ export const projects = signal<Project[]>([]);
 export const runs = signal<Run[]>([]);
 export const workers = signal<WorkerRecord[]>([]);
 export const usage = signal<UsageRow[]>([]);
+export const integrations = signal<InstalledIntegration[]>([]);
+/** Vorbelegung des Eingabefelds (Vorlagen, Befehlspalette). */
+export const composerPreset = signal<{ text: string; agent: boolean; modes: import('../core/types').ModeId[]; projectId?: string | null; autoSend?: boolean } | null>(null);
 export const quota = signal<{ reads: number; writes: number; day: string } | null>(null);
 export const workerRuntimeToday = signal<number | null>(null);
 export const vaultBlob = signal<VaultBlob | null>(null);
@@ -92,12 +96,13 @@ async function attach(store: DocDB) {
     void migrateLegacy(store);
     watch<Run>('runs', { orderBy: ['updatedAt', 'desc'], limit: 60 }, runs);
     watch<WorkerRecord>('workers', { orderBy: ['heartbeatAt', 'desc'], limit: 12 }, workers);
+    watch<InstalledIntegration>('integrations', {}, integrations);
     const today = dayKey(new Date(), 'UTC');
     watch<UsageRow>('usage', { where: [['day', '==', today]] }, usage);
     const pacific = dayKey(new Date(), 'America/Los_Angeles');
     unsubs.push(store.watchDoc<{ reads: number; writes: number; day: string }>(`meta/firestore_${pacific}`, (value) => { quota.value = value; }));
     unsubs.push(store.watchDoc<{ runtimeMs: number }>(`meta/worker_runtime_${today}`, (value) => { workerRuntimeToday.value = value?.runtimeMs ?? 0; }));
-  } else { runs.value = []; workers.value = []; usage.value = []; }
+  } else { runs.value = []; workers.value = []; usage.value = []; integrations.value = []; }
 }
 
 /**

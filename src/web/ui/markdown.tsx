@@ -46,9 +46,17 @@ export function renderMarkdown(text: string) {
 }
 
 /** Sichere Markdown-Darstellung (DOMPurify), Code-Kopieren, Syntax-Hervorhebung bei Bedarf. */
-export function Markdown({ text, class: className }: { text: string; class?: string }) {
+const CARET = '<span class="type-caret" aria-hidden="true"></span>';
+/** Setzt den Schreibcursor an das Ende des letzten Textblocks (innerhalb von Absatz, Listenpunkt, Code …). */
+function withCaret(html: string) {
+  const match = [...html.matchAll(/<\/(p|li|h[1-6]|code|td|th|blockquote)>/gi)].at(-1);
+  if (!match || match.index == null) return html + CARET;
+  return html.slice(0, match.index) + CARET + html.slice(match.index);
+}
+
+export function Markdown({ text, class: className, caret }: { text: string; class?: string; caret?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => renderMarkdown(text), [text]);
+  const html = useMemo(() => (caret ? withCaret(renderMarkdown(text)) : renderMarkdown(text)), [text, caret]);
   useEffect(() => {
     const root = ref.current; if (!root) return;
     const blocks = root.querySelectorAll<HTMLElement>('pre code[class*="language-"]');

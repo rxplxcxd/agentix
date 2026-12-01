@@ -123,7 +123,7 @@ beforeAll(async () => {
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     const target = request.url().replace('https://llm.e2e.test/v1', model.url);
     const response = await fetch(target, { method: request.method(), headers: { 'content-type': 'application/json' }, body: request.postData() ?? undefined });
-    const headers: Record<string, string> = { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*', 'content-type': 'application/json' };
+    const headers: Record<string, string> = { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*', 'content-type': response.headers.get('content-type') ?? 'application/json' };
     response.headers.forEach((value: string, key: string) => { if (key.startsWith('x-ratelimit')) headers[key] = value; });
     return route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
   });
@@ -210,6 +210,20 @@ describe('Agentix im Browser (iPhone)', () => {
     await shot('06-provider');
   }, 90_000);
 
+  it('Direkte Antwort erscheint mit Schreibmaschinen-Effekt und steht am Ende vollständig da', async () => {
+    await page.goto(`${BASE}#/chat`);
+    await page.getByLabel('Nachricht').fill('Hallo, wie planst du?');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    const answer = page.locator('.msg-assistant').last();
+    await answer.locator('.type-caret').waitFor({ timeout: 20_000 }); // tippt sichtbar
+    const partial = (await answer.locator('.prose').innerText()).length;
+    await answer.locator('.type-caret').waitFor({ state: 'detached', timeout: 20_000 });
+    const full = await answer.locator('.prose').innerText();
+    expect(full).toContain('Ich plane die Arbeit in drei Schritten.');
+    expect(partial).toBeLessThan(full.length);
+    await shot('06b-schreibmaschine');
+  }, 60_000);
+
   it('Agentenauftrag: Live-Timeline, Worker-Abbruch, Recovery, Ergebnis', async () => {
     // Für den Runner zeigt der Endpunkt auf den lokalen Skript-Server (der Browser nutzt weiter die HTTPS-Adresse über den Test-Doppelgänger).
     await page.goto(`${BASE}#/chat`);
@@ -237,7 +251,7 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.getByRole('button', { name: 'Neuen Worker starten' }).first().click();
     await page.getByText(/Fertig: notes\/plan\.md/).first().waitFor({ timeout: 90_000 });
     await shot('09-abgeschlossen');
-    const final = (await adminGet(`users/${uidValue}/runs/${runs.id}`))!;
+    const final = await until(async () => { const doc = await adminGet(`users/${uidValue}/runs/${runs.id}`); return doc?.status === 'completed' ? doc : null; }, 30_000, 'Auftrag abgeschlossen');
     expect(final.status).toBe('completed');
     expect(github.dispatches.filter((inputs) => inputs.run_id === runs.id).length).toBe(2);
     const titles = (await adminQuery(`users/${uidValue}/runs/${runs.id}`, 'events')).flatMap((batch) => (batch.events as Array<{ title: string }>).map((event) => event.title));
@@ -306,4 +320,59 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
     expect(errors.join('\n')).toBe('');
   }, 60_000);
+
+  it('Layout: keine horizontalen Überläufe und jede Seite vollständig scrollbar (iPhone und Desktop)', async () => {
+    const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings'];
+    const audit = () => page.evaluate(() => {
+      const width = window.innerWidth;
+      const offenders: string[] = [];
+      const clipped = (el: Element | null): boolean => { for (let node = el?.parentElement; node; node = node.parentElement) { const style = getComputedStyle(node); if (['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowX)) return node.getBoundingClientRect().right <= width + 1; } return false; };
+      for (const el of Array.from(document.querySelectorAll('body *'))) {
+        if (el.closest('svg')) continue; // Icons: der umgebende Button wird geprüft
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height || getComputedStyle(el).visibility === 'hidden') continue;
+        if ((rect.right > width + 1 || rect.left < -1) && !clipped(el)) offenders.push(`${el.tagName.toLowerCase()}.${String((el as HTMLElement).className).split(' ').slice(0, 2).join('.')} (${Math.round(rect.left)}–${Math.round(rect.right)})`);
+      }
+      const scrollers = Array.from(document.querySelectorAll<HTMLElement>('.content, .chat-scroll, .sheet-body, .workspace-body, .sidebar, .palette-list')).filter((el) => el.scrollHeight > el.clientHeight + 4 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY));
+      const unreachable: string[] = [];
+      for (const el of scrollers) { el.scrollTop = el.scrollHeight; if (Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) > 4) unreachable.push(el.className); el.scrollTop = 0; }
+      return { offenders: [...new Set(offenders)].slice(0, 12), docOverflow: document.documentElement.scrollWidth - width, unreachable };
+    });
+    const results: Record<string, unknown> = {};
+    for (const size of [null, { width: 1280, height: 820 }]) {
+      if (size) await page.setViewportSize(size);
+      for (const target of routes) {
+        await page.goto(`${BASE}#/${target}`);
+        await page.waitForTimeout(target === 'integrations/github' ? 900 : 500);
+        const result = await audit();
+        if (result.offenders.length || result.docOverflow > 0 || result.unreachable.length) results[`${size ? 'desktop' : 'iphone'}:${target}`] = result;
+        if (!size) await shot(`layout-${target.replace('/', '-')}`);
+      }
+      // Gespräch mit Auftragskarten, Arbeitsbereich und Reiter „Modelle“
+      await page.goto(`${BASE}#/chat`);
+      if (!size) await page.getByRole('button', { name: 'Navigation öffnen' }).click();
+      await page.locator('.chat-item').first().click();
+      await page.locator('.run-card').first().waitFor();
+      await page.waitForTimeout(600);
+      const chatResult = await audit();
+      if (chatResult.offenders.length || chatResult.docOverflow > 0 || chatResult.unreachable.length) results[`${size ? 'desktop' : 'iphone'}:chat-run`] = chatResult;
+      if (!size) { await shot('layout-chat-run'); await page.locator('.workspace-bar').click(); }
+      const workspace = page.locator(size ? '.workspace-pane' : '.sheet');
+      await workspace.getByRole('tab', { name: /Modelle/ }).click();
+      await workspace.getByText('Wechselmodus').waitFor();
+      const modelsResult = await audit();
+      if (modelsResult.offenders.length || modelsResult.docOverflow > 0 || modelsResult.unreachable.length) results[`${size ? 'desktop' : 'iphone'}:workspace-models`] = modelsResult;
+      if (!size) { await shot('layout-workspace-modelle'); await page.getByRole('button', { name: 'Schließen' }).last().click(); }
+      await page.goto(`${BASE}#/chat`);
+      await page.getByRole('button', { name: /Suchen und Befehle/ }).click();
+      await page.locator('.palette').waitFor();
+      const palette = await audit();
+      if (palette.offenders.length || palette.docOverflow > 0) results[`${size ? 'desktop' : 'iphone'}:palette`] = palette;
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewportSize(devices['iPhone 15 Pro'].viewport);
+    if (Object.keys(results).length) console.log('LAYOUT', JSON.stringify(results, null, 1));
+    expect(results).toEqual({});
+    expect(errors.join('\n')).toBe('');
+  }, 180_000);
 });

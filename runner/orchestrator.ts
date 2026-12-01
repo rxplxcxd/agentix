@@ -500,7 +500,25 @@ export class RunSession implements AgentHost {
   }
 
   // Supervisor-Hooks (kontrollierte Übergabepunkte)
-  beforeTurn(agent: AgentInstance, loop: AgentLoop) { return this.supervisor.beforeTurn(agent, loop); }
+  async beforeTurn(agent: AgentInstance, loop: AgentLoop) {
+    if (agent.id === 'main') await this.injectInstructions(loop);
+    return this.supervisor.beforeTurn(agent, loop);
+  }
+
+  /** Anweisungen des Nutzers während der Arbeit: am kontrollierten Punkt in den Verlauf übernehmen und quittieren. */
+  private async injectInstructions(loop: AgentLoop) {
+    const control = this.run.control;
+    const pending = Object.entries(control?.instructions ?? {}).filter(([id]) => !control?.instructionsHandled?.[id]).sort(([, a], [, b]) => a.at.localeCompare(b.at));
+    if (!pending.length) return;
+    const now = new Date().toISOString();
+    for (const [id, instruction] of pending) {
+      loop.history.push({ role: 'user', content: `[Neue Anweisung des Nutzers während der Arbeit – ${new Date(instruction.at).toLocaleString('de-DE')}]\n${instruction.text}\n\nBerücksichtige sie ab sofort. Passe Plan und Aufgaben bei Bedarf an (plan_tasks, fail_task) und bestätige kurz mit report_status.` });
+      this.events.emit({ kind: 'message', agentId: 'main', status: 'info', title: `Anweisung übernommen: ${truncate(instruction.text, 300)}`, detail: instruction.text.length > 300 ? instruction.text : null, data: { instruction: id } });
+      this.run.control = { ...this.run.control, instructionsHandled: { ...(this.run.control.instructionsHandled ?? {}), [id]: now } };
+    }
+    this.progress += 1;
+    await this.repo.updateRun(this.runId, Object.fromEntries(pending.map(([id]) => [`control.instructionsHandled.${id}`, now])));
+  }
   onModelFailure(agent: AgentInstance, model: ModelRecord, error: unknown, loop: AgentLoop) { return this.supervisor.onModelFailure(agent, model, error, loop); }
   toolsForTurn(agent: AgentInstance, tools: ToolSpec[]) { return this.supervisor.toolsForTurn(agent, tools); }
 

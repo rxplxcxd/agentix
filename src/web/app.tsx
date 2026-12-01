@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { navigate, relTime, route, useMedia } from './hooks';
 import { authErrorMessage, firebaseConfigured, resetPassword, signInEmail, signInGoogle, signOutUser } from './services/firebase';
 import { resumeStalledRuns } from './services/runs';
-import { chats, cloud, dataError, db, online, runs, secrets, toasts, user, vaultBlob } from './state';
+import { chats, cloud, dataError, db, integrations, online, runs, secrets, toasts, user, vaultBlob } from './state';
 import { Icon } from './ui/icons';
 import { Button, Field, Sheet } from './ui/primitives';
 import { ChatView } from './views/chat';
@@ -20,6 +20,8 @@ const AutomationsView = lazy(() => pages().then((module) => module.AutomationsVi
 const HubView = lazy(() => import('./views/hub').then((module) => module.HubView));
 const ResourcesView = lazy(() => import('./views/resources').then((module) => module.ResourcesView));
 const SetupView = lazy(() => import('./views/setup').then((module) => module.SetupView));
+const CommandPalette = lazy(() => import('./views/palette').then((module) => module.CommandPalette));
+const IntegrationsView = lazy(() => import('./views/integrations').then((module) => module.IntegrationsView));
 
 const NAV = [
   { page: 'chat', label: 'Chat', icon: 'chat' },
@@ -27,6 +29,7 @@ const NAV = [
   { page: 'agents', label: 'Agenten', icon: 'agent' },
   { page: 'tasks', label: 'Aufgaben', icon: 'tasks' },
   { page: 'hub', label: 'Model Hub', icon: 'cube' },
+  { page: 'integrations', label: 'Integrationen', icon: 'link' },
   { page: 'tools', label: 'Tools', icon: 'tool' },
   { page: 'files', label: 'Dateien', icon: 'file' },
   { page: 'resources', label: 'Ressourcen', icon: 'gauge' },
@@ -69,7 +72,7 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
       <div class="brand"><span class="brand-mark"><Icon name="sparkle" size={18} /></span><span class="brand-name">Agentix</span></div>
       <button type="button" class="new-chat" onClick={() => go('chat')}><Icon name="plus" size={17} /> Neues Gespräch</button>
       <div class="nav-list">
-        {NAV.slice(0, 9).map((item) => (
+        {NAV.slice(0, 10).map((item) => (
           <button type="button" key={item.page} class={`nav-item ${current.page === item.page && !(item.page === 'chat' && current.id) ? 'active' : ''}`} onClick={() => go(item.page)} aria-current={current.page === item.page ? 'page' : undefined}>
             <Icon name={item.icon} size={18} /><span>{item.label}</span>
             {item.page === 'agents' && active ? <small class="badge live">{active}</small> : null}
@@ -94,12 +97,16 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
-const TITLES: Record<string, string> = { chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufgaben', hub: 'Model Hub', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung' };
+const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufgaben', hub: 'Model Hub', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung' };
 
 export function App() {
   const [drawer, setDrawer] = useState(false);
   const [auth, setAuth] = useState(false);
   const [vault, setVault] = useState(false);
+  const [palette, setPalette] = useState(false);
+  useEffect(() => { const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette((value) => !value); } }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, []);
+  // Rückkehr von einer OAuth-Anmeldung (Integrationen) verarbeiten, sobald die Integrationen geladen sind.
+  useEffect(() => { if (cloud.value && secrets.value && new URLSearchParams(location.search).has('code')) void import('./services/integrations').then((module) => module.completeOAuthRedirect()); }, [cloud.value, secrets.value, integrations.value.length > 0]);
   const desktop = useMedia('(min-width: 900px)');
   const current = route.value;
   const chat = current.page === 'chat' && current.id ? chats.value.find((item) => item.id === current.id) : null;
@@ -112,6 +119,7 @@ export function App() {
       case 'agents': return <AgentsView />;
       case 'tasks': return <TasksView runId={current.id} />;
       case 'hub': return <HubView />;
+      case 'integrations': return <IntegrationsView />;
       case 'tools': return <ToolsView />;
       case 'files': return <FilesView />;
       case 'resources': return <ResourcesView />;
@@ -135,6 +143,7 @@ export function App() {
           {!desktop ? <button type="button" class="icon-btn" aria-label="Navigation öffnen" onClick={() => setDrawer(true)}><Icon name="menu" size={20} /></button> : null}
           <div class="topbar-title"><strong class="clamp1">{chat?.title ?? TITLES[current.page] ?? 'Agentix'}</strong></div>
           <div class="topbar-actions">
+            <button type="button" class="icon-btn" aria-label="Suchen und Befehle (⌘K)" title="Suchen und Befehle (⌘K)" onClick={() => setPalette(true)}><Icon name="search" size={18} /></button>
             {!online.value ? <span class="pill pill-amber"><i class="pill-dot" />Offline</span> : null}
             {vaultBlob.value || cloud.value ? <button type="button" class={`icon-btn ${secrets.value ? '' : 'locked'}`} aria-label={secrets.value ? 'Tresor entsperrt' : 'Tresor entsperren'} title={secrets.value ? 'Tresor entsperrt' : 'Tresor gesperrt'} onClick={() => setVault(true)}><Icon name={secrets.value ? 'unlock' : 'lock'} size={18} /></button> : null}
             {user.value ? <button type="button" class="avatar" aria-label="Konto" onClick={() => navigate('settings')}>{user.value.photoURL ? <img src={user.value.photoURL} alt="" /> : (user.value.email ?? '?').slice(0, 1).toUpperCase()}</button>
@@ -146,6 +155,7 @@ export function App() {
       </main>
       <div class="toasts" role="status" aria-live="polite">{toasts.value.map((item) => <div key={item.id} class={`toast toast-${item.tone}`}>{item.text}</div>)}</div>
       <AuthSheet open={auth} onClose={() => setAuth(false)} />
+      {palette ? <Suspense fallback={null}><CommandPalette open={palette} onClose={() => setPalette(false)} onVault={() => setVault(true)} /></Suspense> : null}
       <Sheet open={vault} title="Schlüsseltresor" onClose={() => setVault(false)}><VaultUnlock onDone={() => setVault(false)} /></Sheet>
     </div>
   );

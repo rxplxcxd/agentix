@@ -118,6 +118,21 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
         </Card>
       ) : null}
 
+      <Card title="Modellwechsel">
+        <p class="muted small">Standard für neue Agentenaufträge, wenn ein Modell sein kostenloses Kontingent erreicht oder ausfällt. Je Auftrag änderbar.</p>
+        <select value={settings.modelSwitch?.mode ?? 'auto'} aria-label="Standard-Wechselmodus" onChange={(event) => void saveSettings({ modelSwitch: { mode: (event.target as HTMLSelectElement).value as 'auto' | 'ask' | 'lock', lockedModel: null } })}>
+          <option value="auto">Automatic Smart Switch – bestes geeignetes kostenloses Modell übernimmt</option>
+          <option value="ask">Ask Before Switching – Vorschläge, du wählst</option>
+          <option value="lock">Manual Model Lock – Modell je Auftrag festlegen</option>
+        </select>
+      </Card>
+      <Card title="Benachrichtigungen">
+        <Toggle checked={settings.notifications?.enabled ?? true} onChange={(value) => void saveSettings({ notifications: { enabled: value, system: settings.notifications?.system ?? false } })} label="Hinweise in der App" description="Wenn ein Auftrag fertig ist, scheitert oder eine Freigabe bzw. Modellauswahl braucht." />
+        <Toggle checked={settings.notifications?.system ?? false} onChange={async (value) => {
+          if (value) { const { requestNotificationPermission } = await import('../services/notify'); const permission = await requestNotificationPermission(); if (permission !== 'granted') { toast(permission === 'unsupported' ? 'Dieses Gerät unterstützt keine Systembenachrichtigungen (auf dem iPhone nur als Homescreen-App).' : 'Benachrichtigungen wurden nicht erlaubt.', 'error'); return; } }
+          await saveSettings({ notifications: { enabled: settings.notifications?.enabled ?? true, system: value } });
+        }} label="Systembenachrichtigungen" description="Zusätzlich als Mitteilung, solange die App im Hintergrund geöffnet ist. Bei vollständig geschlossener App gibt es keine Mitteilung (dafür wäre ein Push-Server nötig)." />
+      </Card>
       <Card title="Darstellung">
         <div class="segmented" role="radiogroup" aria-label="Farbschema">
           {(['system', 'light', 'dark'] as const).map((theme) => <button type="button" key={theme} role="radio" aria-checked={settings.theme === theme} class={settings.theme === theme ? 'active' : ''} onClick={() => void saveSettings({ theme })}>{({ system: 'System', light: 'Hell', dark: 'Dunkel' })[theme]}</button>)}

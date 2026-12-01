@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import { createRun, workBranchFor } from '../../core/runs';
-import type { ChatMessage, ModeId, Run } from '../../core/types';
+import type { AgentEvent, AgentInstance, Artifact, ChatMessage, Checkpoint, HandoffRecord, ModeId, ModelPolicy, Run, TaskNode } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, projects, providers, runs, saveSettings, secrets, toast } from '../state';
 import { GitHub, WORKFLOW_FILE } from './github';
@@ -109,7 +109,7 @@ async function trackDispatch(key: string, since: number, known: Set<number>) {
   }
 }
 
-export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; projectId: string | null; preferredModel: string | null }) {
+export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; projectId: string | null; preferredModel: string | null; modelPolicy?: ModelPolicy | null; parentRunId?: string | null; workBranch?: string | null; displayText?: string }) {
   const store = db.value; if (!store) throw new Error('Keine Datenbank verbunden.');
   if (store.kind !== 'firestore') throw new Error('Agentenaufträge brauchen die Cloud-Datenbank. Melde dich an.');
   const project = projects.value.find((item) => item.id === input.projectId) ?? null;
@@ -117,9 +117,12 @@ export async function startAgentRun(input: { chatId: string; prompt: string; mod
   const id = makeId('run');
   const repo = project?.repo ?? (setup ? { owner: setup.owner, name: setup.repo, defaultBranch: setup.defaultBranch } : null);
   const title = input.prompt.split('\n')[0].slice(0, 90) || 'Agentenauftrag';
-  const run = createRun({ id, title, prompt: input.prompt, chatId: input.chatId, projectId: input.projectId, modes: input.modes, preferredModel: input.preferredModel, repo: repo ? { owner: repo.owner, name: repo.name, baseBranch: repo.defaultBranch, workBranch: workBranchFor(id) } : null });
+  const run = createRun({ id, title, prompt: input.prompt, chatId: input.chatId, projectId: input.projectId, modes: input.modes, preferredModel: input.preferredModel, repo: repo ? { owner: repo.owner, name: repo.name, baseBranch: repo.defaultBranch, workBranch: input.workBranch ?? workBranchFor(id) } : null });
+  const policy = input.modelPolicy ?? effectiveSettings.value.modelSwitch ?? null;
+  if (policy) run.modelPolicy = policy;
+  if (input.parentRunId) run.parentRunId = input.parentRunId;
   const now = new Date().toISOString();
-  const message: ChatMessage = { id: makeId('msg'), chatId: input.chatId, role: 'user', text: input.prompt, createdAt: now, runId: id, status: 'done' };
+  const message: ChatMessage = { id: makeId('msg'), chatId: input.chatId, role: 'user', text: input.displayText ?? input.prompt, createdAt: now, runId: id, status: 'done' };
   await store.batch([
     { type: 'set', path: `runs/${id}`, data: run as unknown as Record<string, unknown> },
     { type: 'set', path: `chats/${input.chatId}/messages/${message.id}`, data: message as unknown as Record<string, unknown> },
@@ -146,6 +149,70 @@ export async function resumeRun(run: Run) {
   const result = await dispatchWorker(run.id);
   if (!result.ok) toast(result.reason, 'error'); else toast('Worker angefordert. Der Auftrag setzt am letzten Checkpoint fort.', 'success');
 }
+/** Anweisung an einen laufenden oder wartenden Auftrag (erreicht den Agenten am nächsten kontrollierten Punkt). */
+export async function sendInstruction(run: Run, text: string) {
+  const id = makeId('ins').replace(/[^a-zA-Z0-9_]/g, '_');
+  const now = new Date().toISOString();
+  await db.value!.update(`runs/${run.id}`, { [`control.instructions.${id}`]: { text: text.slice(0, 8000), at: now }, updatedAt: now });
+  if (!leaseActive(run) && ['paused', 'waiting', 'ready', 'failed'].includes(run.status) && !run.pendingApproval) {
+    await db.value!.update(`runs/${run.id}`, { status: 'ready', 'control.pauseRequested': false, waitingReason: null, nextWakeAt: null, error: null, currentActivity: 'Neue Anweisung – Worker wird gestartet', updatedAt: now });
+    const result = await dispatchWorker(run.id);
+    toast(result.ok ? 'Anweisung gespeichert – ein Worker setzt den Auftrag damit fort.' : result.reason, result.ok ? 'success' : 'error');
+  } else toast('Anweisung gesendet – der Agent übernimmt sie am nächsten Arbeitsschritt.', 'success');
+}
+
+/** Folgeauftrag auf dem Arbeitsbranch eines abgeschlossenen Auftrags („Weiterarbeiten“). */
+export async function continueRun(run: Run, instruction: string) {
+  if (!run.chatId) throw new Error('Auftrag ist keinem Chat zugeordnet.');
+  const prompt = `${instruction}\n\n[Fortsetzung von Auftrag „${run.title}“ (${run.id}). Arbeite auf demselben Branch ${run.repo?.workBranch ?? ''} weiter.]\nBisheriges Ergebnis:\n${(run.result ?? '').slice(0, 6000)}`;
+  return startAgentRun({ chatId: run.chatId, prompt, modes: run.modes ?? [], projectId: run.projectId, preferredModel: run.preferredModel, modelPolicy: run.modelPolicy ?? null, parentRunId: run.id, workBranch: run.repo?.workBranch ?? null, displayText: instruction });
+}
+
+/** Modellwechsel für einen laufenden Auftrag anfordern (target null = Supervisor wählt das beste kostenlose Modell). */
+export async function requestModelSwitch(run: Run, target: string | null) {
+  await db.value!.update(`runs/${run.id}`, { 'control.modelSwitchRequest': { target, at: new Date().toISOString() }, updatedAt: new Date().toISOString() });
+  toast(leaseActive(run) ? 'Modellwechsel angefordert – erfolgt am nächsten sicheren Übergabepunkt.' : 'Modellwechsel vorgemerkt – gilt beim nächsten Worker-Start.', 'success');
+}
+
+/** Auswahl im Modus „Ask Before Switching“. */
+export async function chooseModelSwitch(run: Run, modelKey: string) {
+  if (!run.pendingModelSwitch) return;
+  await db.value!.update(`runs/${run.id}`, { 'control.modelSwitchChoice': { handoffSeq: run.pendingModelSwitch.handoffSeq, modelKey }, status: leaseActive(run) ? run.status : 'ready', updatedAt: new Date().toISOString() });
+  if (!leaseActive(run)) { const result = await dispatchWorker(run.id); toast(result.ok ? 'Auswahl gespeichert – ein Worker übernimmt mit dem gewählten Modell.' : result.reason, result.ok ? 'success' : 'error'); }
+}
+
+export async function setRunModelPolicy(run: Run, policy: ModelPolicy) {
+  await db.value!.update(`runs/${run.id}`, { modelPolicy: policy, updatedAt: new Date().toISOString() });
+}
+
+/** Markdown-Bericht eines Auftrags (zum Teilen/Archivieren). */
+export function buildRunReport(run: Run, data: { tasks: TaskNode[]; agents: AgentInstance[]; artifacts: Artifact[]; checkpoints: Checkpoint[]; handoffs: HandoffRecord[]; events: AgentEvent[] }) {
+  const line = (text: string) => text.replace(/\n+/g, ' ').trim();
+  const files = [...new Set(data.events.filter((event) => event.kind === 'file' && event.file && event.file.op !== 'read').map((event) => event.file!.path))];
+  const parts = [
+    `# ${run.title}`, '',
+    `- Status: **${run.status}** · erstellt ${new Date(run.createdAt).toLocaleString('de-DE')}${run.endedAt ? ` · beendet ${new Date(run.endedAt).toLocaleString('de-DE')}` : ''}`,
+    run.repo?.name ? `- Repository: ${run.repo.owner}/${run.repo.name} · Branch \`${run.repo.workBranch}\`` : '',
+    `- Modi: ${(run.modes ?? []).join(', ') || '–'} · Modellaufrufe: ${run.stats?.modelCalls ?? 0} · Tokens: ${(run.stats?.inputTokens ?? 0) + (run.stats?.outputTokens ?? 0)} · Werkzeugaufrufe: ${run.stats?.toolCalls ?? 0}`, '',
+    '## Auftrag', '', run.prompt, '',
+    '## Ergebnis', '', run.result ?? run.error ?? '_noch kein Ergebnis_', '',
+    '## Aufgaben', '', ...data.tasks.filter((task) => task.parentId).sort((a, b) => a.order - b.order).map((task) => `- [${task.status === 'completed' ? 'x' : ' '}] ${task.title} (${task.status})${task.result ? ` – ${line(task.result).slice(0, 300)}` : ''}`), '',
+    '## Agenten', '', ...data.agents.map((agent) => `- ${agent.name} (${agent.role}) · Modell ${agent.model ?? '–'} · ${agent.status}`), '',
+    files.length ? '## Geänderte Dateien' : '', ...files.map((file) => `- \`${file}\``), '',
+    data.handoffs.length ? '## Modellwechsel' : '', ...data.handoffs.map((handoff) => `- #${handoff.seq} ${handoff.fromModel ?? '–'} → ${handoff.toModel ?? '–'} (${handoff.trigger}, ${handoff.status})`), '',
+    data.artifacts.length ? '## Ergebnisse' : '', ...data.artifacts.map((artifact) => `- ${artifact.name} (${artifact.kind})`), '',
+    '## Checkpoints', '', ...data.checkpoints.map((checkpoint) => `- #${checkpoint.seq} ${new Date(checkpoint.at).toLocaleString('de-DE')} – ${checkpoint.reason}`), '',
+    `_Erstellt mit Agentix am ${new Date().toLocaleString('de-DE')}_`,
+  ];
+  return parts.filter((part, index, all) => !(part === '' && all[index - 1] === '')).join('\n');
+}
+
+export function downloadText(name: string, text: string, mime = 'text/markdown') {
+  const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }));
+  const link = document.createElement('a'); link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 export async function cancelRun(run: Run) {
   const store = db.value!;
   if (leaseActive(run)) await store.update(`runs/${run.id}`, { 'control.cancelRequested': true, updatedAt: new Date().toISOString() });

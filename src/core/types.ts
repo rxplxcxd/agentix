@@ -82,9 +82,14 @@ export interface SupervisorState {
   reviews: number;
 }
 
+/** Gespeicherte Arbeitsabläufe (Vorlagen) für wiederkehrende Aufträge. */
+export interface WorkflowTemplate { id: string; title: string; prompt: string; agent: boolean; modes: ModeId[]; projectId: string | null; modelPolicy: ModelPolicy | null; createdAt: string }
+
 export interface Settings {
   github?: GitHubSetup | null;
   modelSwitch?: ModelPolicy;
+  templates?: WorkflowTemplate[];
+  notifications?: { enabled: boolean; system: boolean };
   search?: SearchSetup | null;
   costPolicy: CostPolicy;
   resourceProtection: ResourceProtection;
@@ -159,6 +164,10 @@ export interface RunControl {
   modelSwitchRequest?: { target: string | null; at: string } | null;
   /** Auswahl des Nutzers im Modus „Ask Before Switching“. */
   modelSwitchChoice?: { handoffSeq: number; modelKey: string } | null;
+  /** Anweisungen des Nutzers an den laufenden Auftrag (ID → Text). */
+  instructions?: Record<string, { text: string; at: string }>;
+  /** Vom Agenten übernommene Anweisungen (ID → Zeitpunkt). */
+  instructionsHandled?: Record<string, string>;
 }
 export interface Lease { workerId: string; expiresAt: string; heartbeatAt: string; acquiredAt: string }
 export interface RunStats { events: number; toolCalls: number; filesRead: number; filesChanged: number; inputTokens: number; outputTokens: number; modelCalls: number; subagents: number; checkpoints: number }
@@ -184,6 +193,8 @@ export interface Run {
   /** Modellwechsel-Modus dieses Auftrags (Automatic Smart Switch / Ask Before Switching / Manual Model Lock). */
   modelPolicy?: ModelPolicy;
   pendingModelSwitch?: PendingModelSwitch | null;
+  /** Folgeauftrag: setzt auf dem Ergebnis und Arbeitsbranch dieses Auftrags auf. */
+  parentRunId?: string | null;
   /** Letzter Abbruch eines Workers vor/bei der Übernahme (für die Anzeige in der App). */
   workerError?: { at: string; message: string; runUrl: string | null; workerId: string | null } | null;
   supervisor?: SupervisorState;

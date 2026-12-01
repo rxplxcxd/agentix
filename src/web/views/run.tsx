@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { fileActivity, groupEvents, toolLabel, type ActivityGroup } from '../../core/events';
 import { workerSnapshots } from '../../core/resources/worker';
 import { buildTree, progressOf, type TaskTreeNode } from '../../core/tasks';
-import type { AgentEvent, AgentInstance, Artifact, Checkpoint, FileOp, Run, TaskNode } from '../../core/types';
+import type { AgentEvent, AgentInstance, Artifact, Checkpoint, FileOp, HandoffRecord, ModelPolicy, Run, TaskNode } from '../../core/types';
+import { RATING_LABEL } from '../../core/supervisor/compat';
+import { TRIGGER_LABEL } from '../../core/supervisor/switch';
 import { formatBytes, formatDuration } from '../../core/util';
 import { clock, relTime, useNow, useQuery } from '../hooks';
-import { answerApproval, cancelRun, dispatches, githubClient, pauseRun, resumeRun, setRunPriority } from '../services/runs';
-import { effectiveSettings, workers } from '../state';
+import { answerApproval, buildRunReport, cancelRun, chooseModelSwitch, continueRun, dispatches, downloadText, githubClient, pauseRun, requestModelSwitch, resumeRun, sendInstruction, setRunModelPolicy, setRunPriority } from '../services/runs';
+import { db, effectiveSettings, models, toast, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { DiffView, Markdown } from '../ui/markdown';
-import { Button, Collapse, Empty, Meter, Pill, QualityBadge, Sheet, StatusPill, Tabs, useConfirm } from '../ui/primitives';
+import { Button, Card, Collapse, Empty, IconButton, Meter, Pill, QualityBadge, Sheet, StatusPill, Tabs, useConfirm } from '../ui/primitives';
 
 export function useRunData(runId: string | null, live = true) {
   const events = useQuery<{ events: AgentEvent[]; seq: number }>(runId && live ? `runs/${runId}/events` : null, { orderBy: ['seq', 'asc'] });
@@ -21,7 +23,7 @@ export function useRunData(runId: string | null, live = true) {
 }
 
 const OP_LABEL: Record<FileOp, string> = { read: 'gelesen', create: 'erstellt', modify: 'geändert', delete: 'gelöscht', download: 'heruntergeladen', extract: 'extrahiert', save: 'gespeichert', check: 'geprüft', move: 'verschoben', copy: 'kopiert' };
-const KIND_ICON: Record<string, string> = { status: 'sparkle', message: 'chat', plan: 'tasks', task: 'check', tool: 'tool', file: 'file', checkpoint: 'history', subagent: 'agent', resource: 'gauge', error: 'alert', approval: 'shield', artifact: 'image', worker: 'cloud', model: 'brain' };
+const KIND_ICON: Record<string, string> = { status: 'sparkle', message: 'chat', plan: 'tasks', task: 'check', tool: 'tool', file: 'file', checkpoint: 'history', subagent: 'agent', resource: 'gauge', error: 'alert', approval: 'shield', artifact: 'image', worker: 'cloud', model: 'brain', handoff: 'repeat', integration: 'link' };
 
 function StatusIcon({ status }: { status: AgentEvent['status'] | ActivityGroup['status'] }) {
   if (status === 'started' || status === 'running') return <span class="ev-state running" aria-label="läuft"><span class="pulse" /></span>;
@@ -167,11 +169,13 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
           <div class="approval-actions"><Button size="sm" variant="primary" icon="check" onClick={() => void answerApproval(run, 'approved')}>Erlauben</Button><Button size="sm" onClick={() => void answerApproval(run, 'denied')}>Ablehnen</Button></div>
         </div>
       ) : null}
+      <ModelSwitchCard run={run} />
       {run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < now) ? <div class="run-note error"><Icon name="alert" size={15} /> Der Worker meldet sich nicht mehr (Lease seit {relTime(run.lease?.expiresAt ?? run.updatedAt, now)} abgelaufen). Der Stand ist bis zum letzten Checkpoint gesichert – ein neuer Worker setzt dort fort.</div> : null}
       <WorkerNotice run={run} now={now} />
       {run.waitingReason && !run.pendingApproval && ['waiting', 'paused', 'ready'].includes(run.status) ? <div class="run-note"><Icon name="info" size={15} /> {run.waitingReason}{run.nextWakeAt ? ` · nächster Versuch ${relTime(run.nextWakeAt, now)}` : ''}</div> : null}
       {run.error && run.status === 'failed' ? <div class="run-note error"><Icon name="alert" size={15} /> {run.error}</div> : null}
       <Collapse open={expanded}>
+        {run.status !== 'failed' || run.repo ? <SteerBox run={run} /> : null}
         <Timeline events={data.events} agents={data.agents} onOpenFile={onOpenFile} limit={14} />
         {images.length ? <div class="run-thumbs">{images.map((artifact) => <ArtifactThumb key={artifact.id} artifact={artifact} />)}</div> : null}
       </Collapse>
@@ -412,7 +416,108 @@ export function RunResources({ run }: { run: Run }) {
   );
 }
 
-export type WorkspaceTab = 'activity' | 'tasks' | 'agents' | 'files' | 'results' | 'checkpoints' | 'resources';
+export type WorkspaceTab = 'activity' | 'tasks' | 'agents' | 'models' | 'files' | 'results' | 'checkpoints' | 'resources';
+
+const RATING_TONE = { full: 'green', mostly: 'blue', limited: 'amber', unsuitable: 'red' } as const;
+const SWITCH_MODE = { auto: 'Automatic Smart Switch', ask: 'Ask Before Switching', lock: 'Manual Model Lock' } as const;
+
+/** Auftrag als Markdown-Bericht herunterladen (Aufgaben, Ergebnisse, Dateien, Checkpoints, Modellwechsel). */
+function IconButtonExport({ run, data }: { run: Run; data: ReturnType<typeof useRunData> }) {
+  const [busy, setBusy] = useState(false);
+  return <IconButton icon="download" label="Bericht exportieren" disabled={busy} onClick={async () => {
+    setBusy(true);
+    try {
+      const store = db.value!;
+      const [checkpoints, handoffs] = await Promise.all([store.query<Checkpoint>(`runs/${run.id}/checkpoints`, { orderBy: ['seq', 'asc'], limit: 100 }), store.query<HandoffRecord>(`runs/${run.id}/handoffs`, { orderBy: ['seq', 'asc'], limit: 50 })]);
+      const report = buildRunReport(run, { tasks: data.tasks, agents: data.agents, artifacts: data.artifacts, checkpoints, handoffs, events: data.events });
+      downloadText(`agentix-${run.title.replace(/[^\wäöüÄÖÜß-]+/g, '-').slice(0, 50)}.md`, report);
+      toast('Bericht exportiert.', 'success');
+    } catch (error) { toast(error instanceof Error ? error.message : String(error), 'error'); } finally { setBusy(false); }
+  }} />;
+}
+
+/** Ask Before Switching: Vorschläge mit Kompatibilitätsbewertung – Auswahl per Tipp. */
+export function ModelSwitchCard({ run }: { run: Run }) {
+  const pending = run.pendingModelSwitch;
+  const [busy, setBusy] = useState<string | null>(null);
+  if (!pending) return null;
+  return (
+    <div class="switch-card" role="group" aria-label="Modellauswahl">
+      <div class="switch-head"><Icon name="repeat" size={18} /><div><strong>Modellwechsel: bitte auswählen</strong><p class="small">{TRIGGER_LABEL[pending.trigger]} bei {pending.fromModel?.split('::')[1] ?? 'bisherigem Modell'}{pending.taskTitle ? ` · Aufgabe „${pending.taskTitle}“` : ''} · Stand gesichert in Checkpoint #{pending.checkpointSeq}</p></div></div>
+      <div class="switch-options">{pending.proposals.map((proposal) => (
+        <div class="switch-option" key={proposal.modelKey}>
+          <div class="grow"><strong class="clamp1">{proposal.label}</strong> <Pill tone={RATING_TONE[proposal.rating]}>{RATING_LABEL[proposal.rating]} · {proposal.score}</Pill>
+            <p class="small muted clamp2">{[...proposal.warnings.slice(0, 2), ...proposal.reasons.slice(0, 2)].join(' · ')}</p>
+            <small class="muted">Restkontingent: {proposal.remaining ? proposal.remaining.text : 'UNKNOWN'}{proposal.contextWindow ? ` · Kontext ${proposal.contextWindow.toLocaleString('de-DE')}` : ''}</small></div>
+          <Button size="sm" variant={proposal.rating === 'full' || proposal.rating === 'mostly' ? 'primary' : 'secondary'} loading={busy === proposal.modelKey} onClick={async () => { setBusy(proposal.modelKey); try { await chooseModelSwitch(run, proposal.modelKey); } finally { setBusy(null); } }}>Übernehmen</Button>
+        </div>
+      ))}</div>
+    </div>
+  );
+}
+
+/** Steuerung laufender Aufträge: Anweisung senden bzw. abgeschlossene Aufträge weiterführen. */
+export function SteerBox({ run }: { run: Run }) {
+  const [text, setText] = useState(''); const [busy, setBusy] = useState(false);
+  const done = run.status === 'completed' || run.status === 'cancelled';
+  if (run.status === 'failed' && !run.repo) return null;
+  const submit = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try { if (done) await continueRun(run, text.trim()); else await sendInstruction(run, text.trim()); setText(''); }
+    catch (error) { toast(error instanceof Error ? error.message : String(error), 'error'); } finally { setBusy(false); }
+  };
+  const pending = Object.entries(run.control?.instructions ?? {}).filter(([id]) => !run.control?.instructionsHandled?.[id]).length;
+  return (
+    <form class="steer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <input value={text} onInput={(event) => setText((event.target as HTMLInputElement).value)} placeholder={done ? 'Weiterarbeiten: nächster Auftrag auf demselben Stand …' : 'Anweisung an den Agenten, z. B. „Nutze TypeScript statt JavaScript“'} aria-label={done ? 'Weiterarbeiten' : 'Anweisung an den Agenten'} />
+      <Button type="submit" size="sm" icon={done ? 'play' : 'send'} loading={busy} disabled={!text.trim()}>{done ? 'Weiterarbeiten' : 'Senden'}</Button>
+      {pending ? <small class="muted steer-note">{pending} Anweisung{pending > 1 ? 'en' : ''} unterwegs – der Agent übernimmt sie am nächsten Arbeitsschritt.</small> : null}
+    </form>
+  );
+}
+
+function ModelsPanel({ run, agents }: { run: Run; agents: AgentInstance[] }) {
+  const handoffs = useQuery<HandoffRecord>(`runs/${run.id}/handoffs`, { orderBy: ['seq', 'desc'], limit: 30 }) ?? [];
+  const now = useNow(5000);
+  const [target, setTarget] = useState('');
+  const policy: ModelPolicy = run.modelPolicy ?? effectiveSettings.value.modelSwitch ?? { mode: 'auto', lockedModel: null };
+  const toolModels = models.value.filter((model) => model.enabled && model.capabilities.includes('tools') && model.costClass !== 'paid');
+  const active = !['completed', 'cancelled', 'failed'].includes(run.status);
+  return (
+    <div class="stack">
+      <Card title="Aktive Modelle">
+        {agents.length ? agents.map((agent) => <div class="res-row" key={agent.id}><span>{agent.name}</span><strong>{agent.model ?? '–'}</strong><small class="muted">{agent.providerId ?? ''} · {agent.status}</small></div>) : <p class="muted small">Noch kein Agent gestartet.</p>}
+      </Card>
+      <Card title="Wechselmodus">
+        <div class="row-wrap">
+          <select value={policy.mode} disabled={!active} aria-label="Wechselmodus" onChange={(event) => { const mode = (event.target as HTMLSelectElement).value as ModelPolicy['mode']; void setRunModelPolicy(run, { mode, lockedModel: mode === 'lock' ? policy.lockedModel ?? toolModels[0]?.id ?? null : null }); }}>
+            {(Object.keys(SWITCH_MODE) as Array<ModelPolicy['mode']>).map((mode) => <option key={mode} value={mode}>{SWITCH_MODE[mode]}</option>)}
+          </select>
+          {policy.mode === 'lock' ? <select value={policy.lockedModel ?? ''} disabled={!active} aria-label="Festgelegtes Modell" onChange={(event) => void setRunModelPolicy(run, { mode: 'lock', lockedModel: (event.target as HTMLSelectElement).value })}>{toolModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select> : null}
+        </div>
+        <p class="muted small">Änderungen gelten ab der nächsten Worker-Sitzung bzw. dem nächsten Übergabepunkt. Kostenpflichtige Modelle sind nie Ersatzkandidaten.</p>
+        {active ? <div class="row-wrap">
+          <select value={target} onChange={(event) => setTarget((event.target as HTMLSelectElement).value)} aria-label="Zielmodell"><option value="">Supervisor wählt das beste kostenlose Modell</option>{toolModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select>
+          <Button size="sm" icon="repeat" onClick={() => void requestModelSwitch(run, target || null)}>Modell wechseln</Button>
+          {run.control?.modelSwitchRequest ? <Pill tone="blue" dot>Wechsel angefordert</Pill> : null}
+        </div> : null}
+      </Card>
+      <Card title="Wechselverlauf">
+        {handoffs.length ? <ol class="handoff-list">{handoffs.map((handoff) => (
+          <li key={handoff.seq}>
+            <div class="row-between"><strong>#{handoff.seq} {handoff.fromModel?.split('::')[1] ?? '–'} → {handoff.toModel?.split('::')[1] ?? '–'}</strong><Pill tone={handoff.status === 'completed' ? 'green' : handoff.status === 'failed' || handoff.status === 'paused' ? 'red' : 'amber'}>{({ started: 'gestartet', 'awaiting-choice': 'wartet auf Auswahl', validating: 'Validierung', completed: 'abgeschlossen', failed: 'abgelehnt', paused: 'pausiert', interrupted: 'unterbrochen' } as const)[handoff.status]}</Pill></div>
+            <p class="small">{TRIGGER_LABEL[handoff.trigger]} · {relTime(handoff.at, now)} · Checkpoint #{handoff.checkpointSeq} · Paket {handoff.packageFormat} ({handoff.packageIntegrity.slice(0, 10)}…)</p>
+            {handoff.compat ? <p class="small"><Pill tone={RATING_TONE[handoff.compat.rating]}>{RATING_LABEL[handoff.compat.rating]} · {handoff.compat.score}</Pill> {handoff.compat.warnings[0] ?? ''}</p> : null}
+            {handoff.validation ? <p class="small muted">Validierung: {handoff.validation.passed ? 'bestanden' : 'nicht bestanden'} ({handoff.validation.checks.filter((check) => check.ok).length}/{handoff.validation.checks.length} Prüfpunkte, {handoff.validation.attempts} Versuch{handoff.validation.attempts === 1 ? '' : 'e'})</p> : null}
+            {handoff.problems.length ? <p class="small muted">Probleme: {handoff.problems.slice(0, 2).join(' · ')}</p> : null}
+          </li>
+        ))}</ol> : <p class="muted small">Bisher kein Modellwechsel. Bei Limits, Ausfällen oder auf Wunsch übernimmt ein anderes kostenloses Modell – mit Übergabepaket und Validierung.</p>}
+        {run.supervisor?.pendingReview ? <div class="run-note"><Icon name="shield" size={14} /> Unabhängige QA-Prüfung nach dem Modellwechsel steht vor dem Abschluss noch aus.</div> : null}
+      </Card>
+    </div>
+  );
+}
 /** Einheitlicher Agent Workspace (Desktop: Seitenleiste, Mobil: Sheet mit Tabs). */
 export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTab; onTab: (tab: WorkspaceTab) => void }) {
   const data = useRunData(run.id);
@@ -421,11 +526,14 @@ export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTa
   const errors = data.events.filter((event) => event.status === 'error').length;
   return (
     <div class="workspace">
-      <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact now={now} /></div>
+      <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact now={now} /><IconButtonExport run={run} data={data} /></div>
+      <ModelSwitchCard run={run} />
+      <SteerBox run={run} />
       <Tabs compact value={tab} onChange={onTab} tabs={[
         { id: 'activity', label: 'Aktivität', icon: 'sparkle', count: errors || null },
         { id: 'tasks', label: 'Aufgaben', icon: 'tasks', count: data.tasks.length - 1 > 0 ? data.tasks.length - 1 : null },
         { id: 'agents', label: 'Agenten', icon: 'agent', count: data.agents.length || null },
+        { id: 'models', label: 'Modelle', icon: 'repeat', count: run.supervisor?.handoffSeq || null },
         { id: 'files', label: 'Dateien', icon: 'file' },
         { id: 'results', label: 'Ergebnisse', icon: 'image', count: data.artifacts.length || null },
         { id: 'checkpoints', label: 'Checkpoints', icon: 'history', count: run.checkpointSeq || null },
@@ -434,6 +542,7 @@ export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTa
       <div class="workspace-body">
         {tab === 'activity' ? <Timeline events={data.events} agents={data.agents} onOpenFile={setFile} limit={120} /> : null}
         {tab === 'tasks' ? <TasksPanel tasks={data.tasks} agents={data.agents} /> : null}
+        {tab === 'models' ? <ModelsPanel run={run} agents={data.agents} /> : null}
         {tab === 'agents' ? <AgentsPanel agents={data.agents} events={data.events} tasks={data.tasks} onOpenFile={setFile} /> : null}
         {tab === 'files' ? <FilesPanel events={data.events} onOpenFile={setFile} /> : null}
         {tab === 'results' ? <Gallery artifacts={data.artifacts} /> : null}
