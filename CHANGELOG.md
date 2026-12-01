@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.0 – 01.12.2026
+### GitHub: Repository frei wählen
+- **Repository-Auswahl als eigene Oberfläche:** zeigt alle Repositories, auf die dein GitHub-Token Zugriff hat (privat/öffentlich, Standardbranch, zuletzt aktiv, „nur lesen“, Worker-Repository markiert), mit Suche.
+- **Erkennung im Chat:** Schreibst du über GitHub, ein Repository, Branches, Commits, Issues oder Pull Requests und es ist keins gewählt, fragt Agentix zuerst „Mit welchem Repository soll ich arbeiten?“. Danach startet der Agent mit diesem Repository.
+- Repository je Chat (Schaltfläche im Eingabefeld), gespeichert am Chat; Vorrang vor Projekt- und Worker-Repository.
+- **Worker arbeitet im gewählten Repository:** klont es und arbeitet auf `agentix/…`-Branches dort – nicht mehr nur im Worker-Repository. Zugriff über deinen GitHub-Token nur nach ausdrücklicher Freigabe („Erlauben und auswählen“), verschlüsselt als Repository-Secret.
+- GitHub-Integration: Abschnitt „Repositories“ – freigegebene Repositories ansehen und direkt einen Chat damit starten.
+### Modellauswahl
+- Modelle mit erreichtem Kontingent (Resource Manager) sind ebenfalls nicht auswählbar – mit Grund und „wieder ab …“.
+### Ressourcen
+- Neu aufgebaut: Statusübersicht (frei/knapp/pausiert, nächste Freigabe), Modelltafel sortiert nach Dringlichkeit mit Balken und „bis 01:00“, Zeitleiste der nächsten 24 Stunden, Anbieterkacheln mit Ringanzeige, Plattformkontingente kompakt; Worker und Prognosen eingeklappt.
+
 ## 2.5.2 – 01.12.2026
 ### Chat
 - **Modellauswahl kennt den Status vorher:** Gruppen „Sofort verfügbar“, „Über Cloud-Worker“, „Gerade pausiert“ (mit Grund und „wieder ab …“) und „Nicht nutzbar“ (mit Grund). Eingestellte Modelle erscheinen nicht mehr.

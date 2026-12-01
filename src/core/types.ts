@@ -164,7 +164,9 @@ export interface Project {
   createdAt: string; updatedAt: string;
 }
 
-export interface Chat { id: string; title: string; projectId: string | null; archived: boolean; lastMessageAt: string; createdAt: string; updatedAt: string; summary?: string | null }
+/** Vom Nutzer für einen Chat gewähltes GitHub-Repository (Agenten arbeiten dort auf agentix/*-Branches). */
+export interface RepoChoice { owner: string; name: string; defaultBranch: string; private: boolean; canPush?: boolean }
+export interface Chat { id: string; title: string; projectId: string | null; archived: boolean; lastMessageAt: string; createdAt: string; updatedAt: string; summary?: string | null; repo?: RepoChoice | null }
 export interface ChatMessage {
   id: string; chatId: string; role: 'user' | 'assistant' | 'system'; text: string; createdAt: string;
   providerId?: string; model?: string; runId?: string;

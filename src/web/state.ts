@@ -34,7 +34,7 @@ export const workers = signal<WorkerRecord[]>([]);
 export const usage = signal<UsageRow[]>([]);
 export const integrations = signal<InstalledIntegration[]>([]);
 /** Vorbelegung des Eingabefelds (Vorlagen, Befehlspalette). */
-export const composerPreset = signal<{ text: string; agent: boolean; modes: import('../core/types').ModeId[]; projectId?: string | null; autoSend?: boolean } | null>(null);
+export const composerPreset = signal<{ text: string; agent: boolean; modes: import('../core/types').ModeId[]; projectId?: string | null; autoSend?: boolean; repo?: import('../core/types').RepoChoice | null } | null>(null);
 export const quota = signal<{ reads: number; writes: number; day: string } | null>(null);
 export const workerRuntimeToday = signal<number | null>(null);
 export const vaultBlob = signal<VaultBlob | null>(null);

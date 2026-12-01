@@ -3,10 +3,12 @@ import { checkModeSupport, MODES } from '../../core/modes';
 import type { ResourceSnapshot } from '../../core/resources/model';
 import { workerSnapshots } from '../../core/resources/worker';
 import { TOOL_SPECS } from '../../core/tools/spec';
-import type { Chat, ChatMessage, ModeId, ModelPolicy, Run, WorkflowTemplate } from '../../core/types';
-import { formatDuration, formatNumber, makeId } from '../../core/util';
+import type { Chat, ChatMessage, ModeId, ModelPolicy, RepoChoice, Run, WorkflowTemplate } from '../../core/types';
+import { errorMessage, formatDuration, formatNumber, makeId } from '../../core/util';
 import { navigate, relTime, useMedia, useNow, useQuery } from '../hooks';
-import { chatModelOptions, chooseChatModel, sendDirectMessage, type ChatAvailability, type StreamState } from '../services/chat';
+import { repoIntent } from '../services/repos';
+import { RepoPicker } from './repoPicker';
+import { chatModelOptions, chatModelOptionsChecked, chooseChatModel, sendDirectMessage, type ChatAvailability, type StreamState } from '../services/chat';
 import { startAgentRun } from '../services/runs';
 import { chats, cloud, composerPreset, db, memory, effectiveSettings, models, projects, providerHealth, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
 import { Icon } from '../ui/icons';
@@ -40,10 +42,10 @@ const SUGGESTIONS = [
   { icon: 'cube', title: '3D-Szene rendern', text: 'Erstelle mit Blender eine einfache Studio-Szene mit drei Objekten und rendere ein Vorschaubild.', agent: true, modes: ['autonomous'] as ModeId[] },
 ];
 
-async function ensureChat(chatId: string | null, title: string, projectId: string | null): Promise<string> {
+async function ensureChat(chatId: string | null, title: string, projectId: string | null, repo: RepoChoice | null = null): Promise<string> {
   if (chatId) return chatId;
   const id = makeId('chat'); const now = new Date().toISOString();
-  const chat: Chat = { id, title: title.slice(0, 80) || 'Neues Gespräch', projectId, archived: false, lastMessageAt: now, createdAt: now, updatedAt: now };
+  const chat: Chat = { id, title: title.slice(0, 80) || 'Neues Gespräch', projectId, archived: false, lastMessageAt: now, createdAt: now, updatedAt: now, ...(repo ? { repo } : {}) };
   // Lokaler Cache übernimmt sofort; die Server-Bestätigung wird nicht abgewartet (schnellere erste Antwort).
   void db.value!.set(`chats/${id}`, chat as unknown as Record<string, unknown>).catch((error) => toast(`Chat konnte nicht gespeichert werden: ${error instanceof Error ? error.message : String(error)}`, 'error'));
   navigate('chat', id);
@@ -132,12 +134,12 @@ const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString('de-DE'
 
 /** Modellauswahl mit Status vorab: direkt, über Cloud-Worker, pausiert (mit Zeitpunkt) oder nicht nutzbar (mit Grund). */
 function ModelChoices({ preferred, setPreferred }: { preferred: string | null; setPreferred: (key: string | null) => void }) {
-  void providerHealth.value; void models.value; void secrets.value;
-  const options = chatModelOptions();
+  const [options, setOptions] = useState<ChatAvailability[]>(() => chatModelOptions());
+  useEffect(() => { let alive = true; setOptions(chatModelOptions()); void chatModelOptionsChecked().then((list) => alive && setOptions(list)); return () => { alive = false; }; }, [providerHealth.value, models.value, secrets.value, usage.value]);
   const groups: Array<{ title: string; hint: string | null; items: ChatAvailability[] }> = [
     { title: 'Sofort verfügbar', hint: null, items: options.filter((option) => option.state === 'direct') },
     { title: 'Über Cloud-Worker', hint: 'Diese Anbieter erlauben keine Aufrufe direkt aus dem Browser. Die Antwort kommt über deinen Cloud-Worker – der Start dauert meist 30–60 s.', items: options.filter((option) => option.state === 'relay') },
-    { title: 'Gerade pausiert', hint: 'Limit erreicht oder Störung – Agentix nutzt sie automatisch wieder, sobald sie frei sind.', items: options.filter((option) => option.state === 'blocked') },
+    { title: 'Gerade nicht auswählbar', hint: 'Limit erreicht, Anbieter gestört oder Modell vorübergehend nicht verfügbar – Agentix nutzt sie automatisch wieder, sobald sie frei sind.', items: options.filter((option) => option.state === 'blocked') },
     { title: 'Nicht nutzbar', hint: null, items: options.filter((option) => option.state === 'unavailable') },
   ];
   const pick = (key: string | null) => setPreferred(key);
@@ -276,6 +278,9 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   }, [runs.value, ownRuns, chatId]);
   const [text, setText] = useState('');
   const [agent, setAgent] = useState(false);
+  const [repo, setRepo] = useState<RepoChoice | null>(chat?.repo ?? null);
+  const [repoAsk, setRepoAsk] = useState<{ question: string | null; prompt: string | null } | null>(null);
+  const repoSkipped = useRef(new Set<string>());
   const [modes, setModes] = useState<ModeId[]>([]);
   const [modesOpen, setModesOpen] = useState(false);
   const [policy, setPolicy] = useState<ModelPolicy>(effectiveSettings.value.modelSwitch ?? { mode: 'auto', lockedModel: null });
@@ -301,7 +306,13 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const touch = useMedia('(pointer: coarse)');
 
 
-  useEffect(() => { setProjectId(chat?.projectId ?? null); setWorkspaceRun(null); setStream(null); mountedAt.current = Date.now(); }, [chatId]);
+  useEffect(() => { setProjectId(chat?.projectId ?? null); setRepo(chat?.repo ?? null); setWorkspaceRun(null); setStream(null); mountedAt.current = Date.now(); }, [chatId]);
+  useEffect(() => { if (chat) setRepo(chat.repo ?? null); }, [chat?.repo?.owner, chat?.repo?.name]);
+  const githubReady = cloud.value && Boolean(effectiveSettings.value.github || secrets.value?.GITHUB_PAT);
+  const saveRepo = (next: RepoChoice | null) => {
+    setRepo(next);
+    if (chatId) void db.value?.update(`chats/${chatId}`, { repo: next, updatedAt: new Date().toISOString() }).catch((error) => toast(errorMessage(error), 'error'));
+  };
   // Vorbelegung aus Befehlspalette oder Vorlage übernehmen
   useEffect(() => {
     const preset = composerPreset.value; if (!preset) return;
@@ -309,6 +320,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
     if (preset.agent && !cloud.value) toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error');
     setAgent(preset.agent && cloud.value); setModes(preset.modes); setText(preset.text);
     if (preset.projectId !== undefined) setProjectId(preset.projectId ?? null);
+    if (preset.repo !== undefined) setRepo(preset.repo ?? null);
     setTimeout(() => input.current?.focus(), 50);
   }, [composerPreset.value]);
   const saveTemplate = async () => {
@@ -326,20 +338,28 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const agentModel = useMemo(() => models.value.filter((model) => model.enabled && model.capabilities.includes('tools')).sort((a, b) => b.qualityTier - a.qualityTier)[0] ?? null, [models.value]);
   const modeIssues = agent && modes.length ? checkModeSupport(modes, agentModel, TOOL_SPECS.map((tool) => tool.name), { reasoningSupported: Boolean(agentModel?.capabilities.includes('reasoning')) }) : [];
 
-  const send = async (override?: { text: string; agent: boolean; modes: ModeId[] }) => {
+  const send = async (override?: { text: string; agent: boolean; modes: ModeId[]; repo?: RepoChoice | null }) => {
     const prompt = (override?.text ?? text).trim();
-    const useAgent = override?.agent ?? agent; const useModes = override?.modes ?? modes;
+    let useAgent = override?.agent ?? agent; const useModes = override?.modes ?? modes;
+    const useRepo = override && 'repo' in override ? override.repo ?? null : repo;
     if (!prompt || busy) return;
+    // Will jemand mit einem Repository arbeiten und es ist keins gewählt: erst fragen, welches (mit allen freigegebenen).
+    if (!useRepo && githubReady && repoIntent(prompt) && !repoSkipped.current.has(chatId ?? 'new') && !(override && 'repo' in override)) {
+      setRepoAsk({ question: cloud.value ? 'Mit welchem Repository soll ich arbeiten? Für Zugriff auf Dateien, Branches und Pull Requests startet Agentix den Agentenmodus.' : 'Mit welchem Repository soll ich arbeiten?', prompt });
+      return;
+    }
+    // Repository gewählt und es geht um Code/GitHub: nur Agenten haben Werkzeuge dafür.
+    if (useRepo && !useAgent && cloud.value && override && 'repo' in override && repoIntent(prompt)) { useAgent = true; setAgent(true); }
     dictation.cancel();
     setBusy(true); setText('');
     try {
-      const id = await ensureChat(chatId, prompt.split('\n')[0], projectId);
+      const id = await ensureChat(chatId, prompt.split('\n')[0], projectId, useRepo);
       if (useAgent) {
-        const { run } = await startAgentRun({ chatId: id, prompt, modes: useModes, projectId, preferredModel: policy.mode === 'lock' ? policy.lockedModel : effectiveSettings.value.defaultAgentModel, modelPolicy: policy });
+        const { run } = await startAgentRun({ chatId: id, prompt, modes: useModes, projectId, repo: useRepo, preferredModel: policy.mode === 'lock' ? policy.lockedModel : effectiveSettings.value.defaultAgentModel, modelPolicy: policy });
         setWorkspaceRun(run.id);
       } else {
         abort.current = new AbortController();
-        await sendDirectMessage(id, messages ?? [], prompt, preferred, setStream, abort.current.signal);
+        await sendDirectMessage(id, messages ?? [], prompt, preferred, setStream, abort.current.signal, useRepo);
         setStream(null);
       }
     } catch (error) { toast(error instanceof Error ? error.message : String(error), 'error'); setText(prompt); }
@@ -401,6 +421,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
               <div class="composer-left">
                 <IconButton icon="plus" label="Arbeitsmodus wählen" class={`composer-plus ${modes.length ? 'active' : ''}`} onClick={() => setModesOpen(true)} />
                 <button type="button" class={`agent-toggle ${agent ? 'on' : ''}`} aria-pressed={agent} title="Agentenmodus: arbeitet mit echten Werkzeugen in der Cloud" onClick={() => { if (!agent && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(!agent); }}><Icon name="agent" size={15} /><span>Agent</span></button>
+                {repo ? <button type="button" class="chip project-chip repo-chip" onClick={() => setRepoAsk({ question: null, prompt: null })} title={`Repository: ${repo.owner}/${repo.name} – ändern`}><Icon name="git" size={13} /><span class="clamp1">{repo.name}</span></button> : githubReady ? <IconButton icon="git" label="Repository wählen" class="composer-plus" onClick={() => setRepoAsk({ question: null, prompt: null })} /> : null}
                 {projectId ? <button type="button" class="chip project-chip" onClick={() => setModesOpen(true)} title="Projekt ändern"><Icon name="folder" size={13} /><span class="clamp1">{projects.value.find((item) => item.id === projectId)?.name ?? 'Projekt'}</span></button> : null}
               </div>
               <div class="composer-right">
@@ -413,6 +434,15 @@ export function ChatView({ chatId }: { chatId: string | null }) {
             </div>
           </div>
           {empty && roomy ? starters : null}
+          <RepoPicker open={repoAsk != null} question={repoAsk?.question ?? null} current={repo}
+            onClose={() => setRepoAsk(null)}
+            onPick={(picked) => {
+              const pendingPrompt = repoAsk?.prompt ?? null;
+              setRepoAsk(null);
+              if (!picked && pendingPrompt) repoSkipped.current.add(chatId ?? 'new');
+              saveRepo(picked);
+              if (pendingPrompt) void send({ text: pendingPrompt, agent, modes, repo: picked });
+            }} />
           <p class="composer-foot">{dictation.active ? 'Diktat läuft – erneut tippen zum Beenden.' : agent ? 'Läuft in der Cloud weiter, auch wenn du die App schließt.' : 'Nur kostenlose Modelle. KI kann Fehler machen.'}</p>
         </form>
       </section>

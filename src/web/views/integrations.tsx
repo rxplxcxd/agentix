@@ -6,7 +6,9 @@ import { STATUS_LABEL, type InstalledIntegration, type IntegrationCategory, type
 import { errorMessage, formatNumber } from '../../core/util';
 import { navigate, relTime, route, useNow } from '../hooks';
 import { addCustomServer, addFromRegistry, adoptSecrets, installIntegration, manifestOf, saveIntegrationSecret, searchMcpRegistry, secretValue, setPolicy, setupSteps, startOAuth, testInBrowser, testInWorker, uninstallIntegration, updateIntegration, type RegistryEntry, type SetupStep } from '../services/integrations';
-import { cloud, effectiveSettings, integrations, secrets, toast, workers } from '../state';
+import { cloud, composerPreset, effectiveSettings, integrations, secrets, toast, workers } from '../state';
+import { loadRepos, repoList } from '../services/repos';
+import { RepoPicker } from './repoPicker';
 import { Icon } from '../ui/icons';
 import { Button, Card, Empty, Field, PageHeader, Pill, Sheet, Tabs, Toggle, useConfirm } from '../ui/primitives';
 
@@ -168,6 +170,22 @@ function ToolList({ manifest, item }: { manifest: IntegrationManifest; item: Ins
   );
 }
 
+/** GitHub: freigegebene Repositories ansehen und eines für einen neuen Chat wählen. */
+function GitHubRepos({ onClose }: { onClose: () => void }) {
+  const [open, setOpen] = useState(false);
+  const state = repoList.value;
+  useEffect(() => { void loadRepos(); }, [secrets.value?.GITHUB_PAT]);
+  return (
+    <Card title="Repositories">
+      <p class="small">{state?.error ? state.error : state ? `Dein GitHub-Token gibt Agentix Zugriff auf ${state.items.length} ${state.items.length === 1 ? 'Repository' : 'Repositories'}.` : 'Lade freigegebene Repositories …'} Agenten arbeiten im Repository, das du im Chat wählst – nicht nur im Worker-Repository.</p>
+      <Button variant="primary" icon="git" onClick={() => setOpen(true)}>Repository wählen und Chat starten</Button>
+      <RepoPicker open={open} allowNone={false} question="Mit welchem Repository willst du arbeiten? Danach öffnet sich ein neuer Chat, der dieses Repository nutzt." current={null}
+        onClose={() => setOpen(false)}
+        onPick={(repo) => { setOpen(false); if (!repo) return; composerPreset.value = { text: '', agent: true, modes: [], repo }; onClose(); navigate('chat'); }} />
+    </Card>
+  );
+}
+
 function Detail({ manifest, onClose }: { manifest: IntegrationManifest; onClose: () => void }) {
   const installed = integrations.value.find((item) => item.id === manifest.id) ?? null;
   const shown = installed ? manifestOf(installed) : manifest;
@@ -185,6 +203,7 @@ function Detail({ manifest, onClose }: { manifest: IntegrationManifest; onClose:
         {!installed && shown.kind !== 'native' && shown.support !== 'catalog-only' ? <Button variant="primary" icon="plus" loading={busy} disabled={!cloud.value} onClick={async () => { setBusy(true); try { await installIntegration(manifest, CATALOG_BY_ID.has(manifest.id) ? manifest.id : null); toast(`${manifest.name} installiert – jetzt Zugang einrichten und testen.`, 'success'); } catch (error) { toast(errorMessage(error), 'error'); } finally { setBusy(false); } }}>Installieren</Button> : null}
         {!cloud.value && shown.kind !== 'native' ? <p class="muted small">Integrationen werden in der Cloud-Datenbank gespeichert – bitte anmelden.</p> : null}
         {installed ? <InstalledPanel item={installed} /> : null}
+        {manifest.id === 'github' ? <GitHubRepos onClose={onClose} /> : null}
         <Card title="Werkzeuge"><ToolList manifest={shown} item={installed} /></Card>
         <Card title="Details">
           <Facts rows={[

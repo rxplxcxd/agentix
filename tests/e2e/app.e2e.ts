@@ -99,7 +99,7 @@ beforeAll(async () => {
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     const p = url.pathname;
     if (p === '/user') return json(200, { login: 'testuser', id: 1, name: 'Test', avatar_url: '' });
-    if (p === '/user/repos') return json(200, [{ full_name: 'testuser/agentix-workspace', name: 'agentix-workspace', owner: { login: 'testuser' }, private: false, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() }]);
+    if (p === '/user/repos') return json(200, [{ full_name: 'testuser/agentix-workspace', name: 'agentix-workspace', owner: { login: 'testuser' }, private: false, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() }, { full_name: 'testuser/andere-app', name: 'andere-app', owner: { login: 'testuser' }, private: true, default_branch: 'develop', permissions: { admin: false, push: true }, pushed_at: new Date(Date.now() - 86_400_000).toISOString() }]);
     if (p === '/repos/testuser/agentix-workspace') return json(200, { full_name: 'testuser/agentix-workspace', private: false, default_branch: 'main', visibility: 'public', permissions: { admin: true, push: true } });
     if (p === '/repos/testuser/agentix-workspace/actions/secrets/public-key') return json(200, { key_id: 'key-1', key: Buffer.from(keypair.publicKey).toString('base64') });
     const secret = p.match(/^\/repos\/testuser\/agentix-workspace\/actions\/secrets\/([A-Z0-9_]+)$/);
@@ -402,6 +402,37 @@ describe('Agentix im Browser (iPhone)', () => {
     await shot('17b-sammlungen');
     await page.goto(`${BASE}#/settings/limits`);
     await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
+    expect(errors.join('\n')).toBe('');
+  }, 60_000);
+
+  it('Repository-Auswahl: Erkennung im Chat fragt nach, zeigt alle freigegebenen Repositories, Freigabe für den Worker', async () => {
+    await page.goto(`${BASE}#/chat`);
+    await page.getByLabel('Nachricht').fill('Schau dir bitte mein GitHub-Repository an und prüfe die Issues');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    const picker = page.locator('.sheet', { hasText: 'Repository wählen' });
+    await picker.getByText('Mit welchem Repository soll ich arbeiten?').waitFor({ timeout: 10_000 });
+    await picker.getByRole('option', { name: /agentix-workspace/ }).waitFor();
+    await picker.getByRole('option', { name: /andere-app/ }).waitFor();
+    expect(await picker.locator('.repo-item', { hasText: 'agentix-workspace' }).getByText('Worker').count()).toBe(1);
+    await shot('18-repo-auswahl');
+    // Abbrechen: nichts gesendet, Text bleibt erhalten
+    await picker.getByRole('button', { name: 'Schließen' }).click();
+    expect(await page.getByLabel('Nachricht').inputValue()).toContain('GitHub-Repository');
+    // Über die Repository-Schaltfläche ein fremdes Repository wählen: Freigabe wird ausdrücklich erfragt
+    await page.getByRole('button', { name: 'Repository wählen' }).click();
+    // Freigabe nur, wenn der Token noch nicht für den Worker freigegeben ist (z. B. durch die GitHub-Integration).
+    await picker.getByRole('option', { name: /andere-app/ }).click();
+    const chip = page.locator('.repo-chip', { hasText: 'andere-app' });
+    const ask = picker.getByText('Zugriff auf testuser/andere-app erlauben?');
+    await Promise.race([chip.waitFor(), ask.waitFor()]);
+    if (await ask.isVisible()) {
+      await shot('18b-repo-freigabe');
+      await picker.getByRole('button', { name: 'Erlauben und auswählen' }).click();
+    }
+    await chip.waitFor();
+    // Mit gewähltem Repository fragt der Chat nicht erneut
+    await page.getByLabel('Nachricht').fill('');
+    expect(await page.locator('.sheet', { hasText: 'Repository wählen' }).count()).toBe(0);
     expect(errors.join('\n')).toBe('');
   }, 60_000);
 

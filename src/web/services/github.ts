@@ -19,6 +19,16 @@ export class GitHub {
 
   user() { return this.request<{ login: string; id: number; name: string | null; avatar_url: string }>('GET', '/user'); }
   repos() { return this.request<Array<{ full_name: string; name: string; owner: { login: string }; private: boolean; default_branch: string; permissions?: { admin: boolean; push: boolean }; pushed_at: string }>>('GET', '/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator'); }
+  /** Alle Repositories, auf die der Token Zugriff hat (fine-grained: genau die freigegebenen), bis 500. */
+  async allRepos() {
+    const all: Awaited<ReturnType<GitHub['repos']>> = [];
+    for (let page = 1; page <= 5; page += 1) {
+      const batch = await this.request<Awaited<ReturnType<GitHub['repos']>>>('GET', `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`);
+      all.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return all;
+  }
   repo(owner: string, name: string) { return this.request<{ full_name: string; private: boolean; default_branch: string; visibility: string; permissions?: { admin: boolean; push: boolean } }>('GET', `/repos/${owner}/${name}`); }
   createRepo(name: string, isPrivate: boolean, description: string) { return this.request<{ full_name: string; owner: { login: string }; name: string; default_branch: string; private: boolean }>('POST', '/user/repos', { name, private: isPrivate, description, auto_init: true }); }
 

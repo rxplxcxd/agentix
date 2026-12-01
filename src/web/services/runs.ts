@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import { createRun, workBranchFor } from '../../core/runs';
-import type { AgentEvent, AgentInstance, Artifact, ChatMessage, Checkpoint, HandoffRecord, ModeId, ModelPolicy, Run, TaskNode } from '../../core/types';
+import type { AgentEvent, AgentInstance, Artifact, ChatMessage, Checkpoint, HandoffRecord, ModeId, ModelPolicy, RepoChoice, Run, TaskNode } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, projects, providers, runs, saveSettings, secrets, toast } from '../state';
 import { GitHub, RUNNER_PATH, WORKFLOW_FILE, workerWorkflow } from './github';
@@ -148,13 +148,14 @@ async function trackDispatch(key: string, since: number, known: Set<number>) {
   }
 }
 
-export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; projectId: string | null; preferredModel: string | null; modelPolicy?: ModelPolicy | null; parentRunId?: string | null; workBranch?: string | null; displayText?: string }) {
+export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; projectId: string | null; preferredModel: string | null; modelPolicy?: ModelPolicy | null; parentRunId?: string | null; workBranch?: string | null; displayText?: string; repo?: RepoChoice | null }) {
   const store = db.value; if (!store) throw new Error('Keine Datenbank verbunden.');
   if (store.kind !== 'firestore') throw new Error('Agentenaufträge brauchen die Cloud-Datenbank. Melde dich an.');
   const project = projects.value.find((item) => item.id === input.projectId) ?? null;
   const setup = effectiveSettings.value.github;
   const id = makeId('run');
-  const repo = project?.repo ?? (setup ? { owner: setup.owner, name: setup.repo, defaultBranch: setup.defaultBranch } : null);
+  // Im Chat gewähltes Repository hat Vorrang vor Projekt- und Worker-Repository.
+  const repo = input.repo ?? project?.repo ?? (setup ? { owner: setup.owner, name: setup.repo, defaultBranch: setup.defaultBranch } : null);
   const title = input.prompt.split('\n')[0].slice(0, 90) || 'Agentenauftrag';
   const run = createRun({ id, title, prompt: input.prompt, chatId: input.chatId, projectId: input.projectId, modes: input.modes, preferredModel: input.preferredModel, repo: repo ? { owner: repo.owner, name: repo.name, baseBranch: repo.defaultBranch, workBranch: input.workBranch ?? workBranchFor(id) } : null });
   const policy = input.modelPolicy ?? effectiveSettings.value.modelSwitch ?? null;

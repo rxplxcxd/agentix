@@ -180,6 +180,7 @@ export class RunSession implements AgentHost {
     }
 
     try {
+      await this.useTargetRepository();
       await this.prepareWorkspace();
       if (resumed) await this.recover();
       else await this.createRootTask();
@@ -198,6 +199,35 @@ export class RunSession implements AgentHost {
       await this.integrations?.close().catch(() => undefined);
       await this.events.close().catch(() => undefined);
     }
+  }
+
+  /**
+   * Auftrag für ein anderes Repository als das Worker-Repository (im Chat gewählt): dort klonen und darin arbeiten.
+   * Zugriff über den vom Nutzer freigegebenen GitHub-Token (Integrations-Secret); Pushes nur auf agentix/*-Branches.
+   */
+  private async useTargetRepository() {
+    const target = this.run.repo; const own = this.options.github;
+    if (!target?.owner || !target.name || !own) return;
+    if (target.owner.toLowerCase() === own.owner.toLowerCase() && target.name.toLowerCase() === own.repo.toLowerCase()) return;
+    const secrets = this.options.secrets ?? {};
+    const token = secrets.INT_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN ?? Object.entries(secrets).find(([name]) => /^INT_.*GITHUB_PERSONAL_ACCESS_TOKEN$/.test(name))?.[1] ?? null;
+    if (!token) throw new Error(`Für ${target.owner}/${target.name} fehlt dem Worker die Freigabe deines GitHub-Tokens. In Agentix das Repository erneut auswählen und „Erlauben“ bestätigen (oder die GitHub-Integration installieren), dann den Auftrag fortsetzen.`);
+    const base = this.options.workspace;
+    const dir = path.join(base, '.agentix-repos', `${target.owner}__${target.name}`.replace(/[^A-Za-z0-9_.-]/g, '_'));
+    const github = { ...own, owner: target.owner, repo: target.name, token, baseBranch: target.baseBranch || own.baseBranch };
+    const exclude = path.join(base, '.git', 'info', 'exclude');
+    const current = await fs.readFile(exclude, 'utf8').catch(() => null);
+    if (current != null && !current.includes('.agentix-repos/')) await fs.appendFile(exclude, '\n.agentix-repos/\n');
+    if (!(await isGitRepo(dir).catch(() => false)) || (await git(dir, ['rev-parse', '--show-toplevel'], { allowFail: true })).stdout.trim() !== dir) {
+      await fs.rm(dir, { recursive: true, force: true });
+      await fs.mkdir(dir, { recursive: true });
+      this.events.emit({ kind: 'status', title: `Lade Repository ${target.owner}/${target.name}` });
+      const cloned = await git(dir, ['clone', '-q', `${own.serverUrl}/${target.owner}/${target.name}.git`, '.'], { github, allowFail: true, timeoutMs: 900_000 });
+      if (cloned.exitCode !== 0) throw new Error(`${target.owner}/${target.name} konnte nicht geladen werden: ${truncate((cloned.stderr || cloned.stdout).trim(), 400)} – hat dein GitHub-Token Zugriff auf dieses Repository?`);
+    }
+    this.options = { ...this.options, workspace: dir, github };
+    this.sink = new ArtifactSink(this.repo, this.runId, this.options.github, this.options.workspace);
+    this.events.emit({ kind: 'status', title: `Arbeite im Repository ${target.owner}/${target.name} (Basis ${github.baseBranch})`, data: { repo: `${target.owner}/${target.name}` } });
   }
 
   private async prepareWorkspace() {

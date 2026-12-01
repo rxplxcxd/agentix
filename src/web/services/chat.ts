@@ -5,7 +5,7 @@ import { providerTemplate } from '../../core/providers/registry';
 import { ResourceBlockedError } from '../../core/resources/manager';
 import { providerReachable, routeModel } from '../../core/router';
 import { createRun } from '../../core/runs';
-import { modelDocId, type ChatMessage, type ModelRecord, type ProviderConfig } from '../../core/types';
+import { modelDocId, type ChatMessage, type ModelRecord, type ProviderConfig, type RepoChoice } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
 import { analyzeFailure, HealthBook, type FailureClass } from '../../core/providers/health';
@@ -64,6 +64,21 @@ export function chatModelOptions(): ChatAvailability[] {
   }
   const order = { direct: 0, relay: 1, blocked: 2, unavailable: 3 } as const;
   return result.sort((a, b) => order[a.state] - order[b.state] || a.model.label.localeCompare(b.model.label));
+}
+
+/**
+ * Wie chatModelOptions, zusätzlich mit Kontingentprüfung des Resource Managers: Modelle, deren gemessenes oder vom
+ * Anbieter gemeldetes Limit erreicht ist, gelten als pausiert (mit Grund und Freigabezeitpunkt).
+ */
+export async function chatModelOptionsChecked(): Promise<ChatAvailability[]> {
+  const options = chatModelOptions();
+  const checked = await Promise.all(options.map(async (option) => {
+    if (option.state !== 'direct' && option.state !== 'relay') return option;
+    const decision = await resources.check({ providerId: option.model.providerId, model: option.model.modelId, estimate: { inputTokens: 2000, outputTokens: 1000 }, purpose: 'chat', holder: 'picker' }).catch(() => null);
+    return decision && !decision.allowed ? { ...option, state: 'blocked' as const, reason: decision.reasons[0] ?? 'Limit erreicht', until: decision.resumeAt } : option;
+  }));
+  const order = { direct: 0, relay: 1, blocked: 2, unavailable: 3 } as const;
+  return checked.sort((a, b) => order[a.state] - order[b.state] || a.model.label.localeCompare(b.model.label));
 }
 
 /** Modell für den direkten Chat im Browser (nur kostenlose, im Browser erreichbare Provider mit Schlüssel im Tresor). */
@@ -125,13 +140,14 @@ async function retireModel(model: ModelRecord) {
   void import('./modelHub').then((hub) => hub.syncModelCatalog()).catch(() => undefined);
 }
 
-function buildMessages(chatId: string, history: ChatMessage[], text: string) {
+function buildMessages(chatId: string, history: ChatMessage[], text: string, repo: RepoChoice | null = null) {
   const recall = memoryContext(chatId, [text, ...history.slice(-2).map((message) => message.text.slice(0, 400))].join('\n'));
   const messages: ChatMsg[] = [
     { role: 'system', content: [
       'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
       personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
       recall.prompt,
+      repo ? `In diesem Chat ist das GitHub-Repository ${repo.owner}/${repo.name} (Standardbranch ${repo.defaultBranch}) ausgewählt. Im Chatmodus kannst du seine Dateien nicht lesen – für Arbeit am Code den Agentenmodus empfehlen.` : '',
     ].filter(Boolean).join('\n\n') },
     ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked' && message.kind !== 'progress').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
     { role: 'user', content: text },
@@ -143,11 +159,11 @@ function buildMessages(chatId: string, history: ChatMessage[], text: string) {
  * Antwort über den Cloud-Worker für Anbieter, die keine Browser-Aufrufe erlauben. Die Antwort erscheint als normale
  * Chat-Nachricht, sobald der Worker fertig ist (Start eines GitHub-Workers dauert meist 30–60 s).
  */
-async function sendViaWorker(chatId: string, history: ChatMessage[], text: string, model: ModelRecord, onUpdate: (state: StreamState) => void): Promise<StreamState> {
+async function sendViaWorker(chatId: string, history: ChatMessage[], text: string, model: ModelRecord, onUpdate: (state: StreamState) => void, repo: RepoChoice | null): Promise<StreamState> {
   const store = db.value!;
   const startedAt = Date.now();
   if (store.kind !== 'firestore') { const state = { text: '', model, error: 'Antworten über den Cloud-Worker brauchen die Cloud-Datenbank – bitte anmelden.', done: true }; onUpdate(state); return state; }
-  const { messages } = buildMessages(chatId, history, text);
+  const { messages } = buildMessages(chatId, history, text, repo);
   const id = makeId('run');
   const run = createRun({ id, title: `Chat · ${text.split('\n')[0].slice(0, 70)}`, prompt: text, chatId, modes: [], preferredModel: model.id });
   run.chatRelay = { modelKey: model.id, messages: messages.map((message) => ({ role: message.role as 'system' | 'user' | 'assistant', content: message.content })) };
@@ -176,12 +192,12 @@ async function sendViaWorker(chatId: string, history: ChatMessage[], text: strin
  * Limit, Störung, Verbindungsabbruch), antwortet automatisch das nächste geeignete kostenlose Modell – mit kurzem
  * Hinweis statt Fehlermeldung. Anbieter ohne Browser-Zugriff antworten über den Cloud-Worker.
  */
-export async function sendDirectMessage(chatId: string, history: ChatMessage[], text: string, preferredKey: string | null, onUpdate: (state: StreamState) => void, signal: AbortSignal) {
+export async function sendDirectMessage(chatId: string, history: ChatMessage[], text: string, preferredKey: string | null, onUpdate: (state: StreamState) => void, signal: AbortSignal, repo: RepoChoice | null = null) {
   const store = db.value!;
   const options = chatModelOptions();
   const preferredOption = preferredKey ? options.find((option) => option.model.id === preferredKey) ?? null : null;
   const relayTarget = preferredOption?.state === 'relay' ? preferredOption.model : (!options.some((option) => option.state === 'direct') ? options.find((option) => option.state === 'relay')?.model ?? null : null);
-  if (relayTarget) return sendViaWorker(chatId, history, text, relayTarget, onUpdate);
+  if (relayTarget) return sendViaWorker(chatId, history, text, relayTarget, onUpdate, repo);
 
   const now = new Date().toISOString();
   const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done' };
@@ -192,7 +208,7 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
   ]).catch((error) => { console.warn('Nachricht nicht gespeichert', error); });
   const startedAt = Date.now();
   onUpdate({ text: '', model: null, error: null, done: false, phase: 'routing', startedAt });
-  const { messages, recall } = buildMessages(chatId, history, text);
+  const { messages, recall } = buildMessages(chatId, history, text, repo);
   const excluded: string[] = [];
   const notes: string[] = [];
   const retried = new Set<string>();
