@@ -1,53 +1,29 @@
-# Provider- und Modellunterstützung
+# Provider und Laufzeiten
 
-Die Benutzeroberfläche und die Schlüsselverwaltung sind providerneutral. Cloud-Modelle und lokale Modelle sind getrennt: der Provider führt Cloud-Inferenz aus, Ollama lädt lokale Gewichte auf den PC. Modelllisten kommen live vom tatsächlichen Provider-Endpunkt. Der lokale Model Hub durchsucht außerdem Ollamas öffentlichen Katalog und lädt Variantendaten.
+Stand: 01.12.2026. Kostenlose Angebote ändern sich häufig – Agentix speichert zu jedem Anbieter Quelle und Prüfdatum und zeigt fehlende Werte als `UNKNOWN`.
 
-## Unterstützte Provider
+| Provider | Adapter | Kosten in Agentix | Browser-Chat (CORS, gemessen) | Cloud-Worker | Limits (Quelle) |
+|---|---|---|---|---|---|
+| OpenRouter | OpenAI-kompatibel | nur `:free`-Modelle und `openrouter/free` erlaubt | ja | ja | 20/min, 50/Tag ohne Guthabenkauf ([Help Center](https://openrouter.zendesk.com/hc/en-us/articles/39501163636379)); Kontostatus live über `/api/v1/key` |
+| Google AI Studio (Gemini) | nativ (inkl. Streaming, Thinking-Budget) | Free-Tier nach Bestätigung „keine Abrechnung“ | ja | ja | projektabhängig, nur in AI Studio sichtbar → `UNKNOWN` |
+| Groq | OpenAI-kompatibel | Free-Tier nach Bestätigung | ja | ja | pro Modell; live über Rate-Limit-Header (`vom Anbieter bestätigt`) |
+| Mistral | OpenAI-kompatibel | Free-Tier nach Bestätigung | ja | ja | nicht veröffentlicht → `UNKNOWN` |
+| Hugging Face Inference Providers | OpenAI-kompatibel (Router) | Free-Tier nach Bestätigung | ja | ja | kleines Monatsguthaben → `UNKNOWN` |
+| Ollama Cloud | OpenAI-kompatibel | Free-Tier nach Bestätigung | **nein** | ja | nicht veröffentlicht → `UNKNOWN` |
+| **Ollama im Cloud-Runner** | OpenAI-kompatibel (lokal im Worker) | kostenlos, kein Konto | – | ja | keine API-Limits; CPU, 16 GB RAM, Kontext 16 384 |
+| Ollama auf eigenem PC | OpenAI-kompatibel | kostenlos | – | optionaler lokaler Worker | eigene Hardware |
+| Eigener Endpunkt | OpenAI-kompatibel (nur öffentliche HTTPS-URL) | nur nach Bestätigung „kostenlos“ | je nach Server | ja | `UNKNOWN` |
+| GitHub Models | – | **blockiert: am 30.07.2026 eingestellt** | – | – | [Changelog](https://github.blog/changelog/2026-07-30-github-models-is-now-retired/) |
+| OpenAI, DeepSeek, Kimi, Together, Cerebras | OpenAI-kompatibel | kostenpflichtig → im Zero-Cost-Modus blockiert | – | – | – |
 
-| Provider | Adapter | Modelldiscovery | Verwendung |
-|---|---|---|---|
-| Google AI Studio / Gemini | Gemini `generateContent` | Gemini-Modellliste, nur chatfähige Modelle | API-Key und Modell in der Maske; kann als automatisch abgesicherter Fallback dienen, wenn FREE_ONLY bestätigt ist und kein Limit erkannt wurde. |
-| OpenAI | OpenAI-kompatibel | `/models` | API-Key plus vom Anbieter gemeldete Modell-ID. |
-| OpenRouter | OpenAI-kompatibel | `/models`; unter FREE_ONLY nur `:free`-Modelle | API-Key; `openrouter/free` ist ebenfalls zugelassen. Keine kostenpflichtigen Modell-IDs im Chat. |
-| Groq | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
-| DeepSeek | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
-| Kimi / Moonshot AI | OpenAI-kompatibel, `https://api.moonshot.ai/v1` | `/models` | API-Key und verfügbare Modell-ID. |
-| Together AI | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
-| Cerebras | OpenAI-kompatibel | `/models` | API-Key und verfügbare Modell-ID. |
-| Hugging Face Inference Providers | OpenAI-kompatibler Router | `/models` | API-Key und verfügbare Modell-ID; Hugging Face-Zugang wird nicht pauschal als kostenlos gewertet. |
-| Eigener Provider | OpenAI Chat Completions kompatibel | `/models`, sofern vom Endpunkt unterstützt | Benutzerdefinierter Name, öffentliche HTTPS-Basis-URL, API-Key und Modell-ID. Private/Loopback-Ziele und Redirects werden blockiert. |
-| Ollama | Lokale Ollama API | installierte und laufende Modelle | Läuft auf dem PC. Der Model Hub kann Modelle aus der Ollama Library laden, testen, verwenden, stoppen und löschen. |
+## Routing
 
-OpenRouter, DeepSeek und Kimi-Endpunkte werden durch die OpenAI-kompatible Abstraktion angesprochen; Gemini verwendet seinen eigenen Adapter. Ein beliebiger API-Key reicht nicht für ein proprietäres, inkompatibles Protokoll: dafür ist ein zusätzlicher Adapter nötig.
+Pro Schritt wählt der Router aus den aktivierten Modellen: Pflichtfähigkeiten (z. B. Tool Calling) → Kostenpolitik → Erreichbarkeit in der Umgebung (Browser/Runner) → Ressourcenstatus (Kontingent, 429-Sperre) → Bewertung (Qualität, Geschwindigkeit, Spielraum). Bei 429 oder erschöpftem Kontingent wechselt der Agent automatisch auf eine **gleichwertige kostenlose** Alternative; ein Modell ohne Tool Calling ersetzt nie ein Agentenmodell (CI-getestet). Ohne Alternative pausiert der Auftrag gesichert bis zum Reset.
 
-## Einrichtung in der App
+## Modellinstallation (Open Weights)
 
-1. Starte `start-freiraum.bat` und öffne **KI einrichten**.
-2. Verbinde den PC mit einem Klick und richte den lokalen verschlüsselten Schlüsselspeicher ein.
-3. Wähle den Provider oder „Eigener OpenAI-kompatibler Anbieter“.
-4. Lade die Modellliste vom echten Provider-Endpunkt oder trage die genaue Modell-ID ein.
-5. Gib den Schlüssel ausschließlich im Passwortfeld ein. Er wird lokal mit AES-256-GCM verschlüsselt abgelegt.
-6. Bestätige „kostenlos“ nur, nachdem du die Konditionen für genau diesen Provider, dieses Modell und dein Konto geprüft hast. Ohne Bestätigung bleibt der Provider blockiert.
-7. Öffne **Model Hub → Cloud-Modelle → Modelle synchronisieren** und wähle ein Cloud-Modell für den Chat. Für lokale Modelle öffne **Ollama Store**, suche zum Beispiel nach Qwen oder Llama, lade Varianten, prüfe die Größenangabe und wähle **Installieren**. Der echte Downloadfortschritt erscheint in der App; nach erfolgreichem Pull wird das Modell für den Chat ausgewählt.
-
-## Nutzung und Free-Tier-Status
-
-Der PC-Dienst protokolliert keine Prompts oder Antworten. Er zählt Anfragen und, wenn die Antwort es meldet, Input-/Output-Tokens pro Provider und Modell. Ein Provider-Limit (z. B. HTTP 429) pausiert das betroffene Modell; du kannst den Status nach einer manuellen Prüfung beim Provider zurücksetzen.
-
-Diese Messung ist **keine** genaue Anzeige des verbleibenden Free-Tiers: Anbieterlimits variieren nach Modell und Projekt, können geändert werden und können auch außerhalb dieser App verbraucht werden. Der Model Hub zeigt gemeldete Eigenschaften und erfindet keine Qualitätseinstufungen. Preise und Kostenstatus bleiben unbekannt, außer ein Provider gibt eine eindeutige Information zurück oder der Anwender bestätigt sie. Gemini-Limits lassen sich in [Google AI Studio](https://aistudio.google.com/rate-limit) ansehen.
-
-Wenn ein anderes Modell fehlschlägt, wird Gemini nur dann automatisch als Fallback versucht, wenn ein Gemini-Key gespeichert, Provider und Free-Only-Zugang aktiviert, ein Modell gesetzt und kein Gemini-Limit erkannt wurde. Wenn Gemini selbst ein Limit meldet, wird es pausiert. Die App schaltet nie automatisch auf einen anderen kostenpflichtigen Provider um.
-
-## Formatgrenzen
-
-- Cloud-Modelle werden beim gewählten Cloud-Provider ausgeführt; ihre Gewichte werden nicht über den Model Hub auf diesen PC geladen.
-- Hugging Face-Suchergebnisse sind Entdeckungsdaten. Eine Repository-ID beweist weder eine kostenlose Inferenz-API noch lokale Kompatibilität oder eine geeignete Lizenz.
-- Der Local Model Manager durchsucht Ollama.com und installiert gewählte Ollama-Library-Varianten. Größenangaben stammen aus Ollamas Katalog und können variieren; den verfügbaren lokalen Speicher prüfst du vor dem Start. Beliebige GGUF-/Safetensors-Dateien und eine generische `llama.cpp`-Runtime sind noch nicht integriert.
-- Ein OpenAI-kompatibler Endpoint garantiert nicht, dass jedes Modell dieselben Tool-Calling-, Vision- oder Kontextfähigkeiten besitzt. Der Provider muss die Funktion tatsächlich unterstützen.
-
-## Externe technische Referenzen
-
-- [OpenRouter: Free models und Modell-IDs](https://openrouter.ai/collections/free-models)
-- [Kimi/Moonshot: OpenAI-kompatibler API-Endpunkt](https://www.kimi.ai/code/docs/en/kimi-code-cli/configuration/providers)
-- [Google Gemini: Rate Limits](https://ai.google.dev/gemini-api/docs/rate-limits)
-- [Google Gemini: Preise und Free Tier](https://ai.google.dev/gemini-api/docs/pricing)
+1. **Katalog**: Hugging Face Hub (GGUF), echte Dateigrößen je Quantisierung.
+2. **Download**: erst im Worker, direkt von Hugging Face (`ollama pull hf.co/<repo>:<quant>`).
+3. **Speicherung**: Actions-Cache des Projekt-Repos (max. 10 GB, Verfall nach 7 Tagen ohne Nutzung).
+4. **Registrierung**: Eintrag im Modellverzeichnis (`models/…`).
+5. **Inferenz**: nach dem Download prüft der Runner die Fähigkeiten über `ollama /api/show`; Modelle ohne Tool-Unterstützung werden für Agenten nicht verwendet.

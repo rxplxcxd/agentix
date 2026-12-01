@@ -48,16 +48,39 @@ Analysiert wurden alle Dateien: `src/*.ts` (UI, Store, Firebase, Agent, Worker-C
 ### 1.6 Erhalten und weiterverwendet
 Tresor-Kryptodesign, Provider-Adapterlogik, SSRF-Schutz, FREE_ONLY-Regel für OpenRouter, 429-Erkennung, UID-Isolation in Firestore, IndexedDB-Offline-Modus, Export/Import, Playfair Display, Reduced-Motion-Unterstützung, Pages-Workflow, optionaler lokaler Worker.
 
-## 2. Zielbild und aktueller Umsetzungsstand
+## 2. Umsetzungsstand (01.12.2026)
 
-Siehe `ARCHITECTURE.md` (Zielarchitektur), `COST_MATRIX.md` (Kosten/Limits), `DECISIONS.md` (Entscheidungen), `TASKS.md` (Arbeitspakete mit Status).
+Die Zielarchitektur steht in `ARCHITECTURE.md`, Kosten/Limits in `COST_MATRIX.md`, Entscheidungen in `DECISIONS.md`, Arbeitspakete in `TASKS.md`, Einrichtung in `SETUP.md`.
 
-Der Umsetzungsstand wird am Ende jeder Arbeitsphase hier aktualisiert (Abschnitt 3).
-
-## 3. Fortschritt
-
-| Phase | Status |
+### 2.1 Funktioniert und ist durch Tests belegt
+| Bereich | Nachweis |
 |---|---|
-| 1 Audit | abgeschlossen (dieses Dokument) |
-| 2 Cloud-Architektur | entworfen, siehe ARCHITECTURE.md |
-| 3–9 | siehe TASKS.md |
+| Cloud-Worker-Kette: Auftrag → Lease → Arbeit → Checkpoint → harter Abbruch → neuer Worker (frischer Klon) → Fortsetzung | `tests/integration/recovery.test.ts` (Dateispeicher), `tests/emulator/runner.test.ts` (Firestore mit Regeln), Browser-E2E |
+| Exklusive Lease bei gleichzeitigen Workern, Feldpfade, Zähler, Idempotenz-Journal | `tests/emulator/firestore.test.ts` |
+| Firestore-Regeln: Nutzertrennung, gesperrte Pfade, keine Klartext-Schlüssel, Validierung | `tests/emulator/firestore.test.ts` |
+| Freigabe-Fluss (Worker wartet, endet kontrolliert, führt nach Zustimmung genau einmal aus) | `tests/integration/policies.test.ts` |
+| Zero-Cost: kostenpflichtiges Modell wird vor jedem Netzwerkaufruf blockiert; Auftrag wartet mit Begründung | `tests/integration/policies.test.ts` |
+| 429 → automatischer Wechsel auf gleichwertiges kostenloses Modell; ohne Alternative gesicherte Pause mit Weckzeit | `tests/integration/policies.test.ts` |
+| Alle Werkzeuge einzeln (Dateien, Archive, Download, Python, Node, Befehle, Git, Browser, Web-Vorschau, Unreal, FFmpeg, Ergebnisse) | `tests/integration/tools.test.ts` |
+| Sandbox: Pfadflucht, Symlinks, keine Shell, Timeouts, Secret-Scrubbing, Zip-Slip | `tests/unit/sandbox.test.ts` |
+| Browser (iPhone-15-Pro-Profil): Navigation aller Bereiche, Registrierung, Setup-Assistent mit echter Sealed-Box-Verschlüsselung, Provider-Test, Agentenauftrag mit Live-Timeline, Worker-Abbruch, „Neuen Worker starten“, Arbeitsbereich-Tabs, Ressourcen-Dashboard mit korrekten Qualitätskennzeichnungen | `tests/e2e/app.e2e.ts` (Screenshots unter `test-results/e2e/`) |
+| Mit echtem Internet in GitHub Actions: CORS-Matrix, OpenRouter-Katalog (472 Modelle, 13 kostenlos), Hugging-Face-GGUF mit Dateigrößen, Wikipedia-Suche, Blender-Rendering, Ollama-Installation + Inferenz | `tests/online/online.test.ts`, CI-Artefakt `online-report` |
+
+### 2.2 Umgesetzt, aber nur eingeschränkt prüfbar
+- Echte Inferenz bei Gemini, Groq, Mistral, OpenRouter: braucht deine Schlüssel. Der Setup-Assistent testet jeden Anbieter live („Testen & Modelle registrieren“).
+- Echte GitHub-Aktionen (Workflow-Dispatch, Secrets, Push, Pull Request) gegen dein Konto: Browser-Logik gegen einen Test-Doppelgänger der GitHub-API geprüft; der echte Durchlauf erfolgt beim ersten Einrichten (Schritt „Testlauf starten“).
+- Self-Chaining nach 5 h 30 min: Logik und Budgetgrenzen implementiert, kein mehrstündiger Echtlauf durchgeführt.
+- Darstellung auf echtem iPhone (Safari/WebKit): geprüft mit Chromium im iPhone-Profil; WebKit stand in der Testumgebung nicht zur Verfügung.
+
+### 2.3 Fehlt bzw. bewusst nicht enthalten
+- GitHub Models (eingestellt am 30.07.2026), garantierte GPU-Rechenzeit, Unreal-Builds ohne installierte Engine, Godot/Unity/C#/PDF/Datenbank-Runner, Teams/Rollen.
+
+### 2.4 Deine manuellen Schritte (alle im Browser) – Details in SETUP.md
+1. Firebase-Konsole: E-Mail/Passwort und Google aktivieren; Firestore-Regeln aus dem Assistenten veröffentlichen.
+2. In Agentix anmelden, Tresor-Passphrase festlegen.
+3. Fein granularen GitHub-Token für das Projekt-Repository erstellen und eintragen.
+4. Projekt-Repository wählen → „Worker installieren“ → „Testlauf starten“ (ggf. Actions im Repository aktivieren).
+5. Mindestens einen kostenlosen Anbieter einrichten (z. B. OpenRouter-Schlüssel, Gemini-Schlüssel ohne Abrechnung) oder ein Open-Weights-Modell für den Runner registrieren.
+
+## 3. Testläufe
+

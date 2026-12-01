@@ -87,7 +87,7 @@ Vor jeder Aktion mit Außenwirkung (Push, PR, Issue, Workflow-Dispatch, Datei-Up
 
 ## 6. Multi-Model & Routing
 
-Provider-Adapter: OpenAI-kompatibel (OpenRouter, Groq, Mistral, Together, Hugging Face Router, Ollama Cloud, eigene Endpunkte), Gemini (nativ), GitHub Models (OpenAI-kompatibel, im Runner mit `GITHUB_TOKEN`), Ollama (lokal oder im Runner). Router wählt pro Aufgabe nach Pflichtfähigkeiten (Tool Calling, Kontext, Vision), Kostenklasse (FREE_ONLY), Verfügbarkeit (429/Reset), verbleibendem Kontingent und Modusgewicht (Think Harder bevorzugt höhere Qualitätsstufe). Ersatz nur mit gleichen Pflichtfähigkeiten.
+Provider-Adapter: OpenAI-kompatibel (OpenRouter, Groq, Mistral, Hugging Face Router, Ollama Cloud, eigene Endpunkte), Gemini (nativ, mit Streaming und Thinking-Budget), Ollama im Runner (Binary aus den GitHub-Releases, GGUF direkt von Hugging Face, Kontext 16 384, Tool-Fähigkeit per `/api/show` verifiziert) und Ollama auf dem eigenen PC. GitHub Models war vorgesehen, wurde aber von GitHub am 30.07.2026 eingestellt (durch CI bestätigt) und ist blockiert. Router wählt pro Aufgabe nach Pflichtfähigkeiten (Tool Calling, Kontext, Vision), Kostenklasse (FREE_ONLY), Verfügbarkeit (429/Reset), verbleibendem Kontingent und Modusgewicht (Think Harder bevorzugt höhere Qualitätsstufe). Ersatz nur mit gleichen Pflichtfähigkeiten.
 
 ## 7. Model Hub – klare Trennung
 
@@ -112,8 +112,20 @@ Provider-Adapter: OpenAI-kompatibel (OpenRouter, Groq, Mistral, Together, Huggin
 | Quelle | Intervall |
 |---|---|
 | Worker-Metriken (CPU/RAM/Disk) | lokal alle 15 s gemessen, alle 60 s geschrieben |
-| Lease/Heartbeat | 60 s, Lease-Dauer 5 min |
+| Lease/Heartbeat | 60 s, Lease-Dauer 5 min (Vergabe per Firestore-Transaktion; Lesen in Transaktionen über `documents:batchGet`) |
 | Rate-Limit-Header | bei jedem Aufruf (kostenlos, keine Zusatzanfrage) |
 | Provider-Statusendpunkte (z. B. OpenRouter `/key`) | höchstens alle 10 min, nur bei aktiver Nutzung |
 | Prognose | clientseitig beim Rendern aus Verbrauchsbuch |
 | UI | Firestore-Listener nur für sichtbare Aufträge |
+
+## 10. Teststrategie
+
+| Ebene | Inhalt | Wo |
+|---|---|---|
+| Unit | Kostenpolitik, Resource Manager (Schwellen, 429-Sperre, Live-Header, Reservierungen), Prognose, Router, Task-Engine, Ereignisgruppen, Modi, Sandbox, Archive, Firestore-Kodierung | `tests/unit` |
+| Integration | echter Runner-Prozess: SIGKILL-Recovery auf frischem Klon, Freigaben, Zero-Cost-Blockade, 429-Modellwechsel; jedes Werkzeug einzeln | `tests/integration` |
+| Emulator | Firestore-Regeln, Runner über Firestore-REST als Nutzer inkl. Lease-Konkurrenz und Recovery | `tests/emulator` |
+| Browser-E2E | iPhone-Viewport: Registrierung, Setup-Assistent, Provider, Agentenauftrag, Abbruch, Recovery, Arbeitsbereich | `tests/e2e` |
+| Online (CI) | CORS-Matrix, echte Kataloge, Blender-Rendering, Ollama-Inferenz, echter Agentenlauf mit Open-Weights-Modell | `tests/online` |
+
+Als Test-Doppelgänger werden nur das Sprachmodell (deterministischer OpenAI-kompatibler Server) und in der Browser-E2E die GitHub-REST-API eingesetzt; beide sind im Code als solche gekennzeichnet.

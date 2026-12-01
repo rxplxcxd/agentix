@@ -1,42 +1,44 @@
 # TASKS
 
-Status: `[x]` erledigt und getestet · `[~]` in Arbeit · `[ ]` offen · `[!]` blockiert (Grund angegeben)
+Status: `[x]` erledigt und getestet · `[~]` umgesetzt, nur teilweise testbar · `[ ]` offen · `[!]` blockiert
 
-## Phase 1 – Audit
-- [x] Repository vollständig analysiert → PROJECT_STATUS.md §1
-
-## Phase 2 – Cloud-Architektur
-- [x] Free-Tier-Recherche → COST_MATRIX.md
-- [x] Zielarchitektur → ARCHITECTURE.md, Entscheidungen → DECISIONS.md
+## Phase 1–2 – Audit und Architektur
+- [x] Repository-Audit (PROJECT_STATUS.md §1), Free-Tier-Recherche (COST_MATRIX.md), Zielarchitektur, Entscheidungen
 
 ## Phase 3 – Agenten-Engine
-- [ ] Datenmodell (Runs, Tasks, Events, Checkpoints, Journal, Agents, Artifacts, Workers, Usage)
-- [ ] Orchestrator mit Tool-Loop, Planung, Subtasks, Validierung
-- [ ] Lease/Heartbeat, Checkpoints (versioniert, atomar), Recovery, Idempotenz-Journal
-- [ ] Self-Chaining und kontrolliertes Pausieren vor Limits
-- [ ] Subagents (eigenständige Instanzen, parallel, Datei-Locks)
+- [x] Datenmodell (Runs, Tasks, Events, Checkpoints, Journal, Agents, Artifacts, Workers, Usage)
+- [x] Orchestrator mit Planung, Abhängigkeiten, Validierung, Nachfassen bei offenen Aufgaben
+- [x] Lease/Heartbeat (Transaktion, Konkurrenztest), versionierte Checkpoints mit Integritätsprüfung, Recovery, Idempotenz-Journal
+- [x] Self-Chaining und kontrolliertes Pausieren vor Limits (Tages-/Kettenbudget)
+- [x] Subagents als eigenständige Instanzen, parallel, mit Datei-Locks
+- [~] Self-Chaining per `workflow_dispatch` – Logik implementiert; ein echter Kettenlauf über 6 h wurde nicht ausgeführt
 
 ## Phase 4 – Model Hub & Ressourcen
-- [ ] Provider-Registry + Adapter (OpenAI-kompatibel, Gemini, GitHub Models, Ollama)
-- [ ] Kostenpolitik ZERO_COST/FREE_ONLY, Resource Gate, Schwellen, Reservierungen, Prognose
-- [ ] Router mit Fähigkeitsprüfung
-- [ ] Katalog: Hugging Face, OpenRouter, GitHub Models, Provider-`/models`
+- [x] Provider-Registry mit Quellen, Prüfdatum, gemessener CORS-Fähigkeit; GitHub Models als eingestellt blockiert
+- [x] Kostenpolitik, Resource Gate, Schwellen, Reservierungen, Prognose, 429-Sperre, Live-Header
+- [x] Router mit Fähigkeitsprüfung und automatischem kostenlosen Ersatz
+- [x] Kataloge OpenRouter/Hugging Face (CI mit echten Daten), Provider-Listen
+- [x] Ollama im Runner (Installation, GGUF-Download, Inferenz – CI)
+- [~] Gemini/Groq/Mistral/OpenRouter-Inferenz: Adapter implementiert, echte Aufrufe brauchen deinen Schlüssel (Test über den Setup-Assistenten)
 
 ## Phase 5 – Tools
-- [ ] File Manager, Archive Manager, Download Manager
-- [ ] Python/Node Runner, Shell (argv, ohne Shell-Interpretation)
-- [ ] GitHub/Git Manager
-- [ ] Browser Automation (Playwright), Web-Recherche
-- [ ] Blender Runner, Unreal Runner (ehrliche Fähigkeitsgrenzen)
+- [x] File, Archive, Download, Python, Node, Befehle, Git (lokal getestet)
+- [x] Browser-Automation, Web-Vorschau Desktop/iPhone (Playwright, lokal getestet)
+- [x] Websuche Wikipedia, fetch_url (CI)
+- [x] Blender: Szene per Skript + Cycles-Rendering (CI)
+- [~] Unreal: Analyse, C++-Gerüst, INI getestet; Build/Test nur mit installierter Engine (nicht testbar ohne Engine)
+- [~] GitHub-Push/PR/Issue: Logik + Idempotenz implementiert; gegen echtes GitHub erst im Betrieb (Push gegen lokales Remote getestet)
+- [ ] Godot/Unity/C#/PDF/Datenbank-Runner (geplant, in der UI als „geplant“ gekennzeichnet)
 
-## Phase 6/7 – UI/UX & Live-Agent
-- [ ] Designsystem, Navigation (iOS first), Chat mit Streaming
-- [ ] Live-Timeline mit aufklappbaren Gruppen, Tool-Details, Datei-Aktivität + Diff
-- [ ] Aufgabenbaum, Subagent-Dashboard, Ergebnisgalerie, Checkpoints, Ressourcen-Panel im Chat
-- [ ] Model Hub, Ressourcen-Dashboard, Automatisierungen, Einstellungen, Setup-Assistent
+## Phase 6–7 – UI/UX und Live-Agent
+- [x] Designsystem, Navigation (Desktop-Sidebar, iPhone-Drawer), Chat mit Streaming, Scrollverhalten
+- [x] Live-Timeline, aufklappbare Gruppen, Datei-Aktivität + Diff, Aufgabenbaum, Subagent-Dashboard, Ergebnisgalerie, Checkpoints, Ressourcen-Panel im Chat
+- [x] Model Hub, Ressourcen-Dashboard, Automatisierungen, Einstellungen, Setup-Assistent
+- [~] Visuelle Prüfung auf echtem iPhone/WebKit: getestet mit Chromium im iPhone-15-Pro-Profil; Safari/WebKit nicht verfügbar in der Testumgebung
 
 ## Phase 8 – Tests
-- [ ] Unit, Integration (Firestore-Emulator), Recovery (Kill-Test), Tools, Rules, E2E (iPhone-Viewport)
+- [x] Unit, Integration, Emulator, Browser-E2E, Online-CI (siehe PROJECT_STATUS.md §3)
 
 ## Phase 9 – Deployment
-- [ ] CI-Workflow, Worker-Workflow-Vorlage, Pages-Workflow, Dokumentation
+- [x] CI-Workflow, Pages-Workflow, Worker-Workflow-Vorlage, Dokumentation
+- [ ] Manuelle Schritte des Nutzers (SETUP.md): Firestore-Regeln veröffentlichen, Anmeldearten aktivieren, Token/Repository/Provider einrichten

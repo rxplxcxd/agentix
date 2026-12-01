@@ -1,45 +1,37 @@
-# Freiraum · Agent Workspace
+# Agentix
 
-Eine lokale-first Progressive Web App als Fundament für einen persönlichen KI-Arbeitsplatz. Die Oberfläche kann kostenlos über GitHub Pages veröffentlicht werden. Browser-Daten bleiben ohne Firebase lokal auf diesem Gerät. Optional sichern Firebase Authentication und Cloud Firestore die Daten benutzergetrennt über die jeweilige Google-Anmeldung.
+Eine KI-Agentenplattform als Web-App (PWA, iPhone-first): Chat wie bei Claude, dazu **Cloud-Agenten**, die Aufträge planen, mit echten Werkzeugen arbeiten, Checkpoints sichern und nach Unterbrechungen fortsetzen – **ohne dauerhaft laufenden PC und ohne laufende Kosten**.
 
-## Was heute funktioniert
+**App:** <https://rxplxcxd.github.io/agentix/> · **Einrichtung:** [SETUP.md](SETUP.md) · **Stand:** [PROJECT_STATUS.md](PROJECT_STATUS.md)
 
-- Chats und Projekte im Browser anlegen und lokal dauerhaft speichern.
-- Aufgaben mit Status, Aktivitätsjournal und Checkpoints verwalten.
-- Provider-Schlüssel über den lokalen PC-Dienst verschlüsselt speichern; integriert sind Google AI Studio/Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Kimi/Moonshot, Together AI, Cerebras und Hugging Face Inference Providers sowie eigene OpenAI-kompatible HTTPS-Endpunkte.
-- Provider-Modelle über deren echte Modellendpunkte synchronisieren und im Chat auswählen; OpenRouter wird bei FREE_ONLY auf `:free`-Modelle und `openrouter/free` begrenzt.
-- Hugging Face Hub durchsuchen sowie auf dem PC installierte Ollama-Modelle verwalten, aus der Ollama Library laden, testen, verwenden, stoppen und löschen.
-- Anfragen und gemeldete Tokens pro Provider/Modell auf dem lokalen PC zählen; Limitantworten pausieren ein Modell. Das tatsächliche Restkontingent wird als unbekannt angezeigt.
-- Agentenwerkzeuge für Projekt- und Aufgabenverwaltung nutzen. Schreibende Aktionen brauchen eine Freigabe.
-- Workspace als JSON exportieren oder importieren.
-- Optional mit Google anmelden und den Workspace in Firestore synchronisieren.
-- Die PWA installieren und die Oberfläche offline öffnen.
-- Playfair Display als lokal eingebundene Schrift mit Regular-, Italic-, Bold- und Black-Schnitten nutzen; die Schriftdateien werden mit der PWA ausgeliefert.
+## Was Agentix kann
 
-Die Schrift ist unter der SIL Open Font License lizenziert; die Lizenz liegt bei den Dateien in `public/fonts/OFL.txt`.
+- **Chat** mit echtem Streaming über kostenlose Modelle (OpenRouter `:free`, Gemini Free-Tier, Groq, Mistral …) direkt aus dem Browser.
+- **Agentenaufträge in der Cloud**: Ein Worker in GitHub Actions plant (Aufgabenbaum mit Abhängigkeiten und Validierung), nutzt Werkzeuge, startet eigenständige **Subagents**, sichert **versionierte Checkpoints** (Firestore + Git) und setzt nach Sitzungsende oder Absturz auf einem neuen Worker fort.
+- **Live Activity Timeline**: jede Aktion aus echten Ereignissen, aufklappbare Gruppen („2 Dateien gelesen, 1 Befehl ausgeführt“), Datei-Aktivität mit **Diff**, Ergebnisgalerie (Screenshots, Renderings, Dokumente), Checkpoints, Ressourcen.
+- **Werkzeuge**: Dateien, Archive (ZIP/TAR/GZ, Zip-Slip-Schutz), Downloads mit SHA-256, Python/Node/Befehle (ohne Shell, isolierter Benutzer), Git/GitHub (Commits, Push auf `agentix/*`, Pull Requests mit Freigabe), Websuche/Webseiten, Browser-Automation und Web-Vorschau (Playwright, Desktop + iPhone), Blender (headless, Cycles CPU), Unreal (Projektanalyse, C++-Klassen, Konfiguration; Build nur mit installierter Engine), FFmpeg.
+- **Model Hub**: OpenRouter-Katalog mit Preisen, Open-Weights (Hugging Face GGUF) mit echten Dateigrößen und Hardwareprüfung, Provider-Modelllisten; Hinzufügen, Testen, Aktivieren, Vergleichen, Entfernen. Open-Weights laufen per **Ollama im Cloud-Runner** (ohne Schlüssel, langsam, unbegrenzt).
+- **Intelligent Resource Manager**: Pflicht-Gate vor jedem Modellaufruf – Zero-Cost-Politik, Kontingente, Schwellen 80/90/95/98 %, Reservierungen paralleler Agenten, Prognosen mit Unsicherheitsbereich, Live-Rate-Limit-Header. Datenqualität stets gekennzeichnet (`vom Anbieter bestätigt`, `direkt gemessen`, `geschätzt`, `UNKNOWN`, `veraltet`).
+- **Zero-Cost-Modus** (Standard): `ZERO_COST_MODE=TRUE`, `COST_POLICY=FREE_ONLY`, keine kostenpflichtigen Ersatzmodelle.
+- **Einrichtung komplett im Browser**: Setup-Assistent installiert Runner und Workflow per GitHub-API und setzt verschlüsselte Secrets.
 
-## Grenzen der ersten Ausbaustufe
+## Architektur in einem Satz
 
-GitHub Pages stellt nur die statische Oberfläche bereit. Es gibt keinen Always-on-Worker und keinen Zugriff auf lokale Terminal-, Python-, Blender- oder Unreal-Installationen. Agentenläufe laufen im geöffneten Browser. Ein unterbrochener Lauf wird als pausiert gespeichert und muss nach dem erneuten Öffnen manuell fortgesetzt werden. Auf Windows startet `start-freiraum.bat` den PC-Dienst im Hintergrund; der PC muss eingeschaltet bleiben.
+GitHub Pages (UI) → Firebase Auth + Firestore (Aufträge, Ereignisse, Checkpoints, Verbrauch) ← kurzlebige Worker in GitHub Actions (Runner-Bundle im Projekt-Repository), die per Lease übernehmen, arbeiten, sichern und sich verketten. Details: [ARCHITECTURE.md](ARCHITECTURE.md), Kosten/Limits: [COST_MATRIX.md](COST_MATRIX.md), Entscheidungen: [DECISIONS.md](DECISIONS.md).
 
-Die App kann keine providerweiten Restkontingente oder genauen Cloud-Kosten abrufen. Gemini-Fallback ist nur mit einem aktivierten, bestätigten FREE_ONLY-Zugang möglich; bei erkanntem HTTP-429-Limit wird er pausiert. Die App schaltet nie automatisch auf einen kostenpflichtigen Provider um. Das kostenlose Kontingent ist weder unbegrenzt noch dauerhaft garantiert. Siehe [LIMITATIONS.md](LIMITATIONS.md).
+## Entwicklung
 
-## Lokal starten
+```bash
+npm ci
+npm run dev            # Web-App
+npm run build          # Runner-Bundle + Typprüfung + PWA
+npm test               # Unit + Integration (inkl. Recovery mit SIGKILL)
+npm run test:emulator  # Firestore-Regeln + Runner gegen den Firebase-Emulator (Java 21)
+npm run test:e2e       # Browser-E2E (iPhone-Viewport) gegen laufende Emulatoren
+```
 
-Unter Windows zuerst [START_HERE.md](START_HERE.md) lesen und `start-freiraum.bat` doppelklicken. `index.html` nicht direkt öffnen. Modellschlüssel werden über **KI einrichten** direkt in den lokalen PC-Dienst eingegeben, niemals an ChatGPT oder in das Repository gesendet. Die ausführliche Anleitung steht in [START_HERE.md](START_HERE.md).
+Online-Prüfungen mit echten Anbietern (Blender, Ollama, Kataloge, CORS, echter Agentenlauf) laufen in der CI: [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
-## Deployment
+Weitere Dokumente: [PROVIDERS.md](PROVIDERS.md) · [SECURITY.md](SECURITY.md) · [LIMITATIONS.md](LIMITATIONS.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [TASKS.md](TASKS.md) · [CHANGELOG.md](CHANGELOG.md)
 
-Die vollständige Anleitung steht in [DEPLOYMENT.md](DEPLOYMENT.md). Für die kostenfreie GitHub-Pages-Variante braucht es ein öffentliches GitHub-Repository, GitHub Actions und optional ein Firebase-Projekt im Spark-Tarif. GitHub Pages Free ist für öffentliche Repositories verfügbar; GitHub führt Nutzungsgrenzen auf und weist darauf hin, dass Pages kein Hosting für SaaS-Angebote ist.
-
-## Architektur und Einrichtung
-
-- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) (Implementiert, tatsächlich geprüft, offen und manuell einzurichten)
-- [REQUIREMENTS.md](REQUIREMENTS.md) (Zugänge, Kostenentscheidung und benötigte lokale/cloudseitige Komponenten)
-- [PROVIDERS.md](PROVIDERS.md) (tatsächliche Provider- und Laufzeitunterstützung)
-- [ARCHITECTURE.md](ARCHITECTURE.md)
-- [SETUP.md](SETUP.md)
-- [API_KEYS.md](API_KEYS.md)
-- [SECURITY.md](SECURITY.md)
-- [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
-- [LIMITATIONS.md](LIMITATIONS.md)
+Playfair Display: SIL Open Font License ([public/fonts/OFL.txt](public/fonts/OFL.txt)).

@@ -18,3 +18,8 @@
 | D14 | Unreal: nur Datei-/Konfig-/C++-Arbeit auf Cloud-Runnern; Build/Test nur auf self-hosted Runner mit `UE_ROOT` | Engine-Größe und GPU-Bedarf; ehrliche Fähigkeitsanzeige | – |
 | D15 | Blender: offizielles Linux-Release wird im Runner bei Bedarf geladen und gecacht; Rendern mit Cycles CPU, headless | keine GPU, EEVEE braucht GPU | apt-Paket (veraltet) |
 | D16 | Wort-für-Wort-Reveal-Animation entfernt; stattdessen **echtes Streaming** (SSE) bei direkten Chats | keine simulierte Aktivität | – |
+| D17 | **GitHub Models nicht mehr verwenden** (Dienst am 30.07.2026 eingestellt; durch CI bestätigt) | Ursprünglich als schlüsselloses Gratismodell im Worker geplant | – |
+| D18 | **Ollama im Runner als schlüssellose Basis** (Binary aus GitHub-Releases, GGUF direkt von Hugging Face, Cache per actions/cache, Kontext 16 384, Tool-Fähigkeit per `/api/show` verifiziert) | Garantiert lauffähige, unbegrenzte (aber langsame) Inferenz ohne Konto | gehostete Anbieter mit Kontingent |
+| D19 | Transaktionale Lesezugriffe über `documents:batchGet` | `GET ?transaction=` blockierte im Test dauerhaft; batchGet ist der dokumentierte Weg | – |
+| D20 | Typografie: Playfair Display (Überschriften, Markenzeichen), New York/ui-serif für Antworttexte, SF/System-Schrift für Bedienelemente | Lesbarkeit langer Antworten auf dem iPhone bei erhaltener Markenidentität | Playfair für Fließtext (schlecht lesbar) |
+| D21 | Lokaler Windows-Dienst (`worker/server.mjs`) ersetzt durch denselben Runner im lokalen Modus | eine Implementierung statt zwei; gleiche Queue, Checkpoints und Werkzeuge | beide pflegen |
