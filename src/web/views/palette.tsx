@@ -21,7 +21,8 @@ export function CommandPalette({ open, onClose, onVault }: { open: boolean; onCl
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (open) { setQuery(''); setActive(0); setTimeout(() => input.current?.focus(), 30); } }, [open]);
+  // Die Palette wird bei jedem Öffnen neu erzeugt – kein Zurücksetzen, damit schnelle Eingaben nicht verloren gehen.
+  useEffect(() => { if (open && document.activeElement !== input.current) input.current?.focus(); }, [open]);
   useEffect(() => { if (!open) return; const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [open, onClose]);
   const go = (fn: () => void) => () => { fn(); onClose(); };
   const items = useMemo<Item[]>(() => {
