@@ -15,16 +15,20 @@ export function estimateTiers(modelId: string): { qualityTier: 1 | 2 | 3 | 4 | 5
   return { qualityTier: 3, speedTier: 3 };
 }
 
-export function modelRecordFromListing(providerId: string, templateId: string, listing: { id: string; label: string; contextWindow: number | null; pricing: { inputPerMTok: number | null; outputPerMTok: number | null } | null; capabilities: string[]; rateLimitTier?: string | null }, source: ModelRecord['source']): ModelRecord {
+export function modelRecordFromListing(providerId: string, templateId: string, listing: { id: string; label: string; contextWindow: number | null; pricing: { inputPerMTok: number | null; outputPerMTok: number | null } | null; capabilities: string[]; rateLimitTier?: string | null; heuristicCaps?: string[] }, source: ModelRecord['source']): ModelRecord {
   const template = providerTemplate(templateId);
   const tiers = estimateTiers(listing.id);
-  const capabilities = [...new Set(['chat', ...listing.capabilities.filter((cap): cap is ModelCapability => ['chat', 'tools', 'vision', 'reasoning', 'json', 'long-context', 'code', 'streaming'].includes(cap))])] as ModelCapability[];
+  const known: ModelCapability[] = ['chat', 'tools', 'vision', 'reasoning', 'json', 'long-context', 'code', 'streaming', 'image-generation', 'image-editing', 'audio-input', 'audio-output', 'video-input', 'embeddings', 'web-search'];
+  const capabilities = [...new Set(listing.capabilities.filter((cap): cap is ModelCapability => (known as string[]).includes(cap)))] as ModelCapability[];
+  if (!capabilities.length) capabilities.push('chat');
   if ((listing.contextWindow ?? 0) >= 100_000 && !capabilities.includes('long-context')) capabilities.push('long-context');
+  const capEvidence: NonNullable<ModelRecord['capEvidence']> = {};
+  for (const cap of capabilities) capEvidence[cap] = { state: 'yes', source: listing.heuristicCaps?.includes(cap) ? 'heuristic' : 'declared' };
   return {
     id: modelKey(providerId, listing.id), providerId, modelId: listing.id, label: listing.label || listing.id, source,
     capabilities, contextWindow: listing.contextWindow, maxOutputTokens: null, license: null, sizeBytes: null, quantization: null,
     costClass: modelCostClass(templateId, listing.id, listing.pricing), pricing: { inputPerMTok: listing.pricing?.inputPerMTok ?? null, outputPerMTok: listing.pricing?.outputPerMTok ?? null, source: listing.pricing ? 'Anbieter-Modellliste' : null },
     rateLimitTier: listing.rateLimitTier ?? null, ...tiers, runtimes: [template?.local ? (templateId === 'ollama-runner' ? 'runner-ollama' : 'local-ollama') : 'hosted'],
-    status: { catalog: true, downloaded: template?.local ? 'no' : 'not-required', registered: true, inferenceReady: null }, enabled: true, updatedAt: nowIso(),
+    status: { catalog: true, downloaded: template?.local ? 'no' : 'not-required', registered: true, inferenceReady: null }, enabled: true, updatedAt: nowIso(), capEvidence,
   };
 }

@@ -3,7 +3,7 @@ import { createRun, workBranchFor } from '../../core/runs';
 import type { AgentEvent, AgentInstance, Artifact, ChatMessage, Checkpoint, HandoffRecord, ModeId, ModelPolicy, Run, TaskNode } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, projects, providers, runs, saveSettings, secrets, toast } from '../state';
-import { GitHub, RUNNER_PATH, WORKFLOW_FILE } from './github';
+import { GitHub, RUNNER_PATH, WORKFLOW_FILE, workerWorkflow } from './github';
 
 export function githubClient() {
   const token = secrets.value?.GITHUB_PAT;
@@ -83,12 +83,27 @@ export async function ensureWorkerSecrets(force = false): Promise<string[]> {
   for (const provider of providers.value) if (provider.enabled && provider.secretName && provider.secretName !== 'GITHUB_TOKEN' && vault[provider.secretName]) wanted.add(provider.secretName);
   for (const name of ['TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL']) if (vault[name]) wanted.add(name);
   for (const name of Object.keys(vault)) if (/^AGENTIX_SECRET_INT_/.test(name)) wanted.add(name);
-  if (!wanted.size) return [];
-  const present = new Set((await client.listSecrets(setup.owner, setup.repo)).secrets.map((item) => item.name));
+  const present = wanted.size ? new Set((await client.listSecrets(setup.owner, setup.repo)).secrets.map((item) => item.name)) : new Set<string>();
   const missing = [...wanted].filter((name) => !present.has(name));
   for (const name of missing) await client.setSecret(setup.owner, setup.repo, name, vault[name]);
-  if (missing.length) await saveSettings({ github: { ...setup, secrets: [...new Set([...(setup.secrets ?? []), ...missing])] } });
+  const names = [...new Set([...(setup.secrets ?? []), ...missing])];
+  if (missing.length) await saveSettings({ github: { ...setup, secrets: names } });
+  await ensureWorkflowCurrent(client, names);
   return missing;
+}
+
+/**
+ * Der Workflow nennt jedes benötigte Secret einzeln (keine pauschale Weitergabe aller Repository-Secrets).
+ * Ändert sich die Liste oder das Workflow-Format, wird die Datei neu geschrieben.
+ */
+async function ensureWorkflowCurrent(client: GitHub, names: string[]) {
+  const setup = effectiveSettings.value.github;
+  if (!setup?.installedAt) return;
+  const text = workerWorkflow({ providerSecrets: names, cron: setup.cron, sandbox: setup.sandbox });
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (hash === setup.workflowHash) return;
+  await client.putFile(setup.owner, setup.repo, `.github/workflows/${WORKFLOW_FILE}`, text, 'agentix: Worker-Workflow aktualisieren (nur benötigte Secrets)', setup.defaultBranch);
+  await saveSettings({ github: { ...effectiveSettings.value.github!, workflowHash: hash } });
 }
 
 /**

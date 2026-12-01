@@ -38,6 +38,12 @@ export interface ProviderTemplate {
   /** Im Runner ohne Zusatzschlüssel nutzbar (z. B. GitHub Models mit GITHUB_TOKEN). */
   runnerBuiltin: boolean;
   local: boolean;
+  /** Platzhalter {account} in der Basis-URL (z. B. Cloudflare-Account-ID). */
+  accountParam?: { label: string; placeholder: string; pattern: string; help: string } | null;
+  /** Stand der Angaben: offiziell bestätigt, nur Drittquellen, unbekannt. */
+  evidence?: 'official' | 'third-party' | 'conflicting' | 'unknown';
+  /** Tageslimit gilt für das ganze Konto (alle kostenlosen Modelle), nicht je Modell. */
+  accountWideDailyLimit?: boolean;
   /** Dienst eingestellt – wird nie aufgerufen und nur zur Erklärung angezeigt. */
   retired?: { at: string; source: string } | null;
 }
@@ -71,7 +77,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     sources: [{ label: 'OpenRouter Help Center – Free usage limits', url: 'https://openrouter.zendesk.com/hc/en-us/articles/39501163636379' }],
     dailyResetTimeZone: null, browserCors: true, runnerSecret: 'OPENROUTER_API_KEY', modelsEndpoint: true, statusEndpoint: 'openrouter-key',
     suggestedModels: ['openrouter/free'], notes: ['Kostenpflichtige Modell-IDs werden in FREE_ONLY immer blockiert.'],
-    runnerBuiltin: false, local: false,
+    runnerBuiltin: false, local: false, accountWideDailyLimit: true,
   },
   {
     id: 'gemini', label: 'Google AI Studio · Gemini', kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
@@ -81,7 +87,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Free-Tier ohne Abrechnung. Limits sind projektabhängig und nur in AI Studio sichtbar. Im Free-Tier können Inhalte zur Produktverbesserung genutzt werden.',
     limits: [], limitsVerifiedAt: VERIFIED,
     sources: [{ label: 'Gemini API – Rate limits', url: 'https://ai.google.dev/gemini-api/docs/rate-limits' }],
-    dailyResetTimeZone: null, browserCors: true, runnerSecret: 'GEMINI_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: 'America/Los_Angeles', browserCors: true, runnerSecret: 'GEMINI_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
     notes: ['Nur kostenlos, solange im Google-Cloud-Projekt des Schlüssels keine Abrechnung aktiviert ist.'],
     runnerBuiltin: false, local: false,
@@ -95,7 +101,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     limits: [], limitsVerifiedAt: VERIFIED,
     sources: [{ label: 'Groq – Rate limits', url: 'https://console.groq.com/docs/rate-limits' }],
     dailyResetTimeZone: null, browserCors: true, runnerSecret: 'GROQ_API_KEY', modelsEndpoint: true, statusEndpoint: null,
-    suggestedModels: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'], notes: ['Mit hinterlegter Zahlungsmethode wechselt das Konto in den kostenpflichtigen Developer-Tarif.'],
+    suggestedModels: ['openai/gpt-oss-120b', 'qwen/qwen3.6-27b', 'openai/gpt-oss-20b'], notes: ['Mit hinterlegter Zahlungsmethode wechselt das Konto in den kostenpflichtigen Developer-Tarif.', 'llama-3.3-70b-versatile wurde laut Groq am 16.08.2026 abgeschaltet.'],
     runnerBuiltin: false, local: false,
   },
   {
@@ -103,7 +109,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     keyRequired: true, keyLabel: 'Mistral API-Key', keyUrl: 'https://console.mistral.ai/api-keys', signupUrl: 'https://console.mistral.ai/',
     docsUrl: 'https://docs.mistral.ai/deployment/laplateforme/tier/',
     defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
-    freeTierSummary: 'Kostenloser „Experiment“-Plan mit Telefonverifizierung; Limits im Konto sichtbar.',
+    freeTierSummary: 'Kostenloser „Experiment“-Plan zum Testen (laut Mistral ohne Karte). Eine Abrechnungsseite nennt HTTP 402 ohne Guthaben – widersprüchlich; Agentix sperrt den Anbieter automatisch, falls 402 kommt.',
     limits: [], limitsVerifiedAt: null, sources: [{ label: 'Mistral – Tiers', url: 'https://docs.mistral.ai/deployment/laplateforme/tier/' }],
     dailyResetTimeZone: null, browserCors: true, runnerSecret: 'MISTRAL_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['mistral-small-latest'], notes: ['Limits nicht offiziell verifiziert → UNKNOWN.'], runnerBuiltin: false, local: false,
@@ -144,6 +150,69 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     limits: [], limitsVerifiedAt: null, sources: [], dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: '', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: [], notes: ['Nur verfügbar, wenn der optionale lokale Worker läuft.'], runnerBuiltin: false, local: true,
   },
+  {
+    id: 'nvidia', label: 'NVIDIA NIM (build.nvidia.com)', kind: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1',
+    keyRequired: true, keyLabel: 'NVIDIA API-Key (nvapi-…)', keyUrl: 'https://build.nvidia.com/settings/api-keys', signupUrl: 'https://build.nvidia.com/',
+    docsUrl: 'https://docs.api.nvidia.com/nim/docs/api-quickstart', defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
+    freeTierSummary: 'Kostenloser Zugang zum Ausprobieren (Prototyping) ohne Karte, mit NVIDIA-Developer-Konto und Telefonverifizierung. Rate-Limit laut Drittquellen ≈ 40 Anfragen/Minute; das eigene Limit steht im Konto.',
+    limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'third-party',
+    sources: [{ label: 'NVIDIA NIM API Quickstart', url: 'https://docs.api.nvidia.com/nim/docs/api-quickstart' }, { label: 'Drittquelle: NIM free tier (2026)', url: 'https://mvalentsev.github.io/awesome-free-ai-coding/providers/nvidia-nim/' }],
+    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'NVIDIA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    suggestedModels: ['openai/gpt-oss-120b', 'qwen/qwen3-coder-480b-a35b-instruct', 'meta/llama-3.3-70b-instruct'],
+    notes: ['Laut NVIDIA für Prototyping gedacht, nicht für Produktivbetrieb.', 'Ausgelastete Modelle können unter dem Limit mit 429 antworten.'], runnerBuiltin: false, local: false,
+  },
+  {
+    id: 'ovhcloud', label: 'OVHcloud AI Endpoints (anonym)', kind: 'openai', baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+    keyRequired: false, keyLabel: '', keyUrl: null, signupUrl: null,
+    docsUrl: 'https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-capabilities', defaultCostClass: 'free-tier', freeRequiresConfirmation: false,
+    freeTierSummary: 'Ohne Konto und ohne Schlüssel nutzbar: 2 Anfragen pro Minute je IP und Modell (offizielle Doku). Langsam, aber ein Rückfall, der nie Geld kostet.',
+    limits: [{ metric: 'requests', window: 'minute', value: 2, scope: 'model', note: 'anonym, je IP und Modell' }], limitsVerifiedAt: '2026-12-01', evidence: 'official',
+    sources: [{ label: 'OVHcloud – AI Endpoints: Capabilities and Limitations', url: 'https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-capabilities' }, { label: 'OVHcloud – Function Calling', url: 'https://help.ovhcloud.com/csm/en-public-cloud-ai-endpoints-function-calling?id=kb_article_view&sysparm_article=KB0071906' }],
+    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: '', modelsEndpoint: true, statusEndpoint: null,
+    suggestedModels: ['gpt-oss-120b', 'Meta-Llama-3_3-70B-Instruct'], notes: ['Kein Tageslimit dokumentiert, nur Minutenlimit.', 'Tool Calling laut OVHcloud-Doku für ausgewählte Modelle.'], runnerBuiltin: true, local: false,
+  },
+  {
+    id: 'zai', label: 'Z.ai (GLM-Flash kostenlos)', kind: 'openai', baseUrl: 'https://api.z.ai/api/paas/v4',
+    keyRequired: true, keyLabel: 'Z.ai API-Key', keyUrl: 'https://z.ai/manage-apikey/apikey-list', signupUrl: 'https://z.ai/',
+    docsUrl: 'https://docs.z.ai/guides/overview/pricing', defaultCostClass: 'paid', freeRequiresConfirmation: true,
+    freeTierSummary: 'Laut offizieller Preisliste sind GLM-4.5-Flash (Text) und GLM-4.6V-Flash (Bildverständnis) kostenlos. Alle anderen GLM-Modelle sind kostenpflichtig und bleiben gesperrt.',
+    limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'official',
+    sources: [{ label: 'Z.ai – Pricing', url: 'https://docs.z.ai/guides/overview/pricing' }],
+    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'ZAI_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    suggestedModels: ['glm-4.5-flash'], notes: ['Rate-Limits nicht veröffentlicht (UNKNOWN).'], runnerBuiltin: false, local: false,
+  },
+  {
+    id: 'cloudflare', label: 'Cloudflare Workers AI', kind: 'openai', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1',
+    keyRequired: true, keyLabel: 'Cloudflare API-Token (Workers AI)', keyUrl: 'https://dash.cloudflare.com/profile/api-tokens', signupUrl: 'https://dash.cloudflare.com/sign-up',
+    docsUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/', defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
+    freeTierSummary: '10 000 Neurons pro Tag kostenlos (offiziell), Rücksetzung um 00:00 UTC. Darüber hinaus nur mit Workers-Paid-Plan – Agentix nutzt nur das Freikontingent.',
+    limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'official',
+    sources: [{ label: 'Cloudflare – Workers AI pricing', url: 'https://developers.cloudflare.com/workers-ai/platform/pricing/' }, { label: 'Cloudflare – OpenAI compatibility', url: 'https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/' }],
+    dailyResetTimeZone: 'UTC', browserCors: false, runnerSecret: 'CLOUDFLARE_API_TOKEN', modelsEndpoint: false, statusEndpoint: null,
+    suggestedModels: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/openai/gpt-oss-120b'],
+    notes: ['Function Calling ist bei Cloudflare als Beta und nur für einzelne Modelle ausgewiesen – Tool Calling wird je Modell getestet.'], runnerBuiltin: false, local: false,
+    accountParam: { label: 'Cloudflare Account-ID', placeholder: '32 Zeichen, im Dashboard rechts', pattern: '^[a-f0-9]{32}$', help: 'Dashboard → Workers & Pages → rechte Spalte „Account ID“.' },
+  },
+  {
+    id: 'sambanova', label: 'SambaNova Cloud', kind: 'openai', baseUrl: 'https://api.sambanova.ai/v1',
+    keyRequired: true, keyLabel: 'SambaNova API-Key', keyUrl: 'https://cloud.sambanova.ai/apis', signupUrl: 'https://cloud.sambanova.ai/',
+    docsUrl: 'https://docs.sambanova.ai/cloud/docs/get-started/rate-limits', defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
+    freeTierSummary: 'Free-Tier ohne Zahlungsmethode laut Drittquellen (je Modell ≈ 20 Anfragen/Minute, 20/Tag, 200 000 Tokens/Tag); die Anmeldeseite verlangt teils Guthaben – widersprüchlich, daher nur nach deiner Bestätigung.',
+    limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'conflicting',
+    sources: [{ label: 'SambaNova – Rate limits', url: 'https://docs.sambanova.ai/cloud/docs/get-started/rate-limits' }, { label: 'Drittquelle: SambaNova free tier', url: 'https://pricepertoken.com/endpoints/sambanova/free' }],
+    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'SAMBANOVA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    suggestedModels: ['gpt-oss-120b', 'Meta-Llama-3.3-70B-Instruct', 'DeepSeek-V3.1'], notes: ['Status widersprüchlich – Kostenklasse erst nach erfolgreichem Test und Bestätigung.'], runnerBuiltin: false, local: false,
+  },
+  {
+    id: 'cohere', label: 'Cohere (Trial-Schlüssel)', kind: 'openai', baseUrl: 'https://api.cohere.ai/compatibility/v1',
+    keyRequired: true, keyLabel: 'Cohere Trial-Key', keyUrl: 'https://dashboard.cohere.com/api-keys', signupUrl: 'https://dashboard.cohere.com/',
+    docsUrl: 'https://docs.cohere.com/docs/rate-limits', defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
+    freeTierSummary: 'Trial-Schlüssel kostenlos ohne Karte, laut Cohere nur für Tests und nicht-kommerzielle Nutzung; Monatskontingent laut Drittquellen ≈ 1 000 Aufrufe.',
+    limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'third-party',
+    sources: [{ label: 'Cohere – Rate limits', url: 'https://docs.cohere.com/docs/rate-limits' }, { label: 'Cohere – OpenAI compatibility', url: 'https://docs.cohere.com/docs/compatibility-api' }],
+    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'COHERE_API_KEY', modelsEndpoint: false, statusEndpoint: null,
+    suggestedModels: ['command-a-03-2025', 'command-r-plus-08-2024'], notes: ['Nicht-kommerzielle Nutzung – bitte Nutzungsbedingungen beachten.'], runnerBuiltin: false, local: false,
+  },
   ...(['openai', 'deepseek', 'kimi', 'together', 'cerebras'] as const).map((id): ProviderTemplate => ({
     id,
     label: ({ openai: 'OpenAI', deepseek: 'DeepSeek', kimi: 'Kimi / Moonshot', together: 'Together AI', cerebras: 'Cerebras' })[id],
@@ -152,7 +221,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     keyRequired: true, keyLabel: 'API-Key', keyUrl: null, signupUrl: null,
     docsUrl: ({ openai: 'https://platform.openai.com/docs/pricing', deepseek: 'https://api-docs.deepseek.com/quick_start/pricing', kimi: 'https://platform.moonshot.ai/docs/pricing', together: 'https://www.together.ai/pricing', cerebras: 'https://inference-docs.cerebras.ai/support/rate-limits' })[id],
     defaultCostClass: 'paid', freeRequiresConfirmation: false,
-    freeTierSummary: id === 'cerebras' ? 'Free-Tier laut mehreren Quellen 2026 beendet; Starter-Guthaben erfordert Karte.' : 'Kostenpflichtige Abrechnung pro Token.',
+    freeTierSummary: id === 'cerebras' ? 'Das kostenlose Angebot (1 Mio. Tokens/Tag ohne Karte) wurde laut mehreren Quellen im Juli 2026 durch eine Testphase mit 5 $ Guthaben ersetzt, die eine Zahlungsmethode verlangt – daher gesperrt.' : 'Kostenpflichtige Abrechnung pro Token.',
     limits: [], limitsVerifiedAt: VERIFIED, sources: [], dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: `${id.toUpperCase()}_API_KEY`,
     modelsEndpoint: true, statusEndpoint: null, suggestedModels: [], notes: ['Im Zero-Cost-Modus vollständig blockiert.'], runnerBuiltin: false, local: false,
   })),
@@ -174,6 +243,7 @@ export function modelCostClass(providerTemplateId: string, model: string, pricin
   const template = providerTemplate(providerTemplateId);
   if (!template || template.retired) return 'unknown';
   if (template.local) return 'local';
+  if (template.id === 'zai') return /-flash$/i.test(model) ? 'free' : 'paid';
   if (template.id === 'openrouter') {
     if (model === 'openrouter/free' || model.endsWith(':free')) return 'free';
     if (pricing && pricing.inputPerMTok === 0 && pricing.outputPerMTok === 0) return 'free';

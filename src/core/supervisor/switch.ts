@@ -39,7 +39,11 @@ export function classifyFailure(error: unknown): ClassifiedFailure | null {
       case 'server': case 'network': case 'timeout': return { trigger: 'provider-outage', detail: error.message, resumeAt };
       case 'unsupported': return { trigger: 'model-error', detail: error.message, resumeAt: null };
       case 'blocked': return { trigger: 'resource-budget', detail: error.message, resumeAt };
-      case 'bad-request': return /context|token|too long|maximum/i.test(error.message) ? { trigger: 'context-window', detail: error.message, resumeAt: null } : null;
+      case 'bad-request':
+        // HTTP 400 nach Inhalt: Kontext → größeres Fenster; Werkzeug-/Schemafehler oder nicht unterstützte Parameter → anderes Modell.
+        if (/context|too long|maximum.*tokens|token limit|prompt is too long/i.test(error.message)) return { trigger: 'context-window', detail: error.message, resumeAt: null };
+        if (/safety|content policy|content_filter|moderation/i.test(error.message)) return null;
+        return { trigger: 'model-error', detail: error.message, resumeAt: null };
     }
   }
   return null;

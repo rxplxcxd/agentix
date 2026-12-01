@@ -182,6 +182,8 @@ export class Supervisor {
     const failure = classifyFailure(error);
     if (!failure) return null;
     loop.excluded.push(model.id);
+    // Keine Endlos-Wechsel: nach vielen fehlgeschlagenen Modellen in Folge sicher pausieren statt weiter zu probieren.
+    if (loop.excluded.length >= 12) throw new Interrupt('resource', `Nach ${loop.excluded.length} fehlgeschlagenen Modellen in Folge pausiert der Auftrag gesichert. Letzter Fehler: ${failure.detail.slice(0, 200)}`, new Date(Date.now() + 30 * 60_000).toISOString());
     return this.serial(() => this.handoff(agent, loop, failure, model));
   }
 
@@ -217,7 +219,7 @@ export class Supervisor {
     const policy = hub.getPolicy();
     const previousProfile = previous ? buildProfile(previous) : null;
     const excluded = new Set(loop.excluded);
-    const candidates = hub.models.filter((model) => model.enabled && ((!excluded.has(model.id) && model.id !== previous?.id) || include.includes(model.id)))
+    const candidates = hub.models.filter((model) => model.enabled && ((!excluded.has(model.id) && model.id !== previous?.id && !hub.health.blocked(model.providerId, model.id)) || include.includes(model.id)))
       .sort((a, b) => Number(b.capabilities.includes('tools')) - Number(a.capabilities.includes('tools')) || b.qualityTier - a.qualityTier).slice(0, 30);
     const results: CompatAssessment[] = [];
     let checked = 0;

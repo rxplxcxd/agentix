@@ -177,7 +177,7 @@ function WorkerStep() {
 }
 
 function ProviderForm({ template, existing }: { template: ProviderTemplate; existing: ProviderConfig | null }) {
-  const [key, setKey] = useState(''); const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? ''); const [label, setLabel] = useState(existing?.label ?? '');
+  const [key, setKey] = useState(''); const [baseUrl, setBaseUrl] = useState(template.accountParam ? (existing?.baseUrl.match(/accounts\/([a-f0-9]{32})/)?.[1] ?? '') : existing?.baseUrl ?? ''); const [label, setLabel] = useState(existing?.label ?? '');
   const [confirmed, setConfirmed] = useState(existing?.freeConfirmed ?? false); const [busy, setBusy] = useState(false); const [result, setResult] = useState<string | null>(null);
   const isCustom = template.id === 'custom';
   const [customId] = useState(() => `custom_${Math.random().toString(36).slice(2, 8)}`);
@@ -187,7 +187,8 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
   const save = async () => {
     setBusy(true); setResult(null);
     try {
-      const url = isCustom ? validateCustomBaseUrl(baseUrl) : '';
+      if (template.accountParam && !new RegExp(template.accountParam.pattern).test(baseUrl.trim())) throw new Error(`${template.accountParam.label} fehlt oder ist ungültig. ${template.accountParam.help}`);
+      const url = isCustom ? validateCustomBaseUrl(baseUrl) : template.accountParam ? template.baseUrl.replace('{account}', baseUrl.trim()) : '';
       if (key.trim() && secretName) await setSecret(secretName, key.trim());
       const now = new Date().toISOString();
       const config: ProviderConfig = { id: providerId, templateId: isCustom ? 'custom' : template.id, label: isCustom ? label || 'Eigener Endpunkt' : template.label, baseUrl: url, enabled: true, freeConfirmed: template.defaultCostClass === 'paid' ? false : confirmed, secretName: template.id === 'github-models' ? 'GITHUB_TOKEN' : secretName, hasBrowserSecret: hasKey || Boolean(key.trim()), lastTest: existing?.lastTest, createdAt: existing?.createdAt ?? now, updatedAt: now };
@@ -226,6 +227,8 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
       {template.limits.length ? <ul class="small">{template.limits.map((limit, index) => <li key={index}>{limit.value.toLocaleString('de-DE')} {({ requests: 'Anfragen', 'input-tokens-per-request': 'Input-Tokens', 'output-tokens-per-request': 'Output-Tokens', tokens: 'Tokens' })[limit.metric]} / {({ minute: 'Minute', day: 'Tag', month: 'Monat', request: 'Anfrage' })[limit.window]}{limit.tier ? ` (Stufe ${limit.tier})` : ''}{limit.note ? ` · ${limit.note}` : ''}</li>)}</ul> : <p class="small muted">Limits: UNKNOWN (nicht öffentlich dokumentiert) – Agentix misst den eigenen Verbrauch und liest Rate-Limit-Header.</p>}
       {template.sources.length ? <p class="small">Quelle: {template.sources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer">{source.label}</a>)} {template.limitsVerifiedAt ? `(Stand ${template.limitsVerifiedAt})` : ''}</p> : null}
       {isCustom ? <><Field label="Name"><input value={label} onInput={(event) => setLabel((event.target as HTMLInputElement).value)} /></Field><Field label="HTTPS-Basis-URL (OpenAI-kompatibel)"><input value={baseUrl} placeholder="https://api.example.com/v1" onInput={(event) => setBaseUrl((event.target as HTMLInputElement).value)} /></Field></> : null}
+      {template.accountParam ? <Field label={template.accountParam.label} hint={template.accountParam.help}><input value={baseUrl} placeholder={template.accountParam.placeholder} onInput={(event) => setBaseUrl((event.target as HTMLInputElement).value)} /></Field> : null}
+      {template.evidence && template.evidence !== 'official' ? <p class="run-note"><Icon name="info" size={14} /> {template.evidence === 'conflicting' ? 'Die öffentlichen Angaben zum kostenlosen Zugang widersprechen sich.' : 'Limits nur aus Drittquellen bekannt – Agentix misst die echten Werte bei der Nutzung.'}</p> : null}
       {template.id !== 'github-models' && template.keyRequired ? (
         <Field label={template.keyLabel} hint={template.keyUrl ? <a href={template.keyUrl} target="_blank" rel="noopener noreferrer">Schlüssel beim Anbieter erstellen ↗</a> : undefined}>
           <input type="password" autoComplete="off" placeholder={hasKey ? 'gespeichert – zum Ersetzen neu eingeben' : 'Schlüssel einfügen'} value={key} onInput={(event) => setKey((event.target as HTMLInputElement).value)} />

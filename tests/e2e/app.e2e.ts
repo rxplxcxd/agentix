@@ -361,9 +361,18 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.getByText('direkt gemessen').first().waitFor();
     await shot('16-ressourcen');
     await page.goto(`${BASE}#/hub`);
-    await page.getByRole('tab', { name: /Mein Verzeichnis/ }).click();
+    await page.getByRole('tab', { name: /Meine Modelle/ }).click();
     await page.getByText('Scripted Test Model').first().waitFor();
     await shot('17-hub-verzeichnis');
+    // Sammlung per Klick aus einer Vorlage anlegen und als Modellgruppe des Hauptagenten wählen
+    await page.getByRole('tab', { name: /Sammlungen/ }).click();
+    await page.locator('.preset', { hasText: 'Kostenlos + Tool Calling' }).first().click();
+    const card = page.locator('.collection-card', { hasText: 'Kostenlos + Tool Calling' }).first();
+    await card.waitFor();
+    await card.getByRole('button', { name: 'Für Agenten aktivieren' }).click();
+    await page.getByLabel('Modellgruppe Hauptagent').waitFor();
+    expect(await page.getByLabel('Modellgruppe Hauptagent').inputValue()).not.toBe('');
+    await shot('17b-sammlungen');
     await page.goto(`${BASE}#/settings/limits`);
     await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
     expect(errors.join('\n')).toBe('');

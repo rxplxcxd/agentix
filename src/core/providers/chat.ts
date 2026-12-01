@@ -310,7 +310,43 @@ export function chat(endpoint: Endpoint, request: ChatRequest): Promise<ChatResp
   return endpoint.template.kind === 'gemini' ? chatGemini(endpoint, request) : chatOpenAICompatible(endpoint, request);
 }
 
-export interface ListedModel { id: string; label: string; contextWindow: number | null; description: string | null; pricing: { inputPerMTok: number | null; outputPerMTok: number | null } | null; capabilities: string[]; rateLimitTier?: string | null }
+export interface ListedModel { id: string; label: string; contextWindow: number | null; description: string | null; pricing: { inputPerMTok: number | null; outputPerMTok: number | null } | null; capabilities: string[]; rateLimitTier?: string | null; heuristicCaps?: string[] }
+
+/** Modellfamilien mit dokumentiertem Tool Calling – nur Schätzung, wird durch den Tool-Test bestätigt oder widerlegt. */
+const TOOL_FAMILIES = /gpt-oss|llama-3\.[13]|llama-4|qwen-?3|qwen2\.5|kimi|glm-4\.[5-9]|mistral|mixtral|magistral|codestral|devstral|command-[ar]|deepseek-(v3|chat)|hermes|granite-3|nemotron|gemma-?3|gemma-?4/i;
+
+/** Fähigkeiten aus OpenRouter-artigen Metadaten (supported_parameters, Modalitäten). */
+export function capsFromOpenRouterStyle(item: any): { caps: string[]; heuristic: string[] } {
+  const params: string[] = item.supported_parameters ?? [];
+  const input: string[] = item.architecture?.input_modalities ?? [];
+  const output: string[] = item.architecture?.output_modalities ?? [];
+  const caps = ['chat'];
+  if (params.includes('tools')) caps.push('tools');
+  if (params.includes('reasoning') || params.includes('include_reasoning')) caps.push('reasoning');
+  if (params.includes('structured_outputs') || params.includes('response_format')) caps.push('json');
+  if (params.includes('web_search_options')) caps.push('web-search');
+  if (input.includes('image')) caps.push('vision');
+  if (input.includes('audio')) caps.push('audio-input');
+  if (input.includes('video')) caps.push('video-input');
+  if (output.includes('image')) caps.push('image-generation');
+  if (output.includes('image') && input.includes('image')) caps.push('image-editing');
+  if (output.includes('audio')) caps.push('audio-output');
+  const heuristic: string[] = [];
+  if (!params.length && TOOL_FAMILIES.test(String(item.id ?? ''))) { caps.push('tools'); heuristic.push('tools'); }
+  if (/coder|codestral|devstral|code/i.test(String(item.id ?? ''))) { caps.push('code'); heuristic.push('code'); }
+  if (/embed/i.test(String(item.id ?? ''))) caps.push('embeddings');
+  return { caps: [...new Set(caps)], heuristic };
+}
+
+/** Gemini: Fähigkeiten nach Modellfamilie (Gemini-Doku); Bild-/Sprachmodelle ohne Tool Calling. */
+function geminiCaps(name: string, thinking: boolean): { capabilities: string[]; heuristicCaps: string[] } {
+  const id = name.toLowerCase();
+  if (/image/.test(id)) return { capabilities: ['chat', 'vision', 'image-generation', 'image-editing'], heuristicCaps: ['image-generation', 'image-editing'] };
+  if (/tts/.test(id)) return { capabilities: ['audio-output'], heuristicCaps: ['audio-output'] };
+  if (/embedding/.test(id)) return { capabilities: ['embeddings'], heuristicCaps: [] };
+  const caps = ['chat', 'tools', 'streaming', 'json', 'vision', 'audio-input', 'video-input', ...(thinking ? ['reasoning'] : [])];
+  return { capabilities: caps, heuristicCaps: ['vision', 'audio-input', 'video-input'] };
+}
 
 /** Liest die echte Modellliste eines Providers. */
 export async function listModels(endpoint: Endpoint, signal?: AbortSignal): Promise<ListedModel[]> {
@@ -320,7 +356,7 @@ export async function listModels(endpoint: Endpoint, signal?: AbortSignal): Prom
     const data = await response.json();
     return (data.models ?? []).filter((item: any) => (item.supportedGenerationMethods ?? []).includes('generateContent')).map((item: any) => ({
       id: String(item.name).replace(/^models\//, ''), label: item.displayName ?? item.name, contextWindow: item.inputTokenLimit ?? null, description: item.description ?? null, pricing: null,
-      capabilities: ['chat', 'tools', 'streaming', ...(item.thinking ? ['reasoning'] : [])],
+      ...geminiCaps(String(item.name), Boolean(item.thinking)),
     }));
   }
   if (endpoint.template.id === 'github-models') {
@@ -341,10 +377,12 @@ export async function listModels(endpoint: Endpoint, signal?: AbortSignal): Prom
     const prompt = item.pricing?.prompt != null ? Number(item.pricing.prompt) * 1_000_000 : null;
     const completion = item.pricing?.completion != null ? Number(item.pricing.completion) * 1_000_000 : null;
     const params: string[] = item.supported_parameters ?? [];
+    void params;
+    const { caps, heuristic } = capsFromOpenRouterStyle(item);
     return {
-      id: item.id ?? item.name, label: item.name ?? item.id, contextWindow: item.context_length ?? item.context_window ?? null, description: item.description ?? null,
+      id: item.id ?? item.name, label: item.name ?? item.id, contextWindow: item.context_length ?? item.context_window ?? item.max_model_len ?? null, description: item.description ?? null,
       pricing: prompt != null || completion != null ? { inputPerMTok: prompt, outputPerMTok: completion } : null,
-      capabilities: ['chat', ...(params.includes('tools') ? ['tools'] : []), ...(params.includes('reasoning') ? ['reasoning'] : []), ...((item.architecture?.input_modalities ?? []).includes('image') ? ['vision'] : [])],
+      capabilities: caps, heuristicCaps: heuristic,
     };
   });
 }

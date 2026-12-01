@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { useNow } from '../hooks';
 
 /**
  * Denk-Indikator: drei Punkte, die zwischen mehreren Formen fließend wechseln (Welle, Orbit, Verschmelzen, Blinken,
@@ -43,7 +44,6 @@ export function Thinker({ statuses, meta, size = 'md', class: className }: { sta
 
 /** Sekunden seit einem Zeitpunkt, sekündlich aktualisiert (echte Wartezeit). */
 export function useElapsed(since: number | null | undefined) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { if (!since) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [since]);
+  const now = useNow(1000);
   return since ? Math.max(0, Math.floor((now - since) / 1000)) : 0;
 }

@@ -44,9 +44,31 @@ export function useMedia(query: string) {
 }
 
 /** Sekündlicher Takt für Restlaufzeiten/relative Zeiten. */
+/**
+ * Gemeinsamer Takt: ein Timer je Intervall für alle Komponenten statt einem pro Karte. Ist die App im Hintergrund
+ * (document.hidden), pausiert der Takt – keine Arbeit, die niemand sieht; beim Zurückkehren sofort aktualisiert.
+ */
+const tickers = new Map<number, { listeners: Set<(now: number) => void>; timer: ReturnType<typeof setInterval> | null }>();
+function startTicker(intervalMs: number) {
+  const ticker = tickers.get(intervalMs)!;
+  if (ticker.timer || (typeof document !== 'undefined' && document.hidden)) return;
+  ticker.timer = setInterval(() => { const now = Date.now(); for (const listener of ticker.listeners) listener(now); }, intervalMs);
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+  for (const [intervalMs, ticker] of tickers) {
+    if (document.hidden) { if (ticker.timer) clearInterval(ticker.timer); ticker.timer = null; }
+    else if (ticker.listeners.size) { const now = Date.now(); for (const listener of ticker.listeners) listener(now); startTicker(intervalMs); }
+  }
+});
 export function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), intervalMs); return () => clearInterval(timer); }, [intervalMs]);
+  useEffect(() => {
+    if (!tickers.has(intervalMs)) tickers.set(intervalMs, { listeners: new Set(), timer: null });
+    const ticker = tickers.get(intervalMs)!;
+    ticker.listeners.add(setNow);
+    startTicker(intervalMs);
+    return () => { ticker.listeners.delete(setNow); if (!ticker.listeners.size && ticker.timer) { clearInterval(ticker.timer); ticker.timer = null; } };
+  }, [intervalMs]);
   return now;
 }
 

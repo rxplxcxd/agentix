@@ -80,8 +80,8 @@ export const RUNNER_PATH = '.agentix/runner.mjs';
 
 /** Workflow-Vorlage des Cloud-Workers (wird vom Setup-Assistenten ins Projekt-Repository geschrieben). */
 export function workerWorkflow(options: { providerSecrets: string[]; cron?: string | null; sandbox?: boolean }) {
-  const secretLines = [...new Set(options.providerSecrets)].filter((name) => /^[A-Z_][A-Z0-9_]*$/.test(name) && !name.startsWith('GITHUB_')).map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n');
-  return `# Agentix Cloud-Worker – erzeugt vom Agentix-Setup-Assistenten.
+  const secretLines = [...new Set(options.providerSecrets)].sort().filter((name) => /^[A-Z_][A-Z0-9_]*$/.test(name) && !name.startsWith('GITHUB_')).map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n');
+  return `# Agentix Cloud-Worker – erzeugt vom Agentix-Setup-Assistenten (Workflow-Format 2).
 # Läuft auf GitHub-hosted Runnern (für öffentliche Repositories kostenlos, privat: Free-Kontingent).
 # Ein Job läuft höchstens 6 Stunden; der Runner sichert vorher einen Checkpoint und startet bei Bedarf einen Nachfolger.
 name: Agentix Worker
@@ -144,9 +144,8 @@ jobs:
           AGENTIX_SANDBOX: ${options.sandbox === false ? "''" : 'user'}
           AGENTIX_TASK: \${{ github.event.inputs.task || '' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          # Alle Repository-Secrets als JSON: der Runner übernimmt nur AGENTIX_SECRET_* und bekannte Anbieter-Secrets
-          # und entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
-          AGENTIX_ALL_SECRETS: \${{ toJSON(secrets) }}
+          # Nur ausdrücklich benötigte Secrets (Anbieter-Schlüssel, Integrations-Secrets) – keine pauschale Weitergabe.
+          # Der Runner entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
 ${secretLines}
       - name: Werkzeug-Cache speichern
         if: always() && steps.runner.outputs.cache_changed == 'true'

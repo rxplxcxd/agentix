@@ -31,7 +31,18 @@ export class EventBus {
     this.batchSeq = last?.seq ?? 0;
   }
 
+  /** Bekannte Secret-Werte (Schlüssel, Tokens) – werden aus Titeln, Details und Logs entfernt. */
+  private secretValues: string[] = [];
+  setSecrets(values: Iterable<string>) { this.secretValues = [...values].filter((value) => typeof value === 'string' && value.length >= 8).sort((a, b) => b.length - a.length); }
+  redact(text: string): string {
+    let out = text;
+    for (const value of this.secretValues) if (out.includes(value)) out = out.split(value).join('[geheim]');
+    // Typische Schlüsselformate auch ohne bekannten Wert maskieren.
+    return out.replace(/\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|nvapi-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,})\b/g, '[geheim]');
+  }
+
   emit(input: EventInput): AgentEvent {
+    input = { ...input, title: this.redact(input.title), detail: input.detail ? this.redact(input.detail) : input.detail };
     this.seq += 1;
     const event: AgentEvent = {
       id: makeId('ev'), seq: this.seq, runId: this.runId, at: new Date().toISOString(), agentId: input.agentId ?? 'main', taskId: input.taskId ?? null,

@@ -10,6 +10,7 @@
  *   AGENTIX_WORKSPACE / AGENTIX_CACHE_DIR    Arbeitsbereich und Werkzeug-Cache
  *   AGENTIX_SANDBOX=user                     Werkzeuge unter separatem OS-Benutzer ausführen (Linux + sudo)
  */
+import { ModelHub } from './models';
 import fs from 'node:fs/promises';
 import { IntegrationManager } from './integrations';
 import { CATALOG_BY_ID } from '../src/core/integrations/catalog';
@@ -29,7 +30,7 @@ import type { WorkerKind } from '../src/core/types';
 export const RUNNER_VERSION = '1.4.2';
 const SANDBOX_USER = 'agentix-tool';
 
-const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY'];
+const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY', 'NVIDIA_API_KEY', 'ZAI_API_KEY', 'CLOUDFLARE_API_TOKEN', 'SAMBANOVA_API_KEY', 'COHERE_API_KEY'];
 
 function log(message: string) { process.stdout.write(`[agentix ${new Date().toISOString()}] ${message}\n`); }
 
@@ -113,6 +114,13 @@ export async function main() {
   log(`Agentix Runner ${RUNNER_VERSION} · Speicher: ${repo.store.kind} · Arbeitsbereich: ${workspace} · Werkzeuge: ${Object.entries(capabilities).filter(([, value]) => value).map(([key]) => key).join(', ')}`);
   const task = process.env.AGENTIX_TASK ?? '';
   if (task.startsWith('integration-test:')) return runIntegrationTest(repo, task.slice('integration-test:'.length), { secrets, workspace, cacheDir });
+  if (task.startsWith('model-tests:')) {
+    const hub = new ModelHub(repo, secrets, 'runner', () => undefined);
+    await hub.load();
+    log(await hub.syncAndTest(task.slice('model-tests:'.length)));
+    await hub.saveHealth();
+    return { outcomes: [], chained: false };
+  }
   // Dauerbetrieb (eigener Server, Docker, Hugging Face Space, PC): wartet auf Aufträge, statt sich zu beenden.
   if (process.env.AGENTIX_DAEMON === '1' && kind !== 'github-actions') return daemon(makeHost, host, log);
   let result: Awaited<ReturnType<WorkerHost['loop']>>;

@@ -51,7 +51,9 @@ describe('Wechsel-Auslöser und Modi', () => {
     expect(classifyFailure(new ProviderError('503', 'server', 503))?.trigger).toBe('provider-outage');
     expect(classifyFailure(new ProviderError('404', 'not-found', 404))?.trigger).toBe('unavailable');
     expect(classifyFailure(new ProviderError('maximum context length', 'bad-request', 400))?.trigger).toBe('context-window');
-    expect(classifyFailure(new ProviderError('invalid json', 'bad-request', 400))).toBeNull();
+    // HTTP 400 ohne Kontextbezug: anderes Modell versuchen statt den Auftrag abzubrechen; Inhaltsfilter: kein Wechsel.
+    expect(classifyFailure(new ProviderError('invalid json', 'bad-request', 400))?.trigger).toBe('model-error');
+    expect(classifyFailure(new ProviderError('blocked by content policy', 'bad-request', 400))).toBeNull();
     const quota = new ResourceBlockedError({ allowed: false, level: 'blocked', code: 'quota', reasons: ['Anfragen / Tag erschöpft'], cost: {} as never, snapshots: [{ status: 'exhausted', period: 'rolling-24h' } as never], resumeAt: null });
     expect(classifyFailure(quota)?.trigger).toBe('daily-quota');
     expect(classifyFailure(new ResourceBlockedError({ ...quota.decision, code: 'protection' }))?.trigger).toBe('resource-budget');

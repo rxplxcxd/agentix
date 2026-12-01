@@ -68,6 +68,22 @@ describe('File Manager', () => {
 });
 
 describe('Archive & Download Manager', () => {
+  it('vergleicht Dateien (Unified Diff) und meldet identische Dateien', async () => {
+    await fs.writeFile(path.join(ws, 'v1.txt'), 'a\nb\nc\n'); await fs.writeFile(path.join(ws, 'v2.txt'), 'a\nB\nc\n'); await fs.writeFile(path.join(ws, 'v3.txt'), 'a\nb\nc\n');
+    const diff = await call('diff_files', { a: 'v1.txt', b: 'v2.txt' });
+    expect(diff.isError).toBeFalsy();
+    expect(diff.content).toContain('-b'); expect(diff.content).toContain('+B');
+    expect((await call('diff_files', { a: 'v1.txt', b: 'v3.txt' })).content).toMatch(/identisch/);
+    expect((await call('diff_files', { a: 'v1.txt', b: '../outside.txt' })).isError).toBe(true);
+  });
+
+  it('API-Abfrage: nur lesend, nur öffentliche HTTPS-Ziele, keine Zugangsdaten-Header', async () => {
+    expect((await call('http_request', { url: 'https://example.com', method: 'POST' })).content).toMatch(/Nur lesende Methoden/);
+    expect((await call('http_request', { url: 'http://example.com' })).content).toMatch(/HTTPS/);
+    expect((await call('http_request', { url: 'https://127.0.0.1/x' })).isError).toBe(true);
+    expect((await call('http_request', { url: 'https://example.com', headers: { Authorization: 'Bearer x' } })).content).toMatch(/nicht erlaubt/);
+  });
+
   it('erstellt ZIP/TAR.GZ/GZ, listet, prüft und entpackt', async () => {
     await fs.mkdir(path.join(ws, 'data'), { recursive: true });
     await fs.writeFile(path.join(ws, 'data', 'a.txt'), 'A'.repeat(1000));

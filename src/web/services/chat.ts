@@ -6,7 +6,8 @@ import { ResourceBlockedError } from '../../core/resources/manager';
 import { routeModel } from '../../core/router';
 import type { ChatMessage, ModelRecord, ProviderConfig } from '../../core/types';
 import { makeId } from '../../core/util';
-import { db, effectiveSettings, models, providers, resources, secrets } from '../state';
+import { db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
+import { analyzeFailure, HealthBook } from '../../core/providers/health';
 
 export function browserEndpoint(provider: ProviderConfig) {
   const template = providerTemplate(provider.templateId);
@@ -19,7 +20,19 @@ export function browserEndpoint(provider: ProviderConfig) {
 /** Modell für den direkten Chat im Browser (nur kostenlose, CORS-fähige Provider mit Schlüssel im Tresor). */
 export async function chooseChatModel(preferredKey: string | null) {
   const usable = providers.value.map((provider) => ({ ...provider, hasBrowserSecret: Boolean(secrets.value && (secrets.value[provider.secretName ?? ''] || (provider.templateId === 'github-models' && secrets.value.GITHUB_PAT))) }));
-  return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser' });
+  const book = new HealthBook(providerHealth.value);
+  return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser', blocked: (providerId, modelKey) => book.blocked(providerId, modelKey) });
+}
+
+/** Fehler eines Chat-Aufrufs ins gemeinsame Sperrbuch eintragen – Worker und Browser meiden das Modell dann ebenfalls. */
+export async function recordChatFailure(model: ModelRecord, provider: ProviderConfig, error: unknown) {
+  const template = providerTemplate(provider.templateId);
+  const book = new HealthBook(providerHealth.value);
+  const analysis = analyzeFailure(error, { dailyResetTimeZone: template?.dailyResetTimeZone ?? null, accountWideDaily: template?.accountWideDailyLimit ?? false, failures: book.failures(model.providerId, model.id) + 1 });
+  if (!book.record(analysis, model.providerId, model.id)) return analysis;
+  const patch = book.takeDirty();
+  await db.value?.increment('meta/providerHealth', patch, {}).catch(() => undefined);
+  return analysis;
 }
 
 export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean; phase?: 'routing' | 'waiting' | 'streaming'; startedAt?: number }
@@ -81,6 +94,11 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
     if (error instanceof ProviderError && error.kind === 'network') message = `${providerTemplate(provider.templateId)?.label} ist aus dem Browser nicht erreichbar (CORS/Netzwerk). Nutze den Agentenmodus – dort ruft der Cloud-Worker das Modell auf.`;
     if (error instanceof ResourceBlockedError) message = `Resource Protection: ${error.message}`;
     if (signal.aborted) message = 'Abgebrochen.';
+    else {
+      const analysis = await recordChatFailure(model, provider, error).catch(() => null);
+      if (analysis?.blockedUntil && analysis.scope !== 'none') message += ` – ${analysis.scope === 'provider' ? 'Anbieter' : 'Modell'} wird bis ${new Date(analysis.blockedUntil).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} gemieden; nächste Nachricht nutzt automatisch ein anderes kostenloses Modell.`;
+      if (analysis?.userAction) message += ` ${analysis.userAction}`;
+    }
     state.error = message; state.done = true;
     onUpdate({ ...state });
     await store.set(`chats/${chatId}/messages/${makeId('msg')}`, { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, status: 'error', error: message });

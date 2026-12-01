@@ -6,7 +6,7 @@
 export type TaskStatus = 'pending' | 'ready' | 'running' | 'waiting' | 'paused' | 'failed' | 'completed' | 'cancelled';
 export const TASK_STATUSES: TaskStatus[] = ['pending', 'ready', 'running', 'waiting', 'paused', 'failed', 'completed', 'cancelled'];
 
-export type ModelCapability = 'chat' | 'tools' | 'vision' | 'reasoning' | 'json' | 'long-context' | 'code' | 'streaming';
+export type ModelCapability = 'chat' | 'tools' | 'vision' | 'reasoning' | 'json' | 'long-context' | 'code' | 'streaming' | 'image-generation' | 'image-editing' | 'audio-input' | 'audio-output' | 'video-input' | 'embeddings' | 'web-search';
 export type ModeId = 'think-harder' | 'deep-research' | 'coding' | 'debugging' | 'planning' | 'document-analysis' | 'web-research' | 'architecture-review' | 'autonomous';
 export type ToolPermission = 'read' | 'write' | 'execute' | 'network' | 'external';
 
@@ -42,7 +42,7 @@ export const DEFAULT_RESOURCE_PROTECTION: ResourceProtection = {
 export interface WorkerBudget { maxRuntimeMinPerDay: number; maxChainLength: number; maxSessionMin: number }
 export const DEFAULT_WORKER_BUDGET: WorkerBudget = { maxRuntimeMinPerDay: 600, maxChainLength: 8, maxSessionMin: 330 };
 
-export interface GitHubSetup { owner: string; repo: string; defaultBranch: string; private: boolean; installedAt: string | null; runnerSha: string | null; runnerVersion: string | null; secrets: string[]; cron: string | null; sandbox: boolean }
+export interface GitHubSetup { owner: string; repo: string; defaultBranch: string; private: boolean; installedAt: string | null; runnerSha: string | null; runnerVersion: string | null; secrets: string[]; cron: string | null; sandbox: boolean; workflowHash?: string | null }
 export interface SearchSetup { tavily: boolean; brave: boolean; searxngUrl: string | null }
 
 // ───────────── Master Supervisor & Modellübergabe ─────────────
@@ -91,6 +91,10 @@ export interface Settings {
   templates?: WorkflowTemplate[];
   notifications?: { enabled: boolean; system: boolean };
   personalization?: import('./personalization').Personalization;
+  /** Modellgruppe (Sammlungs-ID) je Agentenrolle. */
+  agentGroups?: Partial<Record<import('./collections').AgentGroupRole, string>>;
+  /** Letzte automatische Katalog-Synchronisierung. */
+  modelSyncAt?: string | null;
   /** Wer neue Aufträge übernimmt: GitHub Actions (Standard), ein eigener Worker im Dauerbetrieb oder beide. */
   workerTarget?: 'github' | 'own' | 'both';
   search?: SearchSetup | null;
@@ -141,8 +145,16 @@ export interface ModelRecord {
   status: { catalog: boolean; downloaded: 'no' | 'runner-cache' | 'local' | 'not-required'; registered: boolean; inferenceReady: boolean | null };
   enabled: boolean;
   lastTest?: { at: string; ok: boolean; message: string; latencyMs?: number };
+  /** Herkunft je Fähigkeit: laut Anbieter-API/Doku, durch Test bestätigt/widerlegt, heuristisch. */
+  capEvidence?: Partial<Record<ModelCapability, { state: 'yes' | 'no'; source: 'declared' | 'tested' | 'heuristic'; at?: string; note?: string }>>;
+  /** Ergebnisse der standardisierten Modelltests. */
+  tests?: Partial<Record<ModelTestId, { ok: boolean; at: string; ms: number | null; message: string; where: 'browser' | 'runner' }>>;
+  /** Beim Anbieter nicht mehr gelistet (Katalog-Sync) bzw. 404. */
+  stale?: boolean;
   updatedAt: string;
 }
+
+export type ModelTestId = 'reachable' | 'text' | 'streaming' | 'tools' | 'json' | 'vision';
 
 export interface RepoRef { owner: string; name: string; baseBranch: string; workBranch: string }
 
@@ -157,6 +169,9 @@ export interface ChatMessage {
   id: string; chatId: string; role: 'user' | 'assistant' | 'system'; text: string; createdAt: string;
   providerId?: string; model?: string; runId?: string;
   usage?: { inputTokens: number; outputTokens: number };
+  /** progress: Fortschrittsmeldung eines laufenden Agenten (aus echten Ereignissen). */
+  kind?: 'progress';
+  eventSeqs?: number[];
   /** IDs der Erinnerungen, die in diese Antwort eingeflossen sind (Transparenz). */
   memoryIds?: string[];
   status?: 'streaming' | 'done' | 'error' | 'blocked';

@@ -16,6 +16,7 @@ import { ArtifactSink } from './artifacts';
 import { EventBus } from './events';
 import { ModelHub, estimateTokens } from './models';
 import { Narrator } from './narrator';
+import { ChatReporter } from './chatReporter';
 import type { Repo } from './repo';
 import type { ProcessResult } from './sandbox';
 import { closeBrowser } from './tools/browser';
@@ -53,8 +54,8 @@ export interface RunOutcome { status: Run['status']; reason: string; yielded: bo
 
 const ROLE_LABEL: Record<AgentRole, string> = { main: 'Hauptagent', research: 'Research Agent', coding: 'Coding Agent', architecture: 'Architecture Agent', testing: 'Testing Agent', design: 'Design Agent', asset: 'Asset Agent', documentation: 'Documentation Agent', qa: 'QA Agent' };
 const ROLE_TOOLS: Record<Exclude<AgentRole, 'main'>, string[]> = {
-  research: ['web_search', 'fetch_url', 'browser_open', 'read_file', 'list_files', 'write_file', 'save_note', 'report_status'],
-  coding: ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'move_file', 'run_command', 'run_python', 'run_node', 'git_status', 'git_diff', 'save_note', 'report_status'],
+  research: ['web_search', 'fetch_url', 'http_request', 'browser_open', 'read_file', 'list_files', 'write_file', 'save_note', 'report_status'],
+  coding: ['list_files', 'read_file', 'search_files', 'diff_files', 'write_file', 'edit_file', 'move_file', 'run_command', 'run_python', 'run_node', 'git_status', 'git_diff', 'save_note', 'report_status'],
   architecture: ['list_files', 'read_file', 'search_files', 'file_info', 'write_file', 'git_log', 'save_note', 'report_status'],
   testing: ['list_files', 'read_file', 'search_files', 'run_command', 'run_python', 'run_node', 'write_file', 'edit_file', 'save_note', 'report_status'],
   design: ['list_files', 'read_file', 'write_file', 'edit_file', 'preview_web', 'browser_open', 'image_process', 'publish_artifact', 'report_status'],
@@ -91,6 +92,7 @@ export class RunSession implements AgentHost {
   hub!: ModelHub;
   sink!: ArtifactSink;
   narrator!: Narrator;
+  reporter: ChatReporter | null = null;
   effects!: ModeEffects;
   supervisor!: Supervisor;
   integrations!: IntegrationManager;
@@ -126,6 +128,7 @@ export class RunSession implements AgentHost {
     if (!doc) throw new Error(`Auftrag ${this.runId} nicht gefunden.`);
     this.run = doc.data; this.runUpdateTime = doc.updateTime;
     this.events = new EventBus(this.repo, this.runId, { intervalMs: this.options.eventIntervalMs ?? 3000 });
+    this.events.setSecrets([...Object.values(this.options.secrets ?? {}), this.options.github?.token ?? ''].filter(Boolean));
     await this.events.init();
     this.hub = new ModelHub(this.repo, this.options.secrets, this.options.environment, (event) => {
       this.events.emit({ kind: 'resource', status: event.level === 'blocked' ? 'blocked' : event.level === 'info' ? 'info' : 'warning', title: event.message, data: { providerId: event.providerId, model: event.model } });
@@ -133,11 +136,25 @@ export class RunSession implements AgentHost {
     });
     this.hub.cacheDir = this.options.cacheDir;
     this.hub.onStatus = (text) => this.events.emit({ kind: 'status', title: text });
+    // Verständliche Einordnung jedes Modellfehlers (Ursache, Sperre, nötige Nutzeraktion) – Grundlage für Chat-Meldungen.
+    this.hub.onFailureAnalysis = (model, analysis) => this.events.emit({ kind: 'model', status: 'warning', title: `${model.label}: ${analysis.summary}${analysis.blockedUntil ? ` – gesperrt bis ${new Date(analysis.blockedUntil).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' })}` : ''}`, detail: analysis.userAction, data: { failure: analysis.cls, scope: analysis.scope, providerId: model.providerId, model: model.modelId, blockedUntil: analysis.blockedUntil, userAction: analysis.userAction } });
     const { policy, settings } = await this.hub.load();
     this.sink = new ArtifactSink(this.repo, this.runId, this.options.github, this.options.workspace);
     this.effects = combineModes(this.run.modes ?? []);
-    this.narrator = new Narrator((title, agentId, taskId) => this.events.emit({ kind: 'status', agentId, taskId, title }), () => new Map([...this.agents.values()].map((agent) => [agent.id, agent.role])));
+    this.narrator = new Narrator((title, agentId, taskId) => this.events.emit({ kind: 'status', agentId, taskId, title, data: { source: 'narrator' } }), () => new Map([...this.agents.values()].map((agent) => [agent.id, agent.role])));
     this.events.listeners.add((event) => this.narrator.observe(event));
+    // Fortschritt im Chat: verständliche Meldungen aus denselben Ereignissen (gedrosselt, keine erfundenen Texte).
+    if (this.run.chatId) {
+      const chatId = this.run.chatId;
+      this.reporter = new ChatReporter({ write: async (text, meta) => {
+        const id = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`; const now = new Date().toISOString();
+        await this.repo.store.commit([
+          { type: 'set', path: this.repo.path('chats', chatId, 'messages', id), data: { id, chatId, role: 'assistant', text, createdAt: now, status: 'done', runId: this.runId, kind: 'progress', eventSeqs: meta.eventSeqs } },
+          { type: 'update', path: this.repo.path('chats', chatId), data: { lastMessageAt: now, updatedAt: now } },
+        ]);
+      } });
+      this.events.listeners.add((event) => this.reporter?.observe(event));
+    }
     for (const task of await this.repo.tasks(this.runId)) this.tasks.set(task.id, task);
     for (const agent of await this.repo.agents(this.runId)) this.agents.set(agent.id, agent);
     this.rootTaskId = [...this.tasks.values()].find((task) => task.parentId === null && task.inputs?.root === true)?.id ?? null;
@@ -466,7 +483,14 @@ export class RunSession implements AgentHost {
 
   async selectModel(agent: AgentInstance, request: Parameters<AgentHost['selectModel']>[1], exclude: string[], silentSwitch = false) {
     const lock = this.supervisor?.policy.mode === 'lock' ? this.supervisor.policy.lockedModel : null;
-    const route = await this.hub.route({ ...request, exclude, isFallback: exclude.length > 0, only: lock ? [lock] : null, preferredKey: lock ?? request.preferredKey });
+    // Modellgruppen: zuerst die Sammlung der Agentenrolle, dann die Fallback-Sammlung, dann alle kostenlosen Modelle.
+    const groups = lock ? { group: null, fallback: null, names: { group: null, fallback: null } } : this.hub.groupKeys(agent.role);
+    let route = await this.hub.route({ ...request, exclude, isFallback: exclude.length > 0, only: lock ? [lock] : groups.group, preferredKey: lock ?? request.preferredKey });
+    if (!route.chosen && !lock && groups.group && groups.fallback) route = await this.hub.route({ ...request, exclude, isFallback: true, only: groups.fallback });
+    if (!route.chosen && !lock && (groups.group || groups.fallback)) {
+      route = await this.hub.route({ ...request, exclude, isFallback: true });
+      if (route.chosen) this.events.emit({ kind: 'model', agentId: agent.id, status: 'info', title: `Modellgruppe „${groups.names.group ?? groups.names.fallback}“ derzeit ohne verfügbares Modell – weiter mit ${route.chosen.label}.` });
+    }
     if (!route.chosen) {
       const resumeAt = await this.earliestReset(route.candidates.map((candidate) => candidate.model));
       if (lock) throw new Interrupt('model-lock', `Manual Model Lock: ${lock} ist nicht verfügbar – der Auftrag ist gesichert und pausiert. ${route.candidates.find((candidate) => candidate.model.id === lock)?.rejected ?? 'Modell nicht registriert.'}`, resumeAt);
@@ -702,7 +726,7 @@ export class RunSession implements AgentHost {
     if (agent.taskId) { const task = this.tasks.get(agent.taskId); if (task && !task.tools.includes(call.name)) { task.tools.push(call.name); } }
     this.toolCallsSinceCheckpoint += 1;
     if (this.toolCallsSinceCheckpoint >= (this.options.checkpointEveryToolCalls ?? 10)) await this.checkpoint('Regelmäßige Sicherung');
-    const untrusted = ['fetch_url', 'web_search', 'browser_open', 'browser_act', 'read_file', 'github_search'].includes(call.name);
+    const untrusted = ['fetch_url', 'http_request', 'web_search', 'browser_open', 'browser_act', 'read_file', 'github_search'].includes(call.name);
     return untrusted && !result.content.startsWith('<untrusted') ? `<tool_output tool="${call.name}" trust="untrusted-data">\n${truncate(result.content, 60_000)}\n</tool_output>` : truncate(result.content, 60_000);
   }
 
@@ -861,7 +885,7 @@ export class RunSession implements AgentHost {
         return { content: `Als fehlgeschlagen markiert. Abhängige Aufgaben sind blockiert: ${[...session.tasks.values()].filter((item) => item.dependsOn.includes(taskId)).map((item) => item.title).join(', ') || 'keine'}` };
       },
       async report(message: string, agentId: string): Promise<ToolResult> {
-        session.events.emit({ kind: 'status', agentId, status: 'info', title: message });
+        session.events.emit({ kind: 'status', agentId, status: 'info', title: message, data: { source: 'agent' } });
         const agent = session.agents.get(agentId); if (agent) agent.currentActivity = message;
         return { content: 'Status gemeldet.' };
       },
@@ -990,6 +1014,7 @@ export class RunSession implements AgentHost {
   }
 
   private async complete(text: string): Promise<RunOutcome> {
+    await this.reporter?.close();
     const now = new Date().toISOString();
     const root = this.rootTaskId ? this.tasks.get(this.rootTaskId) : null;
     if (root && !isTerminal(root.status)) { Object.assign(root, { status: 'completed', result: truncate(text, 20_000), endedAt: now, updatedAt: now }); await this.repo.store.commit([this.repo.taskWrite(root)]); }
@@ -1027,7 +1052,8 @@ export class RunSession implements AgentHost {
       if (writes.length) await this.repo.store.commit(writes);
     }
     const resumeAt = interrupt.kind === 'resource' ? interrupt.resumeAt ?? new Date(Date.now() + 60 * 60_000).toISOString() : interrupt.kind === 'model-lock' ? interrupt.resumeAt : null;
-    this.events.emit({ kind: 'status', status: interrupt.kind === 'cancel' ? 'warning' : 'info', title: target.title, detail: `${interrupt.detail}${resumeAt ? `\nNächster Versuch frühestens: ${new Date(resumeAt).toLocaleString('de-DE')}` : ''}` });
+    this.events.emit({ kind: 'status', status: interrupt.kind === 'cancel' ? 'warning' : 'info', title: target.title, detail: `${interrupt.detail}${resumeAt ? `\nNächster Versuch frühestens: ${new Date(resumeAt).toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}` : ''}`, data: { source: interrupt.kind === 'yield' || interrupt.kind === 'turn-limit' ? 'session' : 'interrupt' } });
+    await this.reporter?.close();
     await this.events.flush();
     await this.repo.updateRun(this.runId, {
       status: target.status, lease: null, waitingReason: interrupt.kind === 'yield' || interrupt.kind === 'turn-limit' ? null : interrupt.detail, currentActivity: target.title, nextWakeAt: resumeAt,
@@ -1041,6 +1067,7 @@ export class RunSession implements AgentHost {
     const message = errorMessage(error);
     this.log(`Fehler: ${message}`);
     this.events.emit({ kind: 'error', status: 'error', title: `Auftrag fehlgeschlagen: ${truncate(message, 300)}`, detail: error instanceof Error ? error.stack ?? message : message });
+    await this.reporter?.close();
     try { await this.checkpoint(`Fehler: ${truncate(message, 120)}`); } catch { /* bereits gemeldet */ }
     await this.events.flush();
     await this.repo.updateRun(this.runId, { status: 'failed', error: message, lease: null, currentActivity: 'Fehlgeschlagen', endedAt: new Date().toISOString() });

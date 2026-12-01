@@ -184,4 +184,15 @@ export const fileTools: ToolImplementation[] = [
       return ok(JSON.stringify(info, null, 2), info);
     },
   },
+  {
+    name: 'diff_files', permission: 'read', available: () => null,
+    async run(args, ctx) {
+      const a = await resolveInside(ctx.workspace, str(args, 'a'), { mustExist: true });
+      const b = await resolveInside(ctx.workspace, str(args, 'b'), { mustExist: true });
+      const [left, right] = await Promise.all([fs.readFile(a, 'utf8'), fs.readFile(b, 'utf8')]);
+      if (left === right) return ok('Die Dateien sind identisch.');
+      const patch = createTwoFilesPatch(relativeTo(ctx.workspace, a), relativeTo(ctx.workspace, b), left, right, '', '', { context: num(args, 'context', 3, 0, 20) });
+      return ok(truncate(patch, 60_000), { diff: truncate(patch, 20_000) });
+    },
+  },
 ];

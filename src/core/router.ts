@@ -18,6 +18,8 @@ export interface RouteRequest {
   /** Bei automatischem Ersatz (Fallback) gelten strengere Kostenregeln. */
   isFallback?: boolean;
   estimate?: { inputTokens: number; outputTokens: number };
+  /** Gemeinsames Sperrbuch: Grund, wenn Anbieter oder Modell gerade gesperrt ist. */
+  blocked?: (providerId: string, modelKey: string) => string | null;
 }
 
 export interface RouteCandidate { model: ModelRecord; score: number; rejected: string | null }
@@ -53,6 +55,7 @@ export async function routeModel(models: ModelRecord[], providers: ProviderConfi
     else if (request.exclude?.includes(model.id)) rejected = 'Ausgeschlossen (bereits fehlgeschlagen oder limitiert).';
     else if (request.only && !request.only.includes(model.id)) rejected = 'Manual Model Lock: anderes Modell festgelegt.';
     else if (!provider) rejected = 'Provider nicht eingerichtet.';
+    else if (request.blocked?.(model.providerId, model.id)) rejected = `Vorübergehend gesperrt: ${request.blocked(model.providerId, model.id)}`;
     else {
       const missing = request.required.filter((capability) => capability !== 'long-context' && !model.capabilities.includes(capability));
       if (missing.length) rejected = `Fehlende Fähigkeiten: ${missing.join(', ')}.`;

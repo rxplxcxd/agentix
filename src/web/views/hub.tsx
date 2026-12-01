@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { chat } from '../../core/providers/chat';
 import { evaluateCost } from '../../core/costPolicy';
 import { providerTemplate } from '../../core/providers/registry';
-import { modelDocId, type ModelCapability, type ModelRecord } from '../../core/types';
+import { modelDocId, type ModelCapability } from '../../core/types';
 import { errorMessage, formatBytes, formatNumber } from '../../core/util';
-import { relTime } from '../hooks';
 import { huggingFaceGgufFiles, huggingFaceSearch, openRouterCatalog, providerCatalog, recordFromCatalog, runnerFit, type CatalogEntry } from '../services/catalog';
-import { browserEndpoint } from '../services/chat';
-import { db, effectiveSettings, models, providers, resources, secrets, toast } from '../state';
+import { collections, db, effectiveSettings, models, providers, secrets, toast } from '../state';
 import { Icon } from '../ui/icons';
-import { Button, Card, Empty, PageHeader, Pill, Sheet, Tabs, Toggle, useConfirm, VirtualList } from '../ui/primitives';
+import { Button, Card, Empty, PageHeader, Pill, Sheet, Tabs, VirtualList } from '../ui/primitives';
+import { CollectionsPanel, MyModels } from './modelLibrary';
 
-type Source = 'free' | 'openrouter' | 'huggingface' | 'installed';
+type Source = 'free' | 'openrouter' | 'huggingface' | 'installed' | 'collections';
 const CAP_LABEL: Record<string, string> = { chat: 'Chat', tools: 'Tool Calling', vision: 'Vision', reasoning: 'Reasoning', 'long-context': 'Langer Kontext', code: 'Code', json: 'JSON', streaming: 'Streaming' };
 const FIT_LABEL = { yes: 'passt in den Cloud-Runner (16 GB RAM)', tight: 'knapp – evtl. langsam', no: 'zu groß für den Cloud-Runner', unknown: 'Größe unbekannt' } as const;
 
@@ -114,42 +112,8 @@ function EntryDetail({ entry, onClose }: { entry: CatalogEntry; onClose: () => v
   );
 }
 
-function InstalledRow({ model }: { model: ModelRecord }) {
-  const [busy, setBusy] = useState(false);
-  const { ask, dialog } = useConfirm();
-  const provider = providers.value.find((item) => item.id === model.providerId);
-  const decision = provider ? evaluateCost(effectiveSettings.value.costPolicy, provider, model.modelId, model.pricing) : null;
-  const test = async () => {
-    if (!provider) return;
-    setBusy(true);
-    const started = Date.now();
-    try {
-      const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate: { inputTokens: 30, outputTokens: 10 }, purpose: 'test', holder: 'hub' }, () => chat(browserEndpoint(provider), { model: model.modelId, messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], maxTokens: 10 }));
-      await db.value!.update(`models/${modelDocId(model.id)}`, { lastTest: { at: new Date().toISOString(), ok: true, message: response.text.trim().slice(0, 60), latencyMs: Date.now() - started }, 'status.inferenceReady': true });
-      toast(`${model.label}: Antwort in ${Date.now() - started} ms`, 'success');
-    } catch (error) {
-      await db.value!.update(`models/${modelDocId(model.id)}`, { lastTest: { at: new Date().toISOString(), ok: false, message: errorMessage(error).slice(0, 200) } });
-      toast(errorMessage(error), 'error');
-    } finally { setBusy(false); }
-  };
-  return (
-    <div class="installed-row">
-      <div class="installed-main"><strong class="clamp1">{model.label}</strong><small class="muted">{model.providerId} · {model.modelId}</small>
-        <div class="tag-row">{model.capabilities.filter((cap) => cap !== 'chat').map((cap) => <Pill key={cap}>{CAP_LABEL[cap] ?? cap}</Pill>)}<Pill tone={model.status.inferenceReady ? 'green' : model.status.inferenceReady === false ? 'red' : 'neutral'}>{model.status.inferenceReady ? 'getestet' : model.runtimes.includes('runner-ollama') ? (model.status.downloaded === 'no' ? 'Download beim ersten Einsatz' : 'im Runner-Cache') : 'ungetestet'}</Pill>{decision && !decision.allowed ? <Pill tone="red">blockiert</Pill> : null}</div>
-        {model.lastTest ? <small class={model.lastTest.ok ? 'muted' : 'text-red'}>Test {relTime(model.lastTest.at)}: {model.lastTest.message}{model.lastTest.latencyMs ? ` (${model.lastTest.latencyMs} ms)` : ''}</small> : null}
-      </div>
-      <div class="installed-actions">
-        <Toggle checked={model.enabled} onChange={(value) => void db.value!.update(`models/${modelDocId(model.id)}`, { enabled: value })} label="" />
-        {!model.runtimes.includes('runner-ollama') ? <Button size="sm" loading={busy} onClick={() => void test()}>Testen</Button> : null}
-        <Button size="sm" variant="ghost" icon="trash" onClick={async () => { if (await ask('Modell entfernen?', `${model.label} wird aus dem Verzeichnis entfernt. Gewichte im Runner-Cache verfallen automatisch nach 7 Tagen ohne Nutzung.`, 'Entfernen', true)) await db.value!.delete(`models/${modelDocId(model.id)}`); }} aria-label="Entfernen" />
-      </div>
-      {dialog}
-    </div>
-  );
-}
-
 export function HubView() {
-  const [source, setSource] = useState<Source>('free');
+  const [source, setSource] = useState<Source>(() => (models.value.length ? 'installed' : 'free'));
   const [query, setQuery] = useState('');
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -162,7 +126,7 @@ export function HubView() {
   const load = async () => {
     setLoading(true); setError(null);
     try {
-      if (source === 'installed') { setEntries([]); return; }
+      if (source === 'installed' || source === 'collections') { setEntries([]); return; }
       if (source === 'huggingface') { setEntries(query.trim().length >= 2 ? await huggingFaceSearch(query.trim(), { ggufOnly: true }) : []); return; }
       const lists: CatalogEntry[][] = [];
       if (source === 'openrouter' || source === 'free') lists.push(await openRouterCatalog().catch((err) => { setError(`OpenRouter: ${errorMessage(err)}`); return []; }));
@@ -179,8 +143,8 @@ export function HubView() {
   return (
     <div class="content">
       <PageHeader title="Modelle" actions={<Pill tone={effectiveSettings.value.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{effectiveSettings.value.costPolicy.zeroCostMode ? 'FREE_ONLY' : 'Kosten erlaubt'}</Pill>}>Kostenlose Modelle finden, testen und verwalten.</PageHeader>
-      <Tabs value={source} onChange={(value) => { setSource(value); setCompare([]); }} tabs={[{ id: 'free', label: 'Kostenlos nutzbar', icon: 'bolt' }, { id: 'openrouter', label: 'OpenRouter' }, { id: 'huggingface', label: 'Open Weights (HF)' }, { id: 'installed', label: 'Mein Verzeichnis', count: installed.length }]} />
-      {source !== 'installed' ? (
+      <Tabs value={source} onChange={(value) => { setSource(value); setCompare([]); }} tabs={[{ id: 'installed', label: 'Meine Modelle', count: installed.length || null }, { id: 'collections', label: 'Sammlungen', count: collections.value?.items.length || null }, { id: 'free', label: 'Kostenlos entdecken', icon: 'bolt' }, { id: 'openrouter', label: 'OpenRouter' }, { id: 'huggingface', label: 'Open Weights (HF)' }]} />
+      {source !== 'installed' && source !== 'collections' ? (
         <div class="hub-filters">
           <form class="search-box" onSubmit={(event) => { event.preventDefault(); if (source === 'huggingface') void load(); }}><Icon name="search" size={16} /><input type="search" placeholder={source === 'huggingface' ? 'Modell suchen (z. B. qwen coder gguf) und Enter' : 'Filtern: Name, Anbieter…'} value={query} onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Suchen" /></form>
           <div class="chip-row">
@@ -198,10 +162,7 @@ export function HubView() {
           </tbody></table></div>
         </Card>
       ) : null}
-      {source === 'installed' ? (
-        installed.length ? <div class="installed-list">{[...installed].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.label.localeCompare(b.label)).map((model) => <InstalledRow key={model.id} model={model} />)}</div>
-          : <Empty icon="cube" title="Noch keine Modelle registriert">Richte einen kostenlosen Provider ein (Einrichtung → KI-Provider) oder füge Modelle aus den Katalogen hinzu.</Empty>
-      ) : loading ? <p class="muted center">Lade Katalog…</p> : filtered.length ? (
+      {source === 'installed' ? <MyModels /> : source === 'collections' ? <CollectionsPanel /> : loading ? <p class="muted center">Lade Katalog…</p> : filtered.length ? (
         <>
           <p class="muted small">{filtered.length} Modelle{entries.length !== filtered.length ? ` (von ${entries.length})` : ''}</p>
           <VirtualList items={filtered} rowHeight={132} height={Math.min(900, typeof window !== 'undefined' ? window.innerHeight - 260 : 600)} render={(entry) => <EntryCard key={entry.key} entry={entry} onOpen={() => setOpen(entry)} compare={compare.includes(entry.key)} onCompare={() => setCompare(compare.includes(entry.key) ? compare.filter((key) => key !== entry.key) : [...compare, entry.key].slice(-4))} />} />

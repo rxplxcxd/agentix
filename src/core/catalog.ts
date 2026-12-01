@@ -1,3 +1,4 @@
+import { capsFromOpenRouterStyle } from './providers/chat';
 import { modelCostClass } from './providers/registry';
 import type { CostClass, ModelCapability } from './types';
 
@@ -52,12 +53,11 @@ export async function openRouterCatalog(): Promise<CatalogEntry[]> {
   return (data.data ?? []).map((item: any): CatalogEntry => {
     const input = item.pricing?.prompt != null ? Number(item.pricing.prompt) * 1e6 : null;
     const output = item.pricing?.completion != null ? Number(item.pricing.completion) * 1e6 : null;
-    const params: string[] = item.supported_parameters ?? [];
     const costClass = modelCostClass('openrouter', item.id, { inputPerMTok: input, outputPerMTok: output });
     return {
       key: `openrouter::${item.id}`, source: 'openrouter', sourceLabel: 'OpenRouter', providerTemplateId: 'openrouter', modelId: item.id, name: item.name ?? item.id,
       vendor: String(item.id).split('/')[0], version: item.created ? new Date(item.created * 1000).toISOString().slice(0, 10) : null, license: null,
-      capabilities: ['chat', ...(params.includes('tools') ? ['tools' as const] : []), ...(params.includes('reasoning') ? ['reasoning' as const] : []), ...((item.architecture?.input_modalities ?? []).includes('image') ? ['vision' as const] : []), ...((item.context_length ?? 0) >= 100_000 ? ['long-context' as const] : [])],
+      capabilities: [...capsFromOpenRouterStyle(item).caps, ...((item.context_length ?? 0) >= 100_000 ? ['long-context'] : [])] as ModelCapability[],
       contextWindow: item.context_length ?? null, sizeBytes: null, parameters: null, quantizations: [], runtimes: ['hosted'], hosted: true, runnerCpuFit: 'unknown', hardware: 'Beim Anbieter gehostet',
       costClass, pricing: { inputPerMTok: input, outputPerMTok: output },
       costNote: costClass === 'free' ? 'Kostenlos (:free) – 50 Anfragen/Tag ohne gekauftes Guthaben' : `Kostenpflichtig: ${input?.toFixed(2) ?? '?'} $ / ${output?.toFixed(2) ?? '?'} $ pro 1 M Tokens`,

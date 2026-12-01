@@ -14,7 +14,7 @@ export async function providerCatalog(provider: ProviderConfig): Promise<Catalog
     const costClass = modelCostClass(provider.templateId, item.id, item.pricing);
     return {
       key: `${provider.id}::${item.id}`, source: 'provider', sourceLabel: template.label, providerTemplateId: provider.templateId, modelId: item.id, name: item.label || item.id, vendor: template.label, version: null, license: null,
-      capabilities: item.capabilities.filter((cap): cap is ModelCapability => ['chat', 'tools', 'vision', 'reasoning'].includes(cap)), contextWindow: item.contextWindow, sizeBytes: null, parameters: null, quantizations: [],
+      capabilities: item.capabilities as ModelCapability[], contextWindow: item.contextWindow, sizeBytes: null, parameters: null, quantizations: [],
       runtimes: ['hosted'], hosted: true, runnerCpuFit: 'unknown', hardware: 'Beim Anbieter gehostet', costClass, pricing: item.pricing,
       costNote: costClass === 'paid' ? 'Kostenpflichtig – im Zero-Cost-Modus blockiert' : template.freeTierSummary, description: item.description, url: template.docsUrl, downloads: null, updatedAt: null, rateLimitTier: null,
     };

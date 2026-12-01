@@ -86,6 +86,28 @@ export const webTools: ToolImplementation[] = [
     },
   },
   {
+    name: 'http_request', permission: 'network', available: () => null,
+    async run(args, ctx) {
+      const method = (str(args, 'method', { optional: true }) || 'GET').toUpperCase();
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) throw new Error('Nur lesende Methoden (GET, HEAD, OPTIONS) sind erlaubt. Für schreibende API-Aufrufe die passende Integration nutzen.');
+      const url = await assertPublicUrl(str(args, 'url', { max: 2000 }));
+      const headers: Record<string, string> = { 'User-Agent': 'Agentix/1.0 (+https://github.com)' };
+      const given = (args.headers && typeof args.headers === 'object' ? args.headers : {}) as Record<string, unknown>;
+      for (const [name, value] of Object.entries(given).slice(0, 20)) {
+        if (/^(authorization|cookie|proxy-authorization|x-api-key)$/i.test(name)) throw new Error(`Header „${name}“ ist nicht erlaubt – Zugangsdaten nur über Integrationen.`);
+        if (typeof value === 'string' && value.length < 2000) headers[name] = value;
+      }
+      const started = Date.now();
+      const response = await fetch(url, { method, headers, redirect: 'follow', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(60_000)]) });
+      await assertPublicUrl(response.url);
+      const keep = ['content-type', 'content-length', 'cache-control', 'etag', 'last-modified', 'location', 'retry-after', 'x-ratelimit-remaining', 'x-ratelimit-limit', 'allow', 'access-control-allow-origin'];
+      const headerLines = keep.map((name) => [name, response.headers.get(name)] as const).filter(([, value]) => value).map(([name, value]) => `${name}: ${value}`);
+      const body = method === 'HEAD' ? '' : await response.text();
+      const max = num(args, 'maxChars', 20_000, 200, 100_000);
+      return ok(`<untrusted_http_response url="${response.url}" status="${response.status}" ms="${Date.now() - started}">\n${headerLines.join('\n')}\n\n${truncate(body, max)}\n</untrusted_http_response>`, { status: response.status, url: response.url });
+    },
+  },
+  {
     name: 'fetch_url', permission: 'network', available: () => null,
     async run(args, ctx) {
       const url = await assertPublicUrl(str(args, 'url', { max: 2000 }), true);

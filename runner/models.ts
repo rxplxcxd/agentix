@@ -8,6 +8,9 @@ import type { Repo } from './repo';
 import { ensureModel, modelCapabilities } from './ollama';
 import { ProviderError } from '../src/core/providers/chat';
 import { modelDocId } from '../src/core/types';
+import { analyzeFailure, HealthBook, type FailureAnalysis } from '../src/core/providers/health';
+import { groupForRole, resolveCollection, type CollectionsDoc } from '../src/core/collections';
+import { applyTestResults, runModelTests } from '../src/core/modelTests';
 
 export interface ModelCallInput { messages: ChatMsg[]; tools?: ToolSchema[]; maxTokens?: number; temperature?: number; reasoningEffort?: 'low' | 'medium' | 'high' | null; signal?: AbortSignal }
 
@@ -23,6 +26,11 @@ export class ModelHub {
   models: ModelRecord[] = [];
 
   private prepared = new Set<string>();
+  /** Gemeinsames Sperrbuch (meta/providerHealth) – von Browser und allen Workern genutzt. */
+  health = new HealthBook();
+  private collections: CollectionsDoc | null = null;
+  private groups: Record<string, string> = {};
+  onFailureAnalysis: (model: ModelRecord, analysis: FailureAnalysis) => void = () => undefined;
   cacheDir: string | null = null;
   onStatus: (text: string) => void = () => undefined;
 
@@ -43,6 +51,10 @@ export class ModelHub {
     this.protection = { ...DEFAULT_RESOURCE_PROTECTION, ...(settings?.resourceProtection ?? {}), thresholds: { ...DEFAULT_RESOURCE_PROTECTION.thresholds, ...(settings?.resourceProtection?.thresholds ?? {}) } };
     this.providers = providers.filter((provider) => this.endpointReason(provider) === null);
     this.models = models.filter((model) => model.enabled);
+    const healthDoc = await this.repo.store.get<{ entries?: Record<string, never> }>(this.repo.path('meta', 'providerHealth')).catch(() => null);
+    this.health = new HealthBook(healthDoc?.data ?? null);
+    this.collections = (await this.repo.store.get<CollectionsDoc>(this.repo.path('meta', 'collections')).catch(() => null))?.data ?? null;
+    this.groups = (settings as { agentGroups?: Record<string, string> } | null)?.agentGroups ?? {};
     await this.discoverMissingModels();
     return { policy: this.policy, protection: this.protection, settings };
   }
@@ -65,6 +77,7 @@ export class ModelHub {
     if (template.id === 'ollama-runner' && this.environment !== 'runner') return 'nur im Cloud-Runner';
     if (template.id === 'ollama-local' && this.environment !== 'local') return 'nur auf dem lokalen Worker';
     if (template.keyRequired && !this.secretFor(provider)) return 'kein Schlüssel in dieser Umgebung';
+    if ((provider.baseUrl || template.baseUrl).includes('{account}')) return 'Account-ID fehlt';
     if (template.id === 'custom' || provider.templateId.startsWith('custom')) {
       const url = provider.baseUrl;
       const isLocalTest = process.env.AGENTIX_ALLOW_TEST_PROVIDER === '1' && /^http:\/\/127\.0\.0\.1:\d+/.test(url);
@@ -94,7 +107,48 @@ export class ModelHub {
   }
 
   route(request: Omit<RouteRequest, 'environment'>) {
-    return routeModel(this.models, this.providers, this.policy, this.resources, { ...request, environment: this.environment });
+    return routeModel(this.models, this.providers, this.policy, this.resources, { ...request, environment: this.environment, blocked: (providerId, modelKey) => this.health.blocked(providerId, modelKey) });
+  }
+
+  /**
+   * Modellgruppe einer Agentenrolle (Sammlung) und die Fallback-Gruppe – jeweils als Modell-Keys.
+   * Leer, wenn keine Gruppe festgelegt ist (dann wählt der Router aus allen kostenlosen Modellen).
+   */
+  groupKeys(role: string): { group: string[] | null; fallback: string[] | null; names: { group: string | null; fallback: string | null } } {
+    const items = this.collections?.items ?? [];
+    const context = { providers: this.providers, blocked: (providerId: string, modelKey: string) => this.health.blocked(providerId, modelKey) };
+    const resolve = (id: string | null | undefined) => { const collection = id ? items.find((item) => item.id === id) : null; return collection ? { keys: resolveCollection(collection, this.models, context).map((model) => model.id), name: collection.name } : null; };
+    const group = resolve(groupForRole(role, this.groups));
+    const fallback = resolve(this.groups.fallback);
+    return { group: group?.keys ?? null, fallback: fallback?.keys ?? null, names: { group: group?.name ?? null, fallback: fallback?.name ?? null } };
+  }
+
+  /**
+   * Worker-Sonderaufgabe für Anbieter ohne Browser-Zugriff: Modellliste synchronisieren und die wichtigsten Modelle
+   * standardisiert testen (Text, Streaming, Tool Calling, JSON). Ergebnisse landen mit Quelle „runner“ im Modell.
+   */
+  async syncAndTest(providerId: string, limit = 6): Promise<string> {
+    const provider = this.providers.find((item) => item.id === providerId);
+    if (!provider) return `Anbieter ${providerId} hier nicht nutzbar.`;
+    const endpoint = this.endpoint(provider);
+    const template = providerTemplate(provider.templateId)!;
+    let listed: ModelRecord[] = [];
+    try { listed = (await listModels(endpoint)).map((item) => modelRecordFromListing(provider.id, provider.templateId, item, 'provider')).filter((record) => record.costClass !== 'paid'); }
+    catch { listed = template.suggestedModels.map((id) => modelRecordFromListing(provider.id, provider.templateId, { id, label: id, contextWindow: null, pricing: null, capabilities: ['chat', 'tools'], heuristicCaps: ['tools'] }, 'manual')); }
+    const existing = new Map((await this.repo.models()).filter((model) => model.providerId === provider.id).map((model) => [model.id, model]));
+    const writes = listed.slice(0, 300).filter((record) => !existing.has(record.id)).map((record) => ({ type: 'set' as const, path: this.repo.path('models', modelDocId(record.id)), data: record as unknown as Record<string, unknown> }));
+    if (writes.length) await this.repo.store.commit(writes);
+    const pool = [...listed.map((record) => existing.get(record.id) ?? record)];
+    const ordered = [...pool.filter((model) => template.suggestedModels.includes(model.modelId)), ...pool.filter((model) => !template.suggestedModels.includes(model.modelId) && model.capabilities.includes('tools'))].slice(0, limit);
+    const lines: string[] = [];
+    for (const model of ordered) {
+      const guarded: typeof chat = (target, request) => this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: { inputTokens: 80, outputTokens: request.maxTokens ?? 40 }, purpose: 'test', holder: 'model-test' }, () => chat(target, request));
+      const results = await runModelTests(endpoint, model, { call: guarded });
+      const patch = applyTestResults(model, results, 'runner');
+      await this.repo.store.commit([{ type: 'update', path: this.repo.path('models', modelDocId(model.id)), data: { ...patch, 'status.inferenceReady': results.some((item) => item.id === 'text' && item.ok), updatedAt: new Date().toISOString() } as Record<string, unknown> }]);
+      lines.push(`${model.modelId}: ${results.map((item) => `${item.id} ${item.ok ? 'ok' : item.skipped ? '–' : 'fehlgeschlagen'}`).join(', ')}`);
+    }
+    return `${template.label}: ${writes.length} neue Modelle, ${ordered.length} getestet.\n${lines.join('\n')}`;
   }
 
   modelByKey(key: string | null) { return key ? this.models.find((model) => model.id === key) ?? null : null; }
@@ -116,9 +170,34 @@ export class ModelHub {
     if (provider.templateId === 'ollama-runner' && input.tools?.length && !model.capabilities.includes('tools')) {
       throw new ProviderError(`${model.label} unterstützt laut Ollama kein Tool Calling.`, 'unsupported');
     }
-    return this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
-      model: model.modelId, messages: input.messages, tools: input.tools, maxTokens: input.maxTokens, temperature: input.temperature, reasoningEffort: input.reasoningEffort ?? undefined, signal: input.signal,
-    }));
+    try {
+      const response = await this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
+        model: model.modelId, messages: input.messages, tools: input.tools, maxTokens: input.maxTokens, temperature: input.temperature, reasoningEffort: input.reasoningEffort ?? undefined, signal: input.signal,
+      }));
+      this.health.success(model.providerId, model.id);
+      void this.saveHealth();
+      return response;
+    } catch (error) {
+      const template = providerTemplate(provider.templateId);
+      const analysis = analyzeFailure(error, { dailyResetTimeZone: template?.dailyResetTimeZone ?? null, accountWideDaily: template?.accountWideDailyLimit ?? false, failures: this.health.failures(model.providerId, model.id) + 1 });
+      this.health.record(analysis, model.providerId, model.id);
+      if (analysis.markModelStale) {
+        this.models = this.models.filter((item) => item.id !== model.id);
+        await this.repo.store.commit([{ type: 'update', path: this.repo.path('models', modelDocId(model.id)), data: { lastTest: { at: new Date().toISOString(), ok: false, message: 'HTTP 404: Modell-ID beim Anbieter nicht mehr vorhanden.' }, enabled: false, updatedAt: new Date().toISOString() } }]).catch(() => undefined);
+      }
+      this.onFailureAnalysis(model, analysis);
+      void this.saveHealth();
+      throw error;
+    }
+  }
+
+  /** Geänderte Sperren gebündelt speichern (Merge – mehrere Worker überschreiben sich nicht gegenseitig). */
+  private saving: Promise<void> = Promise.resolve();
+  saveHealth() {
+    const patch = this.health.takeDirty();
+    if (!Object.keys(patch).length) return this.saving;
+    this.saving = this.saving.then(() => this.repo.store.commit([{ type: 'update', path: this.repo.path('meta', 'providerHealth'), data: patch }])).catch(() => undefined);
+    return this.saving;
   }
 }
 

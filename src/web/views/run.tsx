@@ -180,12 +180,14 @@ function liveStatuses(run: Run, events: AgentEvent[], agents: AgentInstance[]): 
 /** Kompakte Auftragskarte direkt im Chat. */
 export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpenWorkspace: () => void; onOpenFile: (path: string) => void }) {
   const now = useNow();
-  const data = useRunData(run.id);
+  // Laufende Aufträge offen, abgeschlossene kompakt – weniger Scrollen im Chat.
+  const [expanded, setExpanded] = useState(() => !['completed', 'cancelled'].includes(run.status));
+  // Eingeklappte, beendete Aufträge brauchen keine Live-Abfragen (spart Rechenzeit und Firestore-Lesevorgänge).
+  const settled = ['completed', 'cancelled', 'failed'].includes(run.status);
+  const data = useRunData(expanded || !settled ? run.id : null);
   const progress = progressOf(data.tasks, data.tasks.find((task) => task.parentId === null)?.id ?? null);
   const subagents = data.agents.filter((agent) => agent.parentId);
   const images = data.artifacts.filter((artifact) => artifact.kind === 'image').slice(-4);
-  // Laufende Aufträge offen, abgeschlossene kompakt – weniger Scrollen im Chat.
-  const [expanded, setExpanded] = useState(() => !['completed', 'cancelled'].includes(run.status));
   const time = elapsed(run, now);
   return (
     <article class={`run-card run-${run.status}`} aria-live="polite">
@@ -461,7 +463,11 @@ const SWITCH_MODE = { auto: 'Automatic Smart Switch', ask: 'Ask Before Switching
 /** Gesamten Agentenverlauf (Nachrichten, Werkzeuge mit Ein-/Ausgaben, Diffs, Ergebnis) in die Zwischenablage. */
 export function CopyRunButton({ run, data }: { run: Run; data: ReturnType<typeof useRunData> }) {
   const [done, setDone] = useState(false);
-  return <IconButton icon={done ? 'check' : 'copy'} label="Verlauf kopieren" onClick={async () => { if (await copyText(buildRunTranscript(run, data.events, data.agents))) { setDone(true); setTimeout(() => setDone(false), 1500); toast('Agentenverlauf kopiert.', 'success'); } }} />;
+  return <IconButton icon={done ? 'check' : 'copy'} label="Verlauf kopieren" onClick={async () => {
+    // Eingeklappte Karten laden keine Live-Daten – für den Export einmalig nachladen.
+    let events = data.events; let agents = data.agents;
+    if (!events.length && db.value) { events = (await db.value.query<{ events: AgentEvent[] }>(`runs/${run.id}/events`, { orderBy: ['seq', 'asc'] })).flatMap((batch) => batch.events); agents = await db.value.query<AgentInstance>(`runs/${run.id}/agents`); }
+    if (await copyText(buildRunTranscript(run, events, agents))) { setDone(true); setTimeout(() => setDone(false), 1500); toast('Agentenverlauf kopiert.', 'success'); } }} />;
 }
 
 /** Auftrag als Markdown-Bericht herunterladen (Aufgaben, Ergebnisse, Dateien, Checkpoints, Modellwechsel). */
