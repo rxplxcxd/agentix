@@ -49,3 +49,15 @@ gespeichert. Siehe MODEL_CATALOG.md.
 - NVIDIA NIM (Drittquelle): https://mvalentsev.github.io/awesome-free-ai-coding/providers/nvidia-nim/
 - Cerebras (Drittquelle): https://toolfreebie.com/cerebras-free-api/
 - SambaNova (Drittquelle): https://pricepertoken.com/endpoints/sambanova/free
+
+## Aufruf direkt aus dem Browser (CORS) – gemessen
+Gemessen am 01.12.2026 in der CI (`scripts/cors-probe.mjs`, nur Preflight-Anfragen ohne Schlüssel, Herkunft
+`https://rxplxcxd.github.io`). Die Prüfung läuft bei jedem CI-Lauf erneut.
+
+| Anbieter | Browser-Chat | Im Chat |
+|---|---|---|
+| OpenRouter, Google Gemini, Groq, Mistral, Hugging Face, Cerebras, OVHcloud, Cohere | ✅ erlaubt | direkt, mit Streaming |
+| GitHub Models, Ollama Cloud, NVIDIA NIM, Z.ai, Cloudflare Workers AI, SambaNova | ❌ nicht erlaubt | Antwort über den Cloud-Worker (Start meist 30–60 s) |
+
+Eigene Endpunkte: Die App erkennt eine CORS-Sperre selbst (Server ohne CORS erreichbar, mit CORS nicht) und merkt
+sie sich je Gerät; danach antwortet der Worker.

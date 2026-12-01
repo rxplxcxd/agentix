@@ -28,7 +28,7 @@ export interface ProviderTemplate {
   sources: Array<{ label: string; url: string }>;
   /** Rücksetzzeitpunkt der Tageslimits, wenn offiziell belegt. */
   dailyResetTimeZone: string | null;
-  /** Direkter Aufruf aus dem Browser (CORS) – 'unknown' wird beim Test ermittelt. */
+  /** Direkter Aufruf aus dem Browser (CORS). Gemessen per Preflight in der CI (scripts/cors-probe.mjs, 01.12.2026); 'unknown' erkennt die App selbst. */
   browserCors: boolean | 'unknown';
   runnerSecret: string;
   modelsEndpoint: boolean;
@@ -157,7 +157,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Kostenloser Zugang zum Ausprobieren (Prototyping) ohne Karte, mit NVIDIA-Developer-Konto und Telefonverifizierung. Rate-Limit laut Drittquellen ≈ 40 Anfragen/Minute; das eigene Limit steht im Konto.',
     limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'third-party',
     sources: [{ label: 'NVIDIA NIM API Quickstart', url: 'https://docs.api.nvidia.com/nim/docs/api-quickstart' }, { label: 'Drittquelle: NIM free tier (2026)', url: 'https://mvalentsev.github.io/awesome-free-ai-coding/providers/nvidia-nim/' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'NVIDIA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: false, runnerSecret: 'NVIDIA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['openai/gpt-oss-120b', 'qwen/qwen3-coder-480b-a35b-instruct', 'meta/llama-3.3-70b-instruct'],
     notes: ['Laut NVIDIA für Prototyping gedacht, nicht für Produktivbetrieb.', 'Ausgelastete Modelle können unter dem Limit mit 429 antworten.'], runnerBuiltin: false, local: false,
   },
@@ -168,7 +168,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Ohne Konto und ohne Schlüssel nutzbar: 2 Anfragen pro Minute je IP und Modell (offizielle Doku). Langsam, aber ein Rückfall, der nie Geld kostet.',
     limits: [{ metric: 'requests', window: 'minute', value: 2, scope: 'model', note: 'anonym, je IP und Modell' }], limitsVerifiedAt: '2026-12-01', evidence: 'official',
     sources: [{ label: 'OVHcloud – AI Endpoints: Capabilities and Limitations', url: 'https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-capabilities' }, { label: 'OVHcloud – Function Calling', url: 'https://help.ovhcloud.com/csm/en-public-cloud-ai-endpoints-function-calling?id=kb_article_view&sysparm_article=KB0071906' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: '', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: true, runnerSecret: '', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['gpt-oss-120b', 'Meta-Llama-3_3-70B-Instruct'], notes: ['Kein Tageslimit dokumentiert, nur Minutenlimit.', 'Tool Calling laut OVHcloud-Doku für ausgewählte Modelle.'], runnerBuiltin: true, local: false,
   },
   {
@@ -178,7 +178,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Laut offizieller Preisliste sind GLM-4.5-Flash (Text) und GLM-4.6V-Flash (Bildverständnis) kostenlos. Alle anderen GLM-Modelle sind kostenpflichtig und bleiben gesperrt.',
     limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'official',
     sources: [{ label: 'Z.ai – Pricing', url: 'https://docs.z.ai/guides/overview/pricing' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'ZAI_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: false, runnerSecret: 'ZAI_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['glm-4.5-flash'], notes: ['Rate-Limits nicht veröffentlicht (UNKNOWN).'], runnerBuiltin: false, local: false,
   },
   {
@@ -200,7 +200,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Free-Tier ohne Zahlungsmethode laut Drittquellen (je Modell ≈ 20 Anfragen/Minute, 20/Tag, 200 000 Tokens/Tag); die Anmeldeseite verlangt teils Guthaben – widersprüchlich, daher nur nach deiner Bestätigung.',
     limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'conflicting',
     sources: [{ label: 'SambaNova – Rate limits', url: 'https://docs.sambanova.ai/cloud/docs/get-started/rate-limits' }, { label: 'Drittquelle: SambaNova free tier', url: 'https://pricepertoken.com/endpoints/sambanova/free' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'SAMBANOVA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: false, runnerSecret: 'SAMBANOVA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['gpt-oss-120b', 'Meta-Llama-3.3-70B-Instruct', 'DeepSeek-V3.1'], notes: ['Status widersprüchlich – Kostenklasse erst nach erfolgreichem Test und Bestätigung.'], runnerBuiltin: false, local: false,
   },
   {
@@ -210,7 +210,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Trial-Schlüssel kostenlos ohne Karte, laut Cohere nur für Tests und nicht-kommerzielle Nutzung; Monatskontingent laut Drittquellen ≈ 1 000 Aufrufe.',
     limits: [], limitsVerifiedAt: '2026-12-01', evidence: 'third-party',
     sources: [{ label: 'Cohere – Rate limits', url: 'https://docs.cohere.com/docs/rate-limits' }, { label: 'Cohere – OpenAI compatibility', url: 'https://docs.cohere.com/docs/compatibility-api' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'COHERE_API_KEY', modelsEndpoint: false, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: true, runnerSecret: 'COHERE_API_KEY', modelsEndpoint: false, statusEndpoint: null,
     suggestedModels: ['command-a-03-2025', 'command-r-plus-08-2024'], notes: ['Nicht-kommerzielle Nutzung – bitte Nutzungsbedingungen beachten.'], runnerBuiltin: false, local: false,
   },
   ...(['openai', 'deepseek', 'kimi', 'together', 'cerebras'] as const).map((id): ProviderTemplate => ({
@@ -222,7 +222,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     docsUrl: ({ openai: 'https://platform.openai.com/docs/pricing', deepseek: 'https://api-docs.deepseek.com/quick_start/pricing', kimi: 'https://platform.moonshot.ai/docs/pricing', together: 'https://www.together.ai/pricing', cerebras: 'https://inference-docs.cerebras.ai/support/rate-limits' })[id],
     defaultCostClass: 'paid', freeRequiresConfirmation: false,
     freeTierSummary: id === 'cerebras' ? 'Das kostenlose Angebot (1 Mio. Tokens/Tag ohne Karte) wurde laut mehreren Quellen im Juli 2026 durch eine Testphase mit 5 $ Guthaben ersetzt, die eine Zahlungsmethode verlangt – daher gesperrt.' : 'Kostenpflichtige Abrechnung pro Token.',
-    limits: [], limitsVerifiedAt: VERIFIED, sources: [], dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: `${id.toUpperCase()}_API_KEY`,
+    limits: [], limitsVerifiedAt: VERIFIED, sources: [], dailyResetTimeZone: null, browserCors: id === 'cerebras' ? true : 'unknown', runnerSecret: `${id.toUpperCase()}_API_KEY`,
     modelsEndpoint: true, statusEndpoint: null, suggestedModels: [], notes: ['Im Zero-Cost-Modus vollständig blockiert.'], runnerBuiltin: false, local: false,
   })),
 ];
