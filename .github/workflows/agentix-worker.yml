@@ -64,7 +64,9 @@ jobs:
           # Alle Repository-Secrets als JSON: der Runner übernimmt nur AGENTIX_SECRET_* und bekannte Anbieter-Secrets
           # und entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
           AGENTIX_ALL_SECRETS: ${{ toJSON(secrets) }}
-
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       - name: Werkzeug-Cache speichern
         if: always() && steps.runner.outputs.cache_changed == 'true'
         uses: actions/cache/save@v4
