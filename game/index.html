@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Astro-Bot & The Neon Core | 2D Platformer</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            background-color: #0b0c10;
+            color: #66fcf1;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        #game-container {
+            position: relative;
+            width: 960px;
+            height: 540px;
+            max-width: 100vw;
+            max-height: 100vh;
+            box-shadow: 0 0 30px rgba(102, 252, 241, 0.3);
+            border: 2px solid #45a29e;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #000;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            image-rendering: pixelated;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 15px;
+        }
+        .hud-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(11, 12, 16, 0.75);
+            padding: 8px 16px;
+            border-radius: 6px;
+            border: 1px solid rgba(102, 252, 241, 0.3);
+            font-weight: bold;
+            font-size: 16px;
+            letter-spacing: 1px;
+            text-shadow: 0 0 5px #66fcf1;
+        }
+        .hearts {
+            color: #ff0055;
+            font-size: 20px;
+            letter-spacing: 4px;
+            text-shadow: 0 0 8px #ff0055;
+        }
+        .dash-bar-container {
+            width: 80px;
+            height: 8px;
+            background: #1f2833;
+            border: 1px solid #45a29e;
+            border-radius: 4px;
+            overflow: hidden;
+            margin-left: 10px;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .dash-bar-fill {
+            height: 100%;
+            width: 100%;
+            background: #45a29e;
+            transition: width 0.1s linear;
+        }
+        .dash-ready {
+            background: #66fcf1 !important;
+            box-shadow: 0 0 8px #66fcf1;
+        }
+        #dialog-box {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 85%;
+            background: rgba(15, 23, 42, 0.95);
+            border: 2px solid #66fcf1;
+            border-radius: 8px;
+            padding: 16px 20px;
+            color: #e2e8f0;
+            box-shadow: 0 0 20px rgba(102, 252, 241, 0.4);
+            pointer-events: auto;
+            display: none;
+            animation: fadeIn 0.3s ease;
+        }
+        #dialog-box .speaker {
+            color: #66fcf1;
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 6px;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+        }
+        #dialog-box .text {
+            font-size: 16px;
+            line-height: 1.4;
+            min-height: 40px;
+        }
+        #dialog-box .prompt {
+            text-align: right;
+            font-size: 12px;
+            color: #45a29e;
+            margin-top: 6px;
+            animation: pulse 1s infinite alternate;
+        }
+        #overlay-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(11, 12, 16, 0.88);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            z-index: 10;
+            text-align: center;
+            padding: 20px;
+        }
+        h1 {
+            font-size: 38px;
+            margin-bottom: 12px;
+            color: #66fcf1;
+            text-shadow: 0 0 15px #66fcf1;
+            letter-spacing: 2px;
+        }
+        p {
+            font-size: 16px;
+            color: #c5c6c7;
+            margin-bottom: 20px;
+            max-width: 600px;
+            line-height: 1.5;
+        }
+        .btn {
+            background: linear-gradient(135deg, #45a29e, #66fcf1);
+            color: #0b0c10;
+            border: none;
+            padding: 12px 32px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 0 15px rgba(102, 252, 241, 0.5);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 25px rgba(102, 252, 241, 0.8);
+            background: linear-gradient(135deg, #66fcf1, #ffffff);
+        }
+        .controls-hint {
+            margin-top: 25px;
+            background: rgba(31, 40, 51, 0.8);
+            padding: 12px 20px;
+            border-radius: 6px;
+            border: 1px solid #45a29e;
+            font-size: 14px;
+        }
+        .controls-grid {
+            display: grid;
+            grid-template-columns: auto auto;
+            gap: 8px 20px;
+            text-align: left;
+            margin-top: 8px;
+            color: #66fcf1;
+        }
+        .key {
+            background: #0b0c10;
+            padding: 2px 8px;
+            border-radius: 4px;
+            border: 1px solid #45a29e;
+            font-family: monospace;
+            color: #fff;
+        }
+
+        /* Mobile Controls */
+        #touch-controls {
+            position: absolute;
+            bottom: 10px;
+            left: 0;
+            width: 100%;
+            display: none;
+            justify-content: space-between;
+            padding: 0 20px;
+            pointer-events: auto;
+        }
+        .touch-group {
+            display: flex;
+            gap: 12px;
+        }
+        .touch-btn {
+            width: 55px;
+            height: 55px;
+            background: rgba(102, 252, 241, 0.2);
+            border: 2px solid #66fcf1;
+            border-radius: 50%;
+            color: #fff;
+            font-size: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            user-select: none;
+            touch-action: manipulation;
+        }
+        .touch-btn:active {
+            background: rgba(102, 252, 241, 0.6);
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translate(-50%, 10px); }
+            to { opacity: 1; transform: translate(-50%, 0); }
+        }
+        @keyframes pulse {
+            from { opacity: 0.5; }
+            to { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+        <div id="ui-layer">
+            <div class="hud-top">
+                <div>LIVES: <span id="hud-lives" class="hearts">♥♥♥</span></div>
+                <div>CRYSTALS: <span id="hud-crystals" style="color: #66fcf1;">0 / 0</span></div>
+                <div>
+                    DASH:
+                    <div class="dash-bar-container">
+                        <div id="dash-bar-fill" class="dash-bar-fill dash-ready"></div>
+                    </div>
+                </div>
+                <div>LEVEL: <span id="hud-level" style="color: #66fcf1;">1</span></div>
+                <button id="mute-btn" style="background: none; border: 1px solid #45a29e; color: #66fcf1; padding: 2px 8px; border-radius: 4px; cursor: pointer; pointer-events: auto;">🔊 Tone: AN</button>
+            </div>
+
+            <div id="dialog-box">
+                <div class="speaker" id="dialog-speaker">ASTRO-BOT</div>
+                <div class="text" id="dialog-text">...</div>
+                <div class="prompt">[ Drücke LEERTASTE oder KLICKE zum Fortfahren ]</div>
+            </div>
+
+            <div id="touch-controls">
+                <div class="touch-group">
+                    <div class="touch-btn" id="t-left">◄</div>
+                    <div class="touch-btn" id="t-right">►</div>
+                </div>
+                <div class="touch-group">
+                    <div class="touch-btn" id="t-dash" style="font-size:14px; font-weight:bold;">DASH</div>
+                    <div class="touch-btn" id="t-jump">▲</div>
+                </div>
+            </div>
+        </div>
+
+        <div id="overlay-screen">
+            <h1 id="overlay-title">ASTRO-BOT & THE NEON CORE</h1>
+            <p id="overlay-desc">Hilf Astro-Bot, von der verlassenen Neon-Station zu entkommen! Sammle Energiekristalle, weiche Hindernissen aus und aktiviere das Portal.</p>
+            <button class="btn" id="start-btn">SPIEL STARTEN</button>
+
+            <div class="controls-hint">
+                <strong>STEUERUNG:</strong>
+                <div class="controls-grid">
+                    <div>Bewegen: <span class="key">A</span> <span class="key">D</span> / <span class="key">◄</span> <span class="key">►</span></div>
+                    <div>Springen: <span class="key">W</span> / <span class="key">▲</span> / <span class="key">SPACE</span></div>
+                    <div>Dash (Sprint): <span class="key">SHIFT</span> / <span class="key">X</span></div>
+                    <div>Dialoge: <span class="key">ENTER</span> / <span class="key">SPACE</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="game.js"></script>
+</body>
+</html>
