@@ -14,7 +14,7 @@ import { TypedMarkdown } from '../ui/typewriter';
 import { Thinker, useElapsed } from '../ui/thinker';
 import { useDictation } from '../services/speech';
 import { copyText } from '../ui/markdown';
-import { Button, IconButton, Meter, Pill, QualityBadge, Sheet, Toggle } from '../ui/primitives';
+import { Button, IconButton, Meter, QualityBadge, Sheet, Toggle } from '../ui/primitives';
 import { LiveDeck, RunCard, WorkspacePanel, type WorkspaceTab } from './run';
 
 function TemplateRow({ onUse }: { onUse: (template: WorkflowTemplate) => void }) {
@@ -111,7 +111,7 @@ function StreamThinking({ stream, historyLength }: { stream: StreamState; histor
 }
 
 /** Kompakte Limit-Anzeige direkt im Chat (aufklappbares Panel). */
-function LimitButton({ modelKey }: { modelKey: string | null }) {
+function LimitButton({ modelKey, agent, preferred, setPreferred }: { modelKey: string | null; agent: boolean; preferred: string | null; setPreferred: (key: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const now = useNow(10_000);
   const [snapshots, setSnapshots] = useState<ResourceSnapshot[]>([]);
@@ -125,11 +125,23 @@ function LimitButton({ modelKey }: { modelKey: string | null }) {
   const thresholds = effectiveSettings.value.resourceProtection.thresholds;
   return (
     <>
-      <button type="button" class={`limit-btn ${worst != null && worst >= thresholds.warn ? 'warn' : ''}`} onClick={() => setOpen(true)} aria-label="Ressourcen und Limits">
-        <Icon name="gauge" size={15} /><span>{model ? model.label.split('/').pop() : 'Auto'}</span>{worst != null ? <i style={{ width: `${Math.min(100, worst * 100)}%` }} /> : null}
+      <button type="button" class={`model-pick ${worst != null && worst >= thresholds.warn ? 'warn' : ''}`} onClick={() => setOpen(true)} aria-label="Modell und Limits" title="Modell und Limits">
+        <span class="clamp1">{agent ? 'Agent · ' : ''}{model ? model.label.split('/').pop() : 'Auto'}</span>
+        {worst != null ? <span class="usage-ring" style={{ '--p': Math.min(1, worst) } as Record<string, number>} aria-label={`${Math.round(worst * 100)} % Kontingent genutzt`} /> : null}
+        <Icon name="down" size={13} />
       </button>
-      <Sheet open={open} title="Limits & Ressourcen" onClose={() => setOpen(false)}>
+      <Sheet open={open} title="Modell & Limits" onClose={() => setOpen(false)}>
         <div class="limit-panel">
+          {!agent ? (
+            <section><h3>Modell für diesen Chat</h3>
+              <div class="model-list" role="radiogroup" aria-label="Modell">
+                {[null, ...models.value.filter((item) => item.enabled && item.costClass !== 'paid').map((item) => item.id)].map((key) => {
+                  const item = key ? models.value.find((entry) => entry.id === key) : null;
+                  return <button type="button" role="radio" aria-checked={preferred === key} key={key ?? 'auto'} class={`model-option ${preferred === key ? 'active' : ''}`} onClick={() => setPreferred(key)}><span><strong>{item ? item.label.split('/').pop() : 'Automatisch'}</strong><small class="muted">{item ? `${item.providerId}${item.capabilities.includes('reasoning') ? ' · Reasoning' : ''}` : 'schnellstes verfügbares kostenloses Modell'}</small></span>{preferred === key ? <Icon name="check" size={16} /> : null}</button>;
+                })}
+              </div>
+            </section>
+          ) : <section><h3>Agentenmodell</h3><p class="muted small">Agenten nutzen automatisch das beste kostenlose Modell mit Werkzeugen und wechseln bei Limits. Den Wechselmodus legst du über „+“ fest.</p></section>}
           <section><h3>Aktuelles Modell</h3><p><strong>{model?.label ?? 'Automatische Auswahl'}</strong>{model ? <span class="muted"> · {model.providerId}</span> : null}</p>
             {snapshots.length ? snapshots.map((snapshot) => (
               <div class="res-row" key={snapshot.resourceId}><span>{snapshot.label}</span><strong>{snapshot.limit != null ? `${formatNumber(snapshot.used)} / ${formatNumber(snapshot.limit)}` : `${formatNumber(snapshot.used)} genutzt · Limit UNKNOWN`}</strong><QualityBadge quality={snapshot.quality} /><Meter ratio={snapshot.ratio} />{snapshot.resetAt ? <small class="muted">Reset {relTime(snapshot.resetAt, now)}</small> : null}</div>
@@ -152,10 +164,13 @@ export const SWITCH_MODE_LABEL: Record<ModelPolicy['mode'], { title: string; tex
   lock: { title: 'Manual Model Lock', text: 'Nur das gewählte Modell arbeitet. Ist es nicht verfügbar, wird der Auftrag gesichert und pausiert.' },
 };
 
-function ModesSheet({ open, onClose, modes, setModes, agent, setAgent, policy, setPolicy }: { open: boolean; onClose: () => void; modes: ModeId[]; setModes: (modes: ModeId[]) => void; agent: boolean; setAgent: (value: boolean) => void; policy: ModelPolicy; setPolicy: (policy: ModelPolicy) => void }) {
+function ModesSheet({ open, onClose, modes, setModes, agent, setAgent, policy, setPolicy, projectId, setProjectId, onSaveTemplate }: { open: boolean; onClose: () => void; modes: ModeId[]; setModes: (modes: ModeId[]) => void; agent: boolean; setAgent: (value: boolean) => void; policy: ModelPolicy; setPolicy: (policy: ModelPolicy) => void; projectId: string | null; setProjectId: (id: string | null) => void; onSaveTemplate: (() => void) | null }) {
   const toolModels = models.value.filter((model) => model.enabled && model.capabilities.includes('tools') && model.costClass !== 'paid');
   return (
-    <Sheet open={open} title="Arbeitsmodus" onClose={onClose}>
+    <Sheet open={open} title="Optionen" onClose={onClose}>
+      <label class="field"><span class="field-label">Projekt</span><select value={projectId ?? ''} onChange={(event) => setProjectId((event.target as HTMLSelectElement).value || null)} aria-label="Projekt">
+        <option value="">Kein Projekt</option>{projects.value.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+      </select></label>
       <Toggle checked={agent} onChange={setAgent} label="Agentenmodus (Cloud-Worker)" description="Der Auftrag wird dauerhaft gespeichert und von einem Cloud-Worker mit echten Werkzeugen bearbeitet – auch wenn du die App schließt." />
       {agent ? (
         <div class="switch-modes" role="radiogroup" aria-label="Modellwechsel">
@@ -177,7 +192,7 @@ function ModesSheet({ open, onClose, modes, setModes, agent, setAgent, policy, s
           );
         })}
       </div>
-      <div class="sheet-actions"><Button variant="primary" onClick={onClose}>Fertig</Button></div>
+      <div class="sheet-actions">{onSaveTemplate ? <Button variant="ghost" icon="history" onClick={() => { onSaveTemplate(); onClose(); }}>Als Vorlage speichern</Button> : null}<Button variant="primary" onClick={onClose}>Fertig</Button></div>
     </Sheet>
   );
 }
@@ -234,6 +249,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const dictation = useDictation({ getText: () => textRef.current, setText, onError: (message) => toast(message, 'error') });
   const desktop = useMedia('(min-width: 1100px)');
   const wide = useMedia('(min-width: 1640px)');
+  const roomy = useMedia('(min-width: 900px)');
   const touch = useMedia('(pointer: coarse)');
 
 
@@ -286,9 +302,20 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const empty = !chatId || (messages && !messages.length && !stream);
   const { ref: scrollRef, jump, away } = useStickToBottom(`${chatId}:${messages?.length}:${stream?.text.length}:${chatRuns.map((run) => run.updatedAt).join()}`, !empty);
 
+  // Als Element (nicht als Komponente), damit es beim Tippen nicht neu montiert wird.
+  const starters = (
+    <div class="starters">
+              <TemplateRow onUse={(template) => { setAgent(template.agent && cloud.value); setModes(template.modes); setText(template.prompt); if (template.modelPolicy) setPolicy(template.modelPolicy); setProjectId(template.projectId); setTimeout(() => input.current?.focus(), 50); }} />
+        <div class="suggestions">{SUGGESTIONS.map((item) => (
+          <button type="button" key={item.title} class="suggestion" onClick={() => { if (item.agent && !cloud.value) { setText(item.text); return; } void send({ text: item.text, agent: item.agent, modes: item.modes }); }}>
+            <Icon name={item.icon} size={18} /><strong>{item.title}</strong><small>{item.text}</small>
+          </button>
+        ))}</div>
+    </div>
+  );
   return (
     <div class={`chat-layout ${desktop && activeRun ? 'with-workspace' : ''} ${wide && activeRun ? 'with-deck' : ''}`}>
-      <section class="chat-main">
+      <section class={`chat-main ${empty && roomy ? 'centered' : ''}`}>
         <div class="chat-scroll" ref={scrollRef}>
           {empty ? (
             <div class="welcome">
@@ -297,12 +324,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
               <p class="lede">Beschreib deine Idee – Agenten programmieren, testen und recherchieren in der Cloud. Mit kostenlosen Modellen, ohne Abo.</p>
               {!cloud.value ? <div class="run-note"><Icon name="cloud" size={15} /> Melde dich an, damit Agenten in der Cloud weiterarbeiten.</div> : null}
               {cloud.value && !effectiveSettings.value.github?.installedAt ? <div class="run-note"><Icon name="settings" size={15} /> Noch kein Cloud-Worker eingerichtet. <button type="button" class="link" onClick={() => navigate('setup')}>Einrichten</button></div> : null}
-              <TemplateRow onUse={(template) => { setAgent(template.agent && cloud.value); setModes(template.modes); setText(template.prompt); if (template.modelPolicy) setPolicy(template.modelPolicy); setProjectId(template.projectId); setTimeout(() => input.current?.focus(), 50); }} />
-              <div class="suggestions">{SUGGESTIONS.map((item) => (
-                <button type="button" key={item.title} class="suggestion" onClick={() => { if (item.agent && !cloud.value) { setText(item.text); return; } void send({ text: item.text, agent: item.agent, modes: item.modes }); }}>
-                  <Icon name={item.icon} size={18} /><strong>{item.title}</strong><small>{item.text}</small>
-                </button>
-              ))}</div>
+              {!roomy ? starters : null}
             </div>
           ) : (
             <div class="messages" key={chatId ?? 'new'}>
@@ -323,23 +345,18 @@ export function ChatView({ chatId }: { chatId: string | null }) {
           {!desktop && activeRun ? <button type="button" class="workspace-bar" onClick={() => setMobileWorkspace(true)}><span class={`run-orb ${activeRun.status}`} /><span class="clamp1">{activeRun.currentActivity || activeRun.title}</span><strong>Arbeitsbereich</strong><Icon name="chevron" size={14} /></button> : null}
           {modeIssues.length ? <div class="mode-issues">{modeIssues.map((issue) => <div key={issue.mode + issue.message} class={`run-note ${issue.severity === 'blocking' ? 'error' : ''}`}><Icon name="alert" size={14} /> {MODES.find((mode) => mode.id === issue.mode)?.label}: {issue.message}</div>)}</div> : null}
           <div class={`composer ${agent ? 'agent' : ''} ${dictation.active ? 'dictating' : ''}`}>
-            {agent || modes.length ? <div class="composer-chips">{agent ? <Pill tone="violet" dot>Agent</Pill> : null}{modes.map((id) => <button type="button" key={id} class="chip active" onClick={() => setModes(modes.filter((mode) => mode !== id))}>{MODES.find((mode) => mode.id === id)?.label} <Icon name="close" size={11} /></button>)}</div> : null}
+            {modes.length ? <div class="composer-chips">{modes.map((id) => <button type="button" key={id} class="chip active" onClick={() => setModes(modes.filter((mode) => mode !== id))}>{MODES.find((mode) => mode.id === id)?.label} <Icon name="close" size={11} /></button>)}</div> : null}
             <textarea ref={input} value={text} rows={1} enterkeyhint={touch ? 'enter' : 'send'} placeholder={dictation.active ? 'Ich höre zu …' : agent ? 'Was sollen deine Agenten bauen?' : 'Frag etwas oder beschreibe eine Idee'} aria-label="Nachricht"
               onInput={(event) => { if (dictation.active) dictation.cancel(); setText((event.target as HTMLTextAreaElement).value); }}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !touch && !event.isComposing) { event.preventDefault(); void send(); } }} />
             <div class="composer-bar">
               <div class="composer-left">
-                <IconButton icon="layers" label="Arbeitsmodus wählen" class={agent || modes.length ? 'active' : ''} onClick={() => setModesOpen(true)} />
-                <select class="project-select" value={projectId ?? ''} onChange={(event) => setProjectId((event.target as HTMLSelectElement).value || null)} aria-label="Projekt">
-                  <option value="">Kein Projekt</option>{projects.value.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-                </select>
-                {!agent ? <select class="model-select" value={preferred ?? ''} onChange={(event) => setPreferred((event.target as HTMLSelectElement).value || null)} aria-label="Modell">
-                  <option value="">Modell automatisch</option>{models.value.filter((model) => model.enabled && model.costClass !== 'paid').map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
-                </select> : null}
-                <LimitButton modelKey={agent ? agentModel?.id ?? null : chatModel} />
-                {text.trim().length > 8 ? <IconButton icon="history" label="Als Vorlage speichern" onClick={() => void saveTemplate()} /> : null}
+                <IconButton icon="plus" label="Arbeitsmodus wählen" class={`composer-plus ${modes.length ? 'active' : ''}`} onClick={() => setModesOpen(true)} />
+                <button type="button" class={`agent-toggle ${agent ? 'on' : ''}`} aria-pressed={agent} title="Agentenmodus: arbeitet mit echten Werkzeugen in der Cloud" onClick={() => { if (!agent && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(!agent); }}><Icon name="agent" size={15} /><span>Agent</span></button>
+                {projectId ? <button type="button" class="chip project-chip" onClick={() => setModesOpen(true)} title="Projekt ändern"><Icon name="folder" size={13} /><span class="clamp1">{projects.value.find((item) => item.id === projectId)?.name ?? 'Projekt'}</span></button> : null}
               </div>
               <div class="composer-right">
+                <LimitButton modelKey={agent ? agentModel?.id ?? null : chatModel} agent={agent} preferred={preferred} setPreferred={setPreferred} />
                 {dictation.state !== 'unsupported' || !text.trim() ? <button type="button" class={`mic ${dictation.active ? 'live' : ''} ${dictation.hearing ? 'hearing' : ''}`} aria-pressed={dictation.active} aria-label={dictation.active ? 'Diktat beenden' : 'Diktieren'} title={dictation.active ? 'Diktat beenden' : 'Diktieren'} onClick={() => (dictation.active ? dictation.stop() : dictation.start())}>
                   {dictation.active ? <span class="mic-bars" aria-hidden="true"><i /><i /><i /><i /></span> : <Icon name="mic" size={18} />}
                 </button> : null}
@@ -347,13 +364,14 @@ export function ChatView({ chatId }: { chatId: string | null }) {
               </div>
             </div>
           </div>
+          {empty && roomy ? starters : null}
           <p class="composer-foot">{dictation.active ? 'Diktat läuft – erneut tippen zum Beenden.' : agent ? 'Läuft in der Cloud weiter, auch wenn du die App schließt.' : 'Nur kostenlose Modelle. KI kann Fehler machen.'}</p>
         </form>
       </section>
       {desktop && activeRun ? <aside class="workspace-pane"><WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} deckColumn={wide} /></aside> : null}
       {wide && activeRun ? <aside class="deck-pane" aria-label="Live-Ansicht"><LiveDeck run={activeRun} column /></aside> : null}
       <Sheet open={!desktop && mobileWorkspace && Boolean(activeRun)} title="Arbeitsbereich" onClose={() => setMobileWorkspace(false)} wide>{activeRun ? <WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /> : null}</Sheet>
-      <ModesSheet open={modesOpen} onClose={() => setModesOpen(false)} modes={modes} setModes={setModes} policy={policy} setPolicy={setPolicy} agent={agent} setAgent={(value) => { if (value && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(value); }} />
+      <ModesSheet open={modesOpen} onClose={() => setModesOpen(false)} modes={modes} setModes={setModes} policy={policy} setPolicy={setPolicy} projectId={projectId} setProjectId={setProjectId} onSaveTemplate={text.trim().length > 8 ? () => void saveTemplate() : null} agent={agent} setAgent={(value) => { if (value && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(value); }} />
     </div>
   );
 }

@@ -45,6 +45,11 @@ export class EventBus {
     if (event.kind === 'file' && ['create', 'modify', 'delete', 'move', 'copy', 'extract', 'download', 'save'].includes(event.file?.op ?? '')) this.statsDelta['stats.filesChanged'] = (this.statsDelta['stats.filesChanged'] ?? 0) + 1;
     if (event.kind === 'status' || event.kind === 'message') this.lastActivity = event.title;
     for (const listener of this.listeners) listener(event);
+    // Kompaktes Protokoll für GitHub-Actions-Logs (ohne Details/Argumente – die stehen nur verschlüsselt geschützt in Firestore).
+    if (process.env.AGENTIX_QUIET !== '1' && (event.status !== 'started' || event.kind === 'model') && event.kind !== 'file') {
+      const took = event.durationMs != null ? ` (${event.durationMs < 1000 ? `${event.durationMs} ms` : `${(event.durationMs / 1000).toFixed(1)} s`})` : '';
+      console.log(`[agentix ${event.at}] [${this.runId}] ${event.kind}${event.status !== 'info' && event.status !== 'ok' ? `/${event.status}` : ''}: ${event.title.slice(0, 160)}${took}`);
+    }
     const urgent = ['status', 'error', 'approval', 'checkpoint', 'subagent', 'worker', 'message'].includes(event.kind);
     this.schedule(urgent ? 600 : this.intervalMs);
     return event;

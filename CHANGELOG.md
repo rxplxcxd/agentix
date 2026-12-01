@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.4.0 – 01.12.2026
+
+### Neu – Oberfläche nach Vorbild großer KI-Plattformen
+- **Neue Navigation**: Seitenleiste mit „Neuer Chat“, „Suchen“, Agenten, Projekte, Dateien, Integrationen; Chats nach Datum gruppiert (Heute, Gestern, Letzte 7/30 Tage, Monate) mit Menü zum Umbenennen und Archivieren; Kontomenü unten (Einstellungen, Personalisierung, Modelle, Ressourcen, Einrichtung, Farbschema, Tresor, Einführung, Abmelden). Auf dem Desktop einklappbar zur Icon-Leiste (⌘\\).
+- **Einstellungs-Hub**: Bereiche Allgemein, Personalisierung, Sicherheit & Tresor, Modelle, Werkzeuge, Automatisierungen, Kosten & Limits, Ressourcen, Worker, Einrichtung – Desktop mit Seitennavigation, iPhone als gruppierte Liste mit Unterseiten.
+- **Eingabefeld**: „+“ für Projekt, Arbeitsmodi, Modellwechsel und Vorlagen; Agent-Schalter; Modellwahl mit Limitanzeige in einem Knopf; neuer Chat auf dem Desktop mit mittigem Eingabefeld und Vorschlägen darunter.
+- **Große Seitentitel** wie in iOS, die beim Scrollen in die Kopfzeile wandern; Agenten-Seite mit Reitern Aufträge/Instanzen; einheitliche Seitenköpfe, neue Icons.
+
+### Behoben
+- **Agenten mit Gemini scheiterten mit HTTP 400**: Die Schema-Umwandlung entfernte Parameter, die wie Schema-Schlüsselwörter heißen (z. B. `pattern` bei „Dateien durchsuchen“). Jetzt werden nur Schlüsselwörter entfernt; „required“ nennt nur vorhandene Felder.
+- **Nachvollziehbare Worker-Protokolle**: Modellwahl, Modellaufrufe mit Dauer, Werkzeuge und Status erscheinen kompakt im GitHub-Actions-Log.
+
 ## 2.3.1 – 01.12.2026
 
 ### Behoben

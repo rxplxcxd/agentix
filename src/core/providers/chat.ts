@@ -201,14 +201,38 @@ function usageFromOpenAI(raw: any): ChatUsage {
 }
 
 /** Gemini akzeptiert nur eine OpenAPI-Teilmenge im Schema. */
-function geminiSchema(schema: unknown): unknown {
+/**
+ * JSON-Schema → Gemini-Schema: entfernt nicht unterstützte Schlüsselwörter – aber nur Schlüsselwörter, nie Parameter.
+ * (Früher fielen Parameter namens „pattern“ oder „default“ mit heraus, während „required“ sie weiter nannte → HTTP 400.)
+ */
+const GEMINI_DROP = new Set(['additionalProperties', '$schema', 'default', 'examples', 'minLength', 'maxLength', 'pattern', '$id', '$ref', '$defs', 'definitions', 'title', 'const', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'uniqueItems', 'minItems', 'maxItems', 'patternProperties', 'propertyNames', 'readOnly', 'writeOnly', 'deprecated', 'contentEncoding', 'contentMediaType']);
+export function geminiSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(geminiSchema);
   if (!schema || typeof schema !== 'object') return schema;
+  const source = schema as Record<string, unknown>;
   const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
-    if (['additionalProperties', '$schema', 'default', 'examples', 'minLength', 'maxLength', 'pattern'].includes(key)) continue;
+  for (const [key, value] of Object.entries(source)) {
+    if (GEMINI_DROP.has(key)) continue;
+    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+      result.properties = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, child]) => [name, geminiSchema(child)]));
+      continue;
+    }
+    if (key === 'type' && Array.isArray(value)) {
+      // ["string","null"] → "string" + nullable
+      const types = value.filter((item) => item !== 'null');
+      result.type = types[0] ?? 'string';
+      if (types.length !== value.length) result.nullable = true;
+      continue;
+    }
     result[key] = geminiSchema(value);
   }
+  // „required“ darf nur vorhandene Eigenschaften nennen
+  if (Array.isArray(result.required)) {
+    const props = (result.properties ?? {}) as Record<string, unknown>;
+    const required = (result.required as unknown[]).filter((name): name is string => typeof name === 'string' && name in props);
+    if (required.length) result.required = required; else delete result.required;
+  }
+  if (result.type === 'object' && result.properties && !Object.keys(result.properties as object).length) delete result.properties;
   return result;
 }
 

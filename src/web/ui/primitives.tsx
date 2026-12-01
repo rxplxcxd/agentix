@@ -140,3 +140,37 @@ export function VirtualList<T>({ items, rowHeight, render, height = 560, oversca
     </div>
   );
 }
+
+/**
+ * Kontextmenü/Popover: öffnet sich am Auslöser (oben oder unten), schließt bei Klick außerhalb, Escape oder Auswahl.
+ * Tastatur: Pfeiltasten wandern durch die Einträge.
+ */
+export function Menu({ trigger, children, placement = 'bottom-start', label, class: className }: { trigger: (props: { open: boolean; toggle: () => void }) => ComponentChildren; children: (close: () => void) => ComponentChildren; placement?: 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end'; label: string; class?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); return; }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const items = [...(ref.current?.querySelectorAll<HTMLElement>('.menu-item:not([disabled])') ?? [])];
+      if (!items.length) return;
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement as HTMLElement);
+      items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    };
+    document.addEventListener('pointerdown', onDown, true); document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey, true); };
+  }, [open]);
+  return (
+    <div class={`menu-wrap ${className ?? ''}`} ref={ref}>
+      {trigger({ open, toggle: () => setOpen(!open) })}
+      {open ? <div class={`menu menu-${placement}`} role="menu" aria-label={label}>{children(() => setOpen(false))}</div> : null}
+    </div>
+  );
+}
+
+export function MenuItem({ icon, children, onSelect, danger, hint, disabled }: { icon?: string; children: ComponentChildren; onSelect: () => void; danger?: boolean; hint?: ComponentChildren; disabled?: boolean }) {
+  return <button type="button" role="menuitem" class={`menu-item ${danger ? 'danger' : ''}`} disabled={disabled} onClick={onSelect}>{icon ? <Icon name={icon} size={16} /> : null}<span>{children}</span>{hint ? <small>{hint}</small> : null}</button>;
+}

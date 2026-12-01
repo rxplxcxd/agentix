@@ -146,15 +146,26 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.goto(BASE, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: /Was bauen wir/ }).waitFor();
     await shot('01-start');
-    const sections = ['Aufträge', 'Projekte', 'Dateien', 'Modelle', 'Integrationen', 'Tools', 'Automatisierungen', 'Agenten', 'Ressourcen', 'Einstellungen'];
-    for (const label of sections) {
+    // Hauptbereiche in der Seitenleiste
+    for (const label of ['Agenten', 'Projekte', 'Dateien', 'Integrationen']) {
       await page.getByRole('button', { name: 'Navigation öffnen' }).click();
-      const drawer = page.locator('.drawer.open');
-      const target = drawer.getByRole('button', { name: label, exact: true }).first();
-      // Ausstattung und System liegen in der aufklappbaren „Werkstatt“.
-      if (!(await target.isVisible()) || (await drawer.locator('.nav-sub:not(.open)').count())) { if (await drawer.locator('.nav-sub:not(.open)').count() && !['Aufträge', 'Projekte', 'Dateien', 'Einstellungen'].includes(label)) await drawer.getByRole('button', { name: 'Werkstatt' }).click(); }
-      await target.click();
+      await page.locator('.drawer.open').getByRole('button', { name: label, exact: true }).first().click();
       await page.locator('.topbar-title', { hasText: label }).waitFor();
+      await page.locator('.page-header h1', { hasText: label }).first().waitFor();
+    }
+    // Agenten: Reiter Aufträge/Instanzen
+    await page.goto(`${BASE}#/tasks`);
+    await page.getByRole('tab', { name: 'Instanzen' }).click();
+    await page.locator('.page-header h1', { hasText: 'Agenten' }).waitFor();
+    // Einstellungen über das Kontomenü, dann jeder Bereich der Übersicht
+    await page.getByRole('button', { name: 'Navigation öffnen' }).click();
+    await page.locator('.drawer.open .account-btn').click();
+    await page.getByRole('menuitem', { name: 'Einstellungen' }).click();
+    for (const label of ['Allgemein', 'Personalisierung', 'Sicherheit & Tresor', 'Modelle', 'Werkzeuge', 'Automatisierungen', 'Kosten & Limits', 'Ressourcen', 'Worker', 'Einrichtung']) {
+      await page.goto(`${BASE}#/settings`);
+      await page.locator('.settings-row', { hasText: label }).click();
+      await page.locator('.settings-back').waitFor();
+      await page.locator('.page-header h1').first().waitFor();
     }
     await shot('02-einstellungen-lokal');
     expect(errors.join('\n')).toBe('');
@@ -167,7 +178,7 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.getByLabel('E-Mail').fill('nutzer@example.test');
     await page.getByLabel('Passwort').fill('sicheres-passwort-1');
     await page.getByRole('button', { name: 'Konto erstellen' }).click();
-    await page.locator('.avatar').waitFor({ timeout: 20_000 });
+    await page.getByText('Kostenlos · ohne Abo').first().waitFor({ timeout: 20_000 });
     await page.getByText('Lesen und Schreiben im eigenen Bereich funktioniert').waitFor({ timeout: 20_000 });
     await shot('03-setup-konto');
   }, 60_000);
@@ -329,7 +340,7 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.getByRole('button', { name: 'Weiter' }).click();
     await page.getByRole('button', { name: 'Kostenlos einrichten' }).waitFor();
     await shot('welcome-3');
-    await page.goto(`${BASE}#/settings`);
+    await page.goto(`${BASE}#/settings/personal`);
     await page.getByLabel('Name der KI').fill('Nova');
     await page.getByLabel('Eigene Anweisungen').fill('Antworte immer in Stichpunkten.');
     await page.getByRole('button', { name: 'Speichern' }).first().click();
@@ -353,7 +364,7 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.getByRole('tab', { name: /Mein Verzeichnis/ }).click();
     await page.getByText('Scripted Test Model').first().waitFor();
     await shot('17-hub-verzeichnis');
-    await page.goto(`${BASE}#/settings`);
+    await page.goto(`${BASE}#/settings/limits`);
     await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
     expect(errors.join('\n')).toBe('');
   }, 60_000);
@@ -434,6 +445,7 @@ describe('Agentix im Browser (iPhone)', () => {
       // Vorlage speichern und wiederverwenden
       await page.goto(`${BASE}#/chat`);
       await page.getByLabel('Nachricht').fill('Fasse die offenen Termine im Teamkalender zusammen.');
+      await page.getByRole('button', { name: 'Arbeitsmodus wählen' }).click();
       await page.getByRole('button', { name: 'Als Vorlage speichern' }).click();
       await page.getByText(/Vorlage „Fasse die offenen Termine/).first().waitFor();
       await page.getByLabel('Nachricht').fill('');
@@ -444,7 +456,7 @@ describe('Agentix im Browser (iPhone)', () => {
   }, 120_000);
 
   it('Layout: keine horizontalen Überläufe und jede Seite vollständig scrollbar (iPhone und Desktop)', async () => {
-    const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings', 'welcome'];
+    const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings', 'settings/general', 'settings/personal', 'settings/limits', 'settings/workers', 'settings/security', 'welcome'];
     const audit = () => page.evaluate(() => {
       const width = window.innerWidth;
       const offenders: string[] = [];

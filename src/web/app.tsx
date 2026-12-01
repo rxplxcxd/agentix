@@ -1,12 +1,14 @@
 import { signal } from '@preact/signals';
 import { useEffect, useState } from 'preact/hooks';
-import { navigate, relTime, route, useMedia } from './hooks';
+import { navigate, route, useMedia } from './hooks';
 import { authErrorMessage, completeGoogleRedirect, firebaseConfigured, googleRedirectUri, resetPassword, signInEmail, signInGoogle, signInGoogleRedirect, signOutUser } from './services/firebase';
 import { resumeStalledRuns } from './services/runs';
-import { chatLimit, loadMoreChats, chats, cloud, dataError, db, integrations, online, runs, secrets, toast, toasts, user, vaultBlob } from './state';
+import { chatLimit, loadMoreChats, chats, cloud, dataError, db, effectiveSettings, integrations, lockVault, online, runs, saveSettings, secrets, toast, toasts, user, vaultBlob } from './state';
+import type { Chat } from '../core/types';
 import { Icon } from './ui/icons';
 import { BootScreen } from './ui/boot';
-import { Button, Field, Sheet } from './ui/primitives';
+import { Button, Field, Menu, MenuItem, Sheet } from './ui/primitives';
+import { SECTION_BY_PAGE, SettingsHome, SettingsShell, type SettingsSection } from './views/settingsShell';
 import { ChatView } from './views/chat';
 import { lazy, Suspense } from 'preact/compat';
 import { SettingsView, VaultUnlock } from './views/settings';
@@ -26,23 +28,81 @@ const CommandPalette = lazy(() => import('./views/palette').then((module) => mod
 const WelcomeView = lazy(() => import('./views/welcome').then((module) => module.WelcomeView));
 const IntegrationsView = lazy(() => import('./views/integrations').then((module) => module.IntegrationsView));
 
-// Hauptnavigation bewusst kurz: was man täglich braucht oben, Ausstattung und System in der „Werkstatt“.
+// Navigation nach dem Vorbild großer KI-Plattformen: oben Aktionen, wenige Hauptbereiche, darunter der Chatverlauf
+// nach Datum, unten das Konto mit allem Weiteren (Einstellungen, Modelle, Ressourcen, Einrichtung).
 const PRIMARY = [
-  { page: 'tasks', label: 'Aufträge', icon: 'tasks' },
-  { page: 'projects', label: 'Projekte', icon: 'folder' },
-  { page: 'files', label: 'Dateien', icon: 'file' },
+  { page: 'tasks', label: 'Agenten', icon: 'agent', match: ['tasks', 'agents'] },
+  { page: 'projects', label: 'Projekte', icon: 'folder', match: ['projects'] },
+  { page: 'files', label: 'Dateien', icon: 'file', match: ['files'] },
+  { page: 'integrations', label: 'Integrationen', icon: 'blocks', match: ['integrations'] },
 ];
-const WORKSHOP = [
-  { page: 'hub', label: 'Modelle', icon: 'brain' },
-  { page: 'integrations', label: 'Integrationen', icon: 'blocks' },
-  { page: 'tools', label: 'Tools', icon: 'tool' },
-  { page: 'automations', label: 'Automatisierungen', icon: 'repeat' },
-  { page: 'agents', label: 'Agenten', icon: 'agent' },
-  { page: 'resources', label: 'Ressourcen', icon: 'gauge' },
-];
-const WORKSHOP_KEY = 'agentix-workshop-open';
+const SETTINGS_PAGES = ['settings', 'hub', 'tools', 'automations', 'resources', 'setup'];
+const RAIL_KEY = 'agentix-rail';
 function readFlag(key: string) { try { return localStorage.getItem(key) === '1'; } catch { return false; } }
 function writeFlag(key: string, value: boolean) { try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* privat */ } }
+
+/** Chats nach Datum gruppieren (Heute, Gestern, Letzte 7 Tage, Letzte 30 Tage, Monate). */
+function groupChats(list: Chat[], now = new Date()) {
+  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const groups = new Map<string, Chat[]>();
+  for (const chat of list) {
+    const at = Date.parse(chat.lastMessageAt) || 0;
+    const label = at >= startOfDay ? 'Heute' : at >= startOfDay - 86_400_000 ? 'Gestern' : at >= startOfDay - 7 * 86_400_000 ? 'Letzte 7 Tage' : at >= startOfDay - 30 * 86_400_000 ? 'Letzte 30 Tage' : new Date(at).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+    groups.set(label, [...(groups.get(label) ?? []), chat]);
+  }
+  return [...groups.entries()];
+}
+
+function ChatItem({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen: () => void }) {
+  const [renaming, setRenaming] = useState(false);
+  const [title, setTitle] = useState(chat.title);
+  const live = runs.value.some((run) => run.chatId === chat.id && run.status === 'running');
+  const save = async () => { setRenaming(false); const next = title.trim().slice(0, 120); if (next && next !== chat.title) await db.value?.update(`chats/${chat.id}`, { title: next }); };
+  if (renaming) return <form class="chat-item renaming" onSubmit={(event) => { event.preventDefault(); void save(); }}><input value={title} autoFocus aria-label="Chat umbenennen" onInput={(event) => setTitle((event.target as HTMLInputElement).value)} onBlur={() => void save()} onKeyDown={(event) => { if (event.key === 'Escape') { setTitle(chat.title); setRenaming(false); } }} /></form>;
+  return (
+    <div class={`chat-item ${active ? 'active' : ''}`}>
+      <button type="button" class="chat-open" onClick={onOpen} title={chat.title}>{live ? <span class="run-orb running" aria-label="Agent arbeitet" /> : null}<span class="clamp1">{chat.title}</span></button>
+      <Menu label={`Aktionen für ${chat.title}`} placement="bottom-end" class="chat-menu" trigger={({ open, toggle }) => <button type="button" class={`chat-more ${open ? 'open' : ''}`} aria-label={`Optionen für ${chat.title}`} onClick={toggle}><Icon name="more" size={16} /></button>}>
+        {(close) => <>
+          <MenuItem icon="pen" onSelect={() => { close(); setTitle(chat.title); setRenaming(true); }}>Umbenennen</MenuItem>
+          <MenuItem icon="archive" onSelect={() => { close(); void db.value?.update(`chats/${chat.id}`, { archived: true }).then(() => { toast('Chat archiviert.', 'success'); if (active) navigate('chat'); }); }}>Archivieren</MenuItem>
+        </>}
+      </Menu>
+    </div>
+  );
+}
+
+/** Konto unten in der Seitenleiste: öffnet das Menü mit Einstellungen, Bereichen und Darstellung. */
+function AccountMenu({ onNavigate, onLogin, onVault, compact }: { onNavigate: () => void; onLogin: () => void; onVault: () => void; compact: boolean }) {
+  const u = user.value;
+  const go = (page: string, id?: string) => { navigate(page, id); onNavigate(); };
+  const name = u?.displayName || u?.email?.split('@')[0] || 'Gast';
+  const settings = effectiveSettings.value;
+  return (
+    <Menu label="Konto" placement="top-start" class="account-wrap" trigger={({ open, toggle }) => (
+      <button type="button" class={`account-btn ${open ? 'open' : ''}`} onClick={toggle} aria-label="Konto und Einstellungen" aria-expanded={open}>
+        <span class="avatar">{u?.photoURL ? <img src={u.photoURL} alt="" /> : name.slice(0, 1).toUpperCase()}</span>
+        {!compact ? <span class="account-text"><strong class="clamp1">{name}</strong><small>{u ? 'Kostenlos · ohne Abo' : 'Nur auf diesem Gerät'}</small></span> : null}
+        {!compact ? <Icon name="updown" size={15} class="account-chev" /> : null}
+      </button>
+    )}>
+      {(close) => <>
+        {u?.email ? <div class="menu-head">{u.email}</div> : null}
+        <MenuItem icon="settings" onSelect={() => { close(); go('settings', 'general'); }}>Einstellungen</MenuItem>
+        <MenuItem icon="user" onSelect={() => { close(); go('settings', 'personal'); }}>Personalisierung</MenuItem>
+        <MenuItem icon="brain" onSelect={() => { close(); go('hub'); }}>Modelle</MenuItem>
+        <MenuItem icon="gauge" onSelect={() => { close(); go('resources'); }}>Ressourcen & Limits</MenuItem>
+        <MenuItem icon="sparkle" onSelect={() => { close(); go('setup'); }}>Einrichtung</MenuItem>
+        <div class="menu-sep" />
+        <div class="menu-theme" role="radiogroup" aria-label="Farbschema">{(['system', 'light', 'dark'] as const).map((theme) => <button type="button" key={theme} role="radio" aria-checked={settings.theme === theme} class={settings.theme === theme ? 'active' : ''} onClick={() => void saveSettings({ theme })}>{theme === 'system' ? 'System' : theme === 'light' ? 'Hell' : 'Dunkel'}</button>)}</div>
+        {vaultBlob.value || cloud.value ? <MenuItem icon={secrets.value ? 'lock' : 'unlock'} onSelect={() => { close(); if (secrets.value) { lockVault(); toast('Tresor gesperrt.', 'success'); } else onVault(); }}>{secrets.value ? 'Tresor sperren' : 'Tresor entsperren'}</MenuItem> : null}
+        <MenuItem icon="help" onSelect={() => { close(); go('welcome'); }}>Einführung ansehen</MenuItem>
+        {u || firebaseConfigured() ? <div class="menu-sep" /> : null}
+        {u ? <MenuItem icon="logout" onSelect={() => { close(); void signOutUser(); }}>Abmelden</MenuItem> : firebaseConfigured() ? <MenuItem icon="user" onSelect={() => { close(); onLogin(); }}>Anmelden</MenuItem> : null}
+      </>}
+    </Menu>
+  );
+}
 
 const googleSetupHint = signal(false);
 export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -70,55 +130,56 @@ export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => voi
   );
 }
 
-function Sidebar({ onNavigate, onSearch }: { onNavigate: () => void; onSearch: () => void }) {
+function Sidebar({ onNavigate, onSearch, onLogin, onVault, rail = false, onToggleRail }: { onNavigate: () => void; onSearch: () => void; onLogin: () => void; onVault: () => void; rail?: boolean; onToggleRail?: () => void }) {
   const current = route.value;
   const active = runs.value.filter((run) => run.status === 'running').length;
   const waiting = runs.value.filter((run) => run.status === 'waiting' && run.pendingApproval).length;
-  const inWorkshop = WORKSHOP.some((item) => item.page === current.page);
-  const [workshop, setWorkshop] = useState(() => readFlag(WORKSHOP_KEY) || inWorkshop);
-  useEffect(() => { if (inWorkshop) setWorkshop(true); }, [inWorkshop]);
   const [query, setQuery] = useState('');
   const list = chats.value.filter((chat) => !chat.archived && String(chat.title ?? '').toLowerCase().includes(query.toLowerCase()));
   const go = (page: string, id?: string) => { navigate(page, id); onNavigate(); };
-  const item = (entry: { page: string; label: string; icon: string }) => (
-    <button type="button" key={entry.page} class={`nav-item ${current.page === entry.page ? 'active' : ''}`} onClick={() => go(entry.page)} aria-current={current.page === entry.page ? 'page' : undefined}>
-      <Icon name={entry.icon} size={18} /><span>{entry.label}</span>
-      {entry.page === 'tasks' && waiting ? <small class="badge warn" title="Wartet auf Freigabe">{waiting}</small> : entry.page === 'tasks' && active ? <small class="badge live" title="Laufende Aufträge">{active}</small> : null}
-    </button>
-  );
   return (
-    <nav class="sidebar" aria-label="Hauptnavigation">
-      <div class="brand"><span class="brand-mark"><Icon name="sparkle" size={18} /></span><span class="brand-name">Agentix</span></div>
-      <div class="side-actions">
-        <button type="button" class="new-chat" onClick={() => go('chat')}><Icon name="plus" size={17} /> Neuer Chat</button>
-        <button type="button" class="icon-btn side-search-btn" aria-label="Suchen (⌘K)" title="Suchen (⌘K)" onClick={() => { onSearch(); onNavigate(); }}><Icon name="search" size={17} /></button>
+    <nav class={`sidebar ${rail ? 'rail' : ''}`} aria-label="Hauptnavigation">
+      <div class="side-head">
+        {rail ? <button type="button" class="brand-mark as-btn" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden" onClick={onToggleRail}><Icon name="sparkle" size={18} /></button>
+          : <button type="button" class="brand" onClick={() => go('chat')} aria-label="Agentix – neuer Chat"><span class="brand-mark"><Icon name="sparkle" size={18} /></span><span class="brand-name">Agentix</span></button>}
+        {onToggleRail && !rail ? <button type="button" class="icon-btn side-toggle" aria-label="Seitenleiste ausblenden" title="Seitenleiste ausblenden" onClick={onToggleRail}><Icon name="sidebar" size={18} /></button> : null}
       </div>
       <div class="nav-list">
-        {PRIMARY.map(item)}
-        <button type="button" class={`nav-item nav-group ${workshop ? 'open' : ''} ${inWorkshop && !workshop ? 'active' : ''}`} aria-expanded={workshop} onClick={() => { setWorkshop(!workshop); writeFlag(WORKSHOP_KEY, !workshop); }}>
-          <Icon name="grid" size={18} /><span>Werkstatt</span><Icon name="chevron" size={14} class="nav-chev" />
-        </button>
-        <div class={`nav-sub ${workshop ? 'open' : ''}`} inert={!workshop}><div>{WORKSHOP.map(item)}</div></div>
+        <button type="button" class={`nav-item nav-new ${current.page === 'chat' && !current.id ? 'active' : ''}`} onClick={() => go('chat')} title="Neuer Chat"><Icon name="compose" size={18} /><span>Neuer Chat</span></button>
+        <button type="button" class="nav-item" onClick={() => { onSearch(); onNavigate(); }} title="Suchen (⌘K)"><Icon name="search" size={18} /><span>Suchen</span><kbd>⌘K</kbd></button>
+        <div class="nav-gap" />
+        {PRIMARY.map((entry) => {
+          const on = entry.match.includes(current.page);
+          return (
+            <button type="button" key={entry.page} class={`nav-item ${on ? 'active' : ''}`} onClick={() => go(entry.page)} aria-current={on ? 'page' : undefined} title={entry.label}>
+              <Icon name={entry.icon} size={18} /><span>{entry.label}</span>
+              {entry.page === 'tasks' && waiting ? <small class="badge warn" title="Wartet auf Freigabe">{waiting}</small> : entry.page === 'tasks' && active ? <small class="badge live" title="Laufende Aufträge">{active}</small> : null}
+            </button>
+          );
+        })}
       </div>
-      <div class="side-section">
-        <div class="side-title">Verlauf</div>
-        {chats.value.length > 8 ? <input class="side-search" type="search" placeholder="Chats filtern" value={query} onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Gespräche durchsuchen" /> : null}
-        <div class="chat-list">
-          {list.length ? list.map((chat) => {
-            const live = runs.value.some((run) => run.chatId === chat.id && run.status === 'running');
-            return <button type="button" key={chat.id} class={`chat-item ${current.page === 'chat' && current.id === chat.id ? 'active' : ''}`} onClick={() => go('chat', chat.id)}>{live ? <span class="run-orb running" aria-label="Agent arbeitet" /> : null}<span class="clamp1">{chat.title}</span><time>{relTime(chat.lastMessageAt)}</time></button>;
-          }) : <p class="muted small pad">Noch keine Chats.</p>}
-          {chats.value.length >= chatLimit.value && !query ? <button type="button" class="link small pad" onClick={loadMoreChats}>Ältere Chats laden</button> : null}
+      {!rail ? (
+        <div class="side-section">
+          {chats.value.length > 12 ? <input class="side-search" type="search" placeholder="Chats filtern" value={query} onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Gespräche durchsuchen" /> : null}
+          <div class="chat-list">
+            {list.length ? groupChats(list).map(([label, items]) => (
+              <div class="chat-group" key={label}>
+                <div class="side-title">{label}</div>
+                {items.map((chat) => <ChatItem key={chat.id} chat={chat} active={current.page === 'chat' && current.id === chat.id} onOpen={() => go('chat', chat.id)} />)}
+              </div>
+            )) : <p class="muted small pad">{query ? 'Keine Treffer.' : 'Deine Chats erscheinen hier.'}</p>}
+            {chats.value.length >= chatLimit.value && !query ? <button type="button" class="link small pad" onClick={loadMoreChats}>Ältere Chats laden</button> : null}
+          </div>
         </div>
-      </div>
+      ) : <div class="side-spacer" />}
       <div class="sidebar-foot">
-        <button type="button" class={`nav-item ${current.page === 'settings' || current.page === 'setup' ? 'active' : ''}`} onClick={() => go('settings')}><Icon name="settings" size={18} /><span>Einstellungen</span></button>
+        <AccountMenu onNavigate={onNavigate} onLogin={onLogin} onVault={onVault} compact={rail} />
       </div>
     </nav>
   );
 }
 
-const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufträge', hub: 'Modelle', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung', welcome: 'Willkommen' };
+const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Neuer Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Agenten', hub: 'Modelle', tools: 'Werkzeuge', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung', welcome: 'Willkommen' };
 
 export function App() {
   const [drawer, setDrawer] = useState(false);
@@ -126,9 +187,20 @@ export function App() {
   const [vault, setVault] = useState(false);
   const [palette, setPalette] = useState(false);
   const [booted, setBooted] = useState(false);
+  const [rail, setRail] = useState(() => readFlag(RAIL_KEY));
+  const [scrolled, setScrolled] = useState(false);
+  const toggleRail = () => setRail((value) => { writeFlag(RAIL_KEY, !value); return !value; });
   // Rückkehr vom Google-Login (Homescreen-App, Weiterleitung)
   useEffect(() => { void completeGoogleRedirect().then((error) => { if (location.hash === '#/chat') navigate('chat'); if (error === 'redirect_uri_mismatch') { googleSetupHint.value = true; setAuth(true); } else if (error) toast(error, 'error'); }, (error) => toast(authErrorMessage(error), 'error')); }, []);
-  useEffect(() => { const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette((value) => !value); } }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette((value) => !value); }
+      if (event.key === '\\') { event.preventDefault(); toggleRail(); }
+      if (event.shiftKey && event.key.toLowerCase() === 'o') { event.preventDefault(); navigate('chat'); }
+    };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, []);
   // Rückkehr von einer OAuth-Anmeldung (Integrationen) verarbeiten, sobald die Integrationen geladen sind.
   useEffect(() => { if (cloud.value && secrets.value && new URLSearchParams(location.search).has('code')) void import('./services/integrations').then((module) => module.completeOAuthRedirect()); }, [cloud.value, secrets.value, integrations.value.length > 0]);
   const desktop = useMedia('(min-width: 900px)');
@@ -139,6 +211,9 @@ export function App() {
   useEffect(() => { if (cloud.value && secrets.value && runs.value.length) void resumeStalledRuns(); }, [cloud.value, secrets.value, runs.value.length]);
   useEffect(() => { document.title = chat ? `${chat.title} · Agentix` : `${TITLES[current.page] ?? 'Agentix'} · Agentix`; }, [current.page, chat?.title]);
   useEffect(() => { document.body.classList.toggle('drawer-open', drawer && !desktop); }, [drawer, desktop]);
+  useEffect(() => { setScrolled(false); }, [current.page, current.id]);
+  const inSettings = SETTINGS_PAGES.includes(current.page);
+  const section: SettingsSection | null = inSettings ? (current.page === 'settings' ? ((current.id as SettingsSection | null) ?? (desktop ? 'general' : null)) : SECTION_BY_PAGE[current.page]) : null;
   const page = (() => {
     switch (current.page) {
       case 'projects': return <ProjectsView />;
@@ -150,7 +225,7 @@ export function App() {
       case 'files': return <FilesView />;
       case 'resources': return <ResourcesView />;
       case 'automations': return <AutomationsView />;
-      case 'settings': return <SettingsView onLogin={() => setAuth(true)} />;
+      case 'settings': return section ? <SettingsView onLogin={() => setAuth(true)} section={section} /> : <SettingsHome />;
       case 'setup': return <SetupView onLogin={() => setAuth(true)} />;
       case 'welcome': return <WelcomeView onLogin={() => setAuth(true)} />;
       default: return <ChatView chatId={current.id} />;
@@ -160,29 +235,36 @@ export function App() {
   // Gleiche Baumstruktur vor und nach dem Laden, damit die Startanimation nicht neu beginnt.
   const boot = booted ? null : <BootScreen ready={ready} onDone={() => setBooted(true)} />;
   if (!ready) return <>{boot}{null}</>;
+  const sectionTitle = inSettings && section ? { general: 'Allgemein', personal: 'Personalisierung', security: 'Sicherheit', limits: 'Kosten & Limits', workers: 'Worker' }[section as string] : null;
+  const title = chat?.title ?? sectionTitle ?? TITLES[current.page] ?? 'Agentix';
+  // Großer Seitentitel im Inhalt; in der Kopfzeile erscheint er erst beim Scrollen (wie in iOS). Chats zeigen ihren Titel immer.
+  const showTitle = Boolean(chat) || scrolled || (!desktop && current.page === 'chat');
+  const locked = Boolean(vaultBlob.value || cloud.value) && !secrets.value;
   return (
     <>{boot}
-    <div class={`shell ${desktop ? 'desktop' : 'mobile'}`}>
-      {desktop ? <Sidebar onNavigate={() => undefined} onSearch={() => setPalette(true)} /> : (
+    <div class={`shell ${desktop ? 'desktop' : 'mobile'} ${desktop && rail ? 'with-rail' : ''}`}>
+      {desktop ? <Sidebar onNavigate={() => undefined} onSearch={() => setPalette(true)} onLogin={() => setAuth(true)} onVault={() => setVault(true)} rail={rail} onToggleRail={toggleRail} /> : (
         <>
-          <div class={`drawer ${drawer ? 'open' : ''}`} aria-hidden={!drawer}><Sidebar onNavigate={() => setDrawer(false)} onSearch={() => setPalette(true)} /></div>
+          <div class={`drawer ${drawer ? 'open' : ''}`} aria-hidden={!drawer} inert={!drawer}><Sidebar onNavigate={() => setDrawer(false)} onSearch={() => setPalette(true)} onLogin={() => setAuth(true)} onVault={() => setVault(true)} /></div>
           <div class={`scrim ${drawer ? 'show' : ''}`} onClick={() => setDrawer(false)} aria-hidden="true" />
         </>
       )}
       <main class="main">
-        <header class="topbar">
+        <header class={`topbar ${scrolled ? 'scrolled' : ''}`}>
           {!desktop ? <button type="button" class="icon-btn" aria-label="Navigation öffnen" onClick={() => setDrawer(true)}><Icon name="menu" size={20} /></button> : null}
-          <div class="topbar-title"><strong class="clamp1">{chat?.title ?? TITLES[current.page] ?? 'Agentix'}</strong></div>
+          <div class={`topbar-title ${showTitle ? 'show' : ''}`}><strong class="clamp1">{current.page === 'chat' && !chat && !desktop ? 'Agentix' : title}</strong></div>
           <div class="topbar-actions">
-            <button type="button" class="icon-btn" aria-label="Suchen und Befehle (⌘K)" title="Suchen und Befehle (⌘K)" onClick={() => setPalette(true)}><Icon name="search" size={18} /></button>
             {!online.value ? <span class="pill pill-amber"><i class="pill-dot" />Offline</span> : null}
-            {vaultBlob.value || cloud.value ? <button type="button" class={`icon-btn ${secrets.value ? '' : 'locked'}`} aria-label={secrets.value ? 'Tresor entsperrt' : 'Tresor entsperren'} title={secrets.value ? 'Tresor entsperrt' : 'Tresor gesperrt'} onClick={() => setVault(true)}><Icon name={secrets.value ? 'unlock' : 'lock'} size={18} /></button> : null}
-            {user.value ? <button type="button" class="avatar" aria-label="Konto" onClick={() => navigate('settings')}>{user.value.photoURL ? <img src={user.value.photoURL} alt="" /> : (user.value.email ?? '?').slice(0, 1).toUpperCase()}</button>
-              : firebaseConfigured() ? <Button size="sm" variant="primary" onClick={() => setAuth(true)}>Anmelden</Button> : null}
+            {locked ? <button type="button" class="icon-btn locked" aria-label="Tresor entsperren" title="Tresor gesperrt – entsperren" onClick={() => setVault(true)}><Icon name="lock" size={18} /></button> : null}
+            <button type="button" class="icon-btn" aria-label="Suchen und Befehle (⌘K)" title="Suchen und Befehle (⌘K)" onClick={() => setPalette(true)}><Icon name="search" size={18} /></button>
+            {!user.value && firebaseConfigured() ? <Button size="sm" variant="primary" onClick={() => setAuth(true)}>Anmelden</Button> : null}
+            {!desktop || rail ? <button type="button" class="icon-btn" aria-label="Neuer Chat" title="Neuer Chat (⇧⌘O)" onClick={() => navigate('chat')}><Icon name="compose" size={18} /></button> : null}
           </div>
         </header>
         {dataError.value ? <div class="banner error"><Icon name="alert" size={15} /> Datenbankfehler: {dataError.value}{/permission/i.test(dataError.value) ? ' – Firestore-Regeln veröffentlichen (Einrichtung → Datenbank).' : ''}</div> : null}
-        <div class="page"><Suspense fallback={<div class="content"><p class="muted center">Lädt…</p></div>}>{page}</Suspense></div>
+        <div class="page" onScrollCapture={(event) => { const target = event.target as HTMLElement; if (target.classList?.contains('content') || target.classList?.contains('welcome-flow')) setScrolled(target.scrollTop > 44); }}>
+          <Suspense fallback={<div class="content"><div class="page-skeleton"><i /><i /><i /></div></div>}>{inSettings ? <SettingsShell section={section}>{page}</SettingsShell> : page}</Suspense>
+        </div>
       </main>
       <div class="toasts" role="status" aria-live="polite">{toasts.value.map((item) => <div key={item.id} class={`toast toast-${item.tone}`}>{item.text}</div>)}</div>
       <AuthSheet open={auth} onClose={() => setAuth(false)} />

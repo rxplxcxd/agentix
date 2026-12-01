@@ -1,3 +1,4 @@
+import type { SettingsSection } from './settingsShell';
 import { EMPTY_MEMORY, MEMORY_KIND_LABEL } from '../../core/memory';
 import { addMemory, editMemory, forgetAll, forgetMemory, setMemoryEnabled, togglePin } from '../services/memory';
 import { EMPTY_PERSONALIZATION, PERSONALIZATION_MAX, type Personalization } from '../../core/personalization';
@@ -192,7 +193,16 @@ const WORKER_ENVIRONMENTS: Array<{ id: string; icon: string; title: string; tagl
   { id: 'hf', icon: 'cloud', title: 'Hugging Face Space', tagline: 'Kostenloser Docker-Space (2 vCPU, 16 GB RAM)', cost: 'kostenlos', steps: ['Auf huggingface.co einen neuen Space vom Typ „Docker“ anlegen (Sichtbarkeit: Private).', 'worker/Dockerfile und public/runner/agentix-runner.mjs hochladen.', 'Unter Settings → Variables and secrets jede Zeile der Konfiguration als Secret eintragen, dazu PORT=7860.'], note: 'Kostenlose Spaces schlafen nach längerer Inaktivität ein; nach dem Aufwecken arbeitet der Worker weiter.' },
 ];
 
-export function SettingsView({ onLogin }: { onLogin: () => void }) {
+const SECTION_TITLE: Record<SettingsSection, { title: string; lede: string }> = {
+  general: { title: 'Allgemein', lede: 'Konto, Darstellung, Benachrichtigungen und deine Daten.' },
+  personal: { title: 'Personalisierung', lede: 'Wie die KI mit dir spricht und was sie sich merkt.' },
+  security: { title: 'Sicherheit & Tresor', lede: 'Schlüssel bleiben verschlüsselt auf deinem Gerät.' },
+  limits: { title: 'Kosten & Limits', lede: 'Agentix nutzt nur kostenlose Kontingente – und schützt sie automatisch.' },
+  workers: { title: 'Worker', lede: 'Wo und wie lange deine Agenten arbeiten.' },
+  models: { title: 'Modelle', lede: '' }, tools: { title: 'Werkzeuge', lede: '' }, automations: { title: 'Automatisierungen', lede: '' }, resources: { title: 'Ressourcen', lede: '' }, setup: { title: 'Einrichtung', lede: '' },
+};
+
+export function SettingsView({ onLogin, section = 'general' }: { onLogin: () => void; section?: SettingsSection }) {
   const settings = effectiveSettings.value;
   const protection = settings.resourceProtection;
   const { ask, dialog } = useConfirm();
@@ -201,18 +211,22 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
   const setThreshold = (key: keyof typeof protection.thresholds, value: number) => setProtection({ thresholds: { ...protection.thresholds, [key]: value } });
   return (
     <div class="content">
-      <PageHeader title="Einstellungen" />
-
+      <PageHeader title={SECTION_TITLE[section].title}>{SECTION_TITLE[section].lede}</PageHeader>
+      {section === 'personal' ? <>
       <PersonalizationCard />
+      </> : null}
+      {section === 'personal' ? <>
       <MemoryCard />
-
+      </> : null}
+      {section === 'general' ? <>
       <Card title="Konto">
         {user.value ? (
           <div class="row-between"><div><strong>{user.value.displayName ?? user.value.email}</strong><p class="muted small">{user.value.email} · Daten unter users/{user.value.uid.slice(0, 8)}… in Firestore</p></div><Button icon="logout" onClick={async () => { if (await ask('Abmelden?', 'Laufende Cloud-Aufträge arbeiten weiter. Lokale Kopien bleiben im Browser-Cache.', 'Abmelden')) await signOutUser(); }}>Abmelden</Button></div>
         ) : <div class="row-between"><p class="muted">Nicht angemeldet – Daten bleiben lokal auf diesem Gerät.</p><Button variant="primary" onClick={onLogin}>Anmelden</Button></div>}
         {cloud.value ? <Button variant="ghost" icon="settings" onClick={() => navigate('setup')}>Einrichtungsassistent öffnen</Button> : null}
       </Card>
-
+      </> : null}
+      {section === 'limits' ? <>
       <Card title={<span>Kostenkontrolle <Pill tone={settings.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{settings.costPolicy.zeroCostMode ? 'ZERO_COST_MODE' : 'Kostenpflichtig erlaubt'}</Pill></span>}>
         <dl class="kv">
           <dt>ZERO_COST_MODE</dt><dd>{String(settings.costPolicy.zeroCostMode).toUpperCase()}</dd>
@@ -226,7 +240,8 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           await saveSettings({ costPolicy: { ...settings.costPolicy, zeroCostMode: value, policy: value ? 'FREE_ONLY' : 'ALLOW_PAID', paidServicesAllowed: !value, automaticPaidFallback: false } });
         }} />
       </Card>
-
+      </> : null}
+      {section === 'limits' ? <>
       <Card title="Resource Protection">
         <Toggle checked={protection.enabled} onChange={(value) => setProtection({ enabled: value })} label="Resource Protection" description="Schützt kostenlose Kontingente automatisch." />
         <Toggle checked={protection.autoPause} onChange={(value) => setProtection({ autoPause: value })} label="Automatische Task-Pausierung" description="Vor kritischen Limits wird gesichert und pausiert." />
@@ -241,7 +256,8 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
         </div>
         <Button size="sm" variant="ghost" onClick={() => void saveSettings({ resourceProtection: DEFAULT_RESOURCE_PROTECTION })}>Standardwerte (80/90/95/98 %)</Button>
       </Card>
-
+      </> : null}
+      {section === 'workers' ? <>
       <Card title="Worker-Budget">
         <p class="muted small">Begrenzt die kostenlose Rechenzeit, die Agentix pro Tag in GitHub Actions verwendet, und die Anzahl verketteter Sitzungen pro Auftrag.</p>
         <div class="grid2">
@@ -250,7 +266,8 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           <Field label="Max. Sitzungsdauer (min, ≤ 335)" hint="GitHub-Jobs enden nach 6 h; Reserve wird automatisch abgezogen."><input type="number" min={20} max={335} value={settings.workerBudget.maxSessionMin} onChange={(event) => void saveSettings({ workerBudget: { ...settings.workerBudget, maxSessionMin: Math.min(335, Number((event.target as HTMLInputElement).value)) } })} /></Field>
         </div>
       </Card>
-
+      </> : null}
+      {section === 'security' ? <>
       <Card title="Schlüsseltresor">
         <VaultUnlock />
         {secrets.value ? (
@@ -264,7 +281,8 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           </div>
         ) : null}
       </Card>
-
+      </> : null}
+      {section === 'workers' ? <>
       {cloud.value ? (
         <Card title="Worker-Umgebungen">
           <p class="muted small">Standard sind kostenlose GitHub-Actions-Worker (öffentliche Repos: unbegrenzte Minuten, private: 2 000 Min./Monat; je Sitzung bis 6 h, danach übernimmt automatisch ein Nachfolger). Für noch längere Läufe kannst du zusätzlich einen eigenen Worker im Dauerbetrieb starten – er holt Aufträge selbst ab.</p>
@@ -293,7 +311,8 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           {!secrets.value ? <p class="muted small">Tresor entsperren, damit Provider-Schlüssel mit in die Datei übernommen werden.</p> : null}
         </Card>
       ) : null}
-
+      </> : null}
+      {section === 'workers' ? <>
       <Card title="Modellwechsel">
         <p class="muted small">Standard für neue Agentenaufträge, wenn ein Modell sein kostenloses Kontingent erreicht oder ausfällt. Je Auftrag änderbar.</p>
         <select value={settings.modelSwitch?.mode ?? 'auto'} aria-label="Standard-Wechselmodus" onChange={(event) => void saveSettings({ modelSwitch: { mode: (event.target as HTMLSelectElement).value as 'auto' | 'ask' | 'lock', lockedModel: null } })}>
@@ -302,6 +321,8 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           <option value="lock">Manual Model Lock – Modell je Auftrag festlegen</option>
         </select>
       </Card>
+      </> : null}
+      {section === 'general' ? <>
       <Card title="Benachrichtigungen">
         <Toggle checked={settings.notifications?.enabled ?? true} onChange={(value) => void saveSettings({ notifications: { enabled: value, system: settings.notifications?.system ?? false } })} label="Hinweise in der App" description="Wenn ein Auftrag fertig ist, scheitert oder eine Freigabe bzw. Modellauswahl braucht." />
         <Toggle checked={settings.notifications?.system ?? false} onChange={async (value) => {
@@ -309,12 +330,15 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           await saveSettings({ notifications: { enabled: settings.notifications?.enabled ?? true, system: value } });
         }} label="Systembenachrichtigungen" description="Zusätzlich als Mitteilung, solange die App im Hintergrund geöffnet ist. Bei vollständig geschlossener App gibt es keine Mitteilung (dafür wäre ein Push-Server nötig)." />
       </Card>
+      </> : null}
+      {section === 'general' ? <>
       <Card title="Darstellung">
         <div class="segmented" role="radiogroup" aria-label="Farbschema">
           {(['system', 'light', 'dark'] as const).map((theme) => <button type="button" key={theme} role="radio" aria-checked={settings.theme === theme} class={settings.theme === theme ? 'active' : ''} onClick={() => void saveSettings({ theme })}>{({ system: 'System', light: 'Hell', dark: 'Dunkel' })[theme]}</button>)}
         </div>
       </Card>
-
+      </> : null}
+      {section === 'general' ? <>
       <Card title="Daten">
         <div class="row-wrap">
           <Button icon="download" onClick={async () => {
@@ -326,6 +350,7 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
         </div>
         <p class="muted small">Der Export enthält Metadaten (Projekte, Chats, Aufträge, Provider ohne Schlüssel, Modelle). Der Tresor wird nie exportiert.</p>
       </Card>
+      </> : null}
       {dialog}
     </div>
   );
