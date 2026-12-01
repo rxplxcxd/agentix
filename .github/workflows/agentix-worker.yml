@@ -1,4 +1,4 @@
-# Agentix Cloud-Worker – erzeugt vom Agentix-Setup-Assistenten.
+# Agentix Cloud-Worker – erzeugt vom Agentix-Setup-Assistenten (Workflow-Format 2).
 # Läuft auf GitHub-hosted Runnern (für öffentliche Repositories kostenlos, privat: Free-Kontingent).
 # Ein Job läuft höchstens 6 Stunden; der Runner sichert vorher einen Checkpoint und startet bei Bedarf einen Nachfolger.
 name: Agentix Worker
@@ -61,10 +61,10 @@ jobs:
           AGENTIX_SANDBOX: user
           AGENTIX_TASK: ${{ github.event.inputs.task || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Alle Repository-Secrets als JSON: der Runner übernimmt nur AGENTIX_SECRET_* und bekannte Anbieter-Secrets
-          # und entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
-          AGENTIX_ALL_SECRETS: ${{ toJSON(secrets) }}
+          # Nur ausdrücklich benötigte Secrets (Anbieter-Schlüssel, Integrations-Secrets) – keine pauschale Weitergabe.
+          # Der Runner entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
