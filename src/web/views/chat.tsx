@@ -11,6 +11,8 @@ import { startAgentRun } from '../services/runs';
 import { chats, cloud, composerPreset, db, effectiveSettings, models, projects, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { TypedMarkdown } from '../ui/typewriter';
+import { Thinker, useElapsed } from '../ui/thinker';
+import { useDictation } from '../services/speech';
 import { copyText } from '../ui/markdown';
 import { Button, IconButton, Meter, Pill, QualityBadge, Sheet, Toggle } from '../ui/primitives';
 import { RunCard, WorkspacePanel, type WorkspaceTab } from './run';
@@ -32,10 +34,10 @@ function TemplateRow({ onUse }: { onUse: (template: WorkflowTemplate) => void })
 }
 
 const SUGGESTIONS = [
-  { icon: 'code', title: 'Repository verbessern', text: 'Analysiere mein Repository, finde die drei wichtigsten Schwachstellen und behebe sie mit Tests.', agent: true, modes: ['coding', 'planning'] as ModeId[] },
+  { icon: 'code', title: 'Web-App bauen', text: 'Baue eine kleine, responsive Web-App für eine Einkaufsliste mit lokaler Speicherung und zeig mir Screenshots auf iPhone und Desktop.', agent: true, modes: ['coding'] as ModeId[] },
+  { icon: 'bug', title: 'Repository verbessern', text: 'Analysiere mein Repository, finde die drei wichtigsten Schwachstellen und behebe sie mit Tests.', agent: true, modes: ['coding', 'planning'] as ModeId[] },
   { icon: 'search', title: 'Tiefenrecherche', text: 'Recherchiere aktuelle kostenlose Cloud-GPU-Angebote, vergleiche sie mit Quellen und schreibe einen Bericht.', agent: true, modes: ['deep-research'] as ModeId[] },
-  { icon: 'cube', title: 'Blender-Szene rendern', text: 'Erstelle mit Blender eine einfache Studio-Szene mit drei Objekten und rendere ein Vorschaubild.', agent: true, modes: ['autonomous'] as ModeId[] },
-  { icon: 'chat', title: 'Idee sortieren', text: 'Hilf mir, eine Idee in konkrete nächste Schritte zu übersetzen.', agent: false, modes: [] as ModeId[] },
+  { icon: 'cube', title: '3D-Szene rendern', text: 'Erstelle mit Blender eine einfache Studio-Szene mit drei Objekten und rendere ein Vorschaubild.', agent: true, modes: ['autonomous'] as ModeId[] },
 ];
 
 async function ensureChat(chatId: string | null, title: string, projectId: string | null): Promise<string> {
@@ -50,13 +52,14 @@ async function ensureChat(chatId: string | null, title: string, projectId: strin
 function useStickToBottom(dep: unknown, enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const active = useRef(enabled); active.current = enabled;
   const [away, setAway] = useState(false);
   useEffect(() => {
     const el = ref.current; if (!el) return;
     const onScroll = () => { const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120; stick.current = near; setAway(!near); };
     el.addEventListener('scroll', onScroll, { passive: true });
     // Inhalt wächst auch ohne neue Nachricht (Schreibmaschine, Timeline, aufklappende Gruppen) – unten bleiben, wenn man unten war.
-    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (stick.current && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight; }) : null;
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (active.current && stick.current && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight; }) : null;
     const observeChild = () => { resize?.disconnect(); if (el.firstElementChild) resize?.observe(el.firstElementChild); };
     observeChild();
     const mutation = typeof MutationObserver !== 'undefined' ? new MutationObserver(observeChild) : null;
@@ -93,6 +96,16 @@ function MessageView({ message, run, onWorkspace, onFile, fresh }: { message: Ch
       </div>
     </div>
   );
+}
+
+/** Echte Zustände bis zum ersten Token: Modellwahl, Anfrage, Wartezeit. */
+function StreamThinking({ stream, historyLength }: { stream: StreamState; historyLength: number }) {
+  const seconds = useElapsed(stream.startedAt ?? null);
+  const label = stream.model?.label.split('/').pop() ?? null;
+  const statuses = stream.phase === 'routing' || !label
+    ? ['Wähle ein kostenloses Modell', 'Prüfe Limits und Verfügbarkeit']
+    : [`Anfrage an ${label}`, `${label} verarbeitet deine Nachricht`, historyLength ? `Mit ${historyLength} Nachrichten Kontext` : '', stream.model?.capabilities.includes('reasoning') ? 'Reasoning-Modell: denkt vor der Antwort nach' : ''];
+  return <Thinker statuses={statuses} meta={seconds >= 2 ? `${seconds} s` : null} />;
 }
 
 /** Kompakte Limit-Anzeige direkt im Chat (aufklappbares Panel). */
@@ -188,6 +201,8 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   // Nur Antworten, die während dieser Ansicht eintreffen, werden getippt – ältere erscheinen sofort.
   const mountedAt = useRef(Date.now());
   const input = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(text); textRef.current = text;
+  const dictation = useDictation({ getText: () => textRef.current, setText, onError: (message) => toast(message, 'error') });
   const desktop = useMedia('(min-width: 1100px)');
   const touch = useMedia('(pointer: coarse)');
 
@@ -220,6 +235,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
     const prompt = (override?.text ?? text).trim();
     const useAgent = override?.agent ?? agent; const useModes = override?.modes ?? modes;
     if (!prompt || busy) return;
+    dictation.cancel();
     setBusy(true); setText('');
     try {
       const id = await ensureChat(chatId, prompt.split('\n')[0], projectId);
@@ -246,25 +262,25 @@ export function ChatView({ chatId }: { chatId: string | null }) {
           {empty ? (
             <div class="welcome">
               <div class="welcome-mark" aria-hidden="true"><Icon name="sparkle" size={28} /></div>
-              <h1>Was möchtest du <em>angehen?</em></h1>
-              <p class="lede">Frag direkt oder übergib einen Auftrag an deine Cloud-Agenten. Sie planen, arbeiten mit echten Werkzeugen, sichern Checkpoints und setzen nach Unterbrechungen fort – ohne laufenden PC.</p>
-              {!cloud.value ? <div class="run-note"><Icon name="cloud" size={15} /> Melde dich an, um Agentenaufträge in der Cloud zu speichern. Ohne Anmeldung bleibt alles lokal auf diesem Gerät.</div> : null}
-              {cloud.value && !effectiveSettings.value.github?.installedAt ? <div class="run-note"><Icon name="settings" size={15} /> Für Agentenaufträge fehlt noch ein Cloud-Worker. <button type="button" class="link" onClick={() => navigate('setup')}>Einrichtung öffnen</button></div> : null}
+              <h1>Was bauen wir <em>heute{effectiveSettings.value.personalization?.enabled !== false && effectiveSettings.value.personalization?.userName?.trim() ? `, ${effectiveSettings.value.personalization.userName.trim()}` : ''}?</em></h1>
+              <p class="lede">Beschreib deine Idee – Agenten programmieren, testen und recherchieren in der Cloud. Mit kostenlosen Modellen, ohne Abo.</p>
+              {!cloud.value ? <div class="run-note"><Icon name="cloud" size={15} /> Melde dich an, damit Agenten in der Cloud weiterarbeiten.</div> : null}
+              {cloud.value && !effectiveSettings.value.github?.installedAt ? <div class="run-note"><Icon name="settings" size={15} /> Noch kein Cloud-Worker eingerichtet. <button type="button" class="link" onClick={() => navigate('setup')}>Einrichten</button></div> : null}
               <TemplateRow onUse={(template) => { setAgent(template.agent && cloud.value); setModes(template.modes); setText(template.prompt); if (template.modelPolicy) setPolicy(template.modelPolicy); setProjectId(template.projectId); setTimeout(() => input.current?.focus(), 50); }} />
               <div class="suggestions">{SUGGESTIONS.map((item) => (
                 <button type="button" key={item.title} class="suggestion" onClick={() => { if (item.agent && !cloud.value) { setText(item.text); return; } void send({ text: item.text, agent: item.agent, modes: item.modes }); }}>
-                  <Icon name={item.icon} size={18} /><strong>{item.title}</strong><small>{item.text}</small>{item.agent ? <Pill tone="violet">Agent</Pill> : null}
+                  <Icon name={item.icon} size={18} /><strong>{item.title}</strong><small>{item.text}</small>
                 </button>
               ))}</div>
             </div>
           ) : (
-            <div class="messages">
+            <div class="messages" key={chatId ?? 'new'}>
               {messages === undefined ? <p class="muted center">Lädt…</p> : null}
               {visibleMessages.map((message) => <MessageView key={message.id} fresh={message.role === 'assistant' && Date.parse(message.createdAt) > mountedAt.current - 1500} message={message} run={message.role === 'user' && message.runId ? chatRuns.find((run) => run.id === message.runId) ?? null : null} onWorkspace={openWorkspace} onFile={(run) => openWorkspace(run)} />)}
               {stream ? (
                 <div class="msg msg-assistant streaming">
                   <div class="msg-avatar" aria-hidden="true"><Icon name="sparkle" size={16} /></div>
-                  <div class="msg-body">{stream.text ? <TypedMarkdown text={stream.text} animate streaming={!stream.done} /> : <div class="thinking"><span /><span /><span /> <small>{stream.model?.label ?? 'Modell'} antwortet…</small></div>}{stream.error ? <div class="run-note error">{stream.error}</div> : null}</div>
+                  <div class="msg-body">{stream.text ? <TypedMarkdown text={stream.text} animate streaming={!stream.done} /> : !stream.error ? <StreamThinking stream={stream} historyLength={messages?.length ?? 0} /> : null}{stream.error ? <div class="run-note error">{stream.error}</div> : null}</div>
                 </div>
               ) : null}
             </div>
@@ -274,10 +290,10 @@ export function ChatView({ chatId }: { chatId: string | null }) {
         <form class="composer-wrap" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           {!desktop && activeRun ? <button type="button" class="workspace-bar" onClick={() => setMobileWorkspace(true)}><span class={`run-orb ${activeRun.status}`} /><span class="clamp1">{activeRun.currentActivity || activeRun.title}</span><strong>Arbeitsbereich</strong><Icon name="chevron" size={14} /></button> : null}
           {modeIssues.length ? <div class="mode-issues">{modeIssues.map((issue) => <div key={issue.mode + issue.message} class={`run-note ${issue.severity === 'blocking' ? 'error' : ''}`}><Icon name="alert" size={14} /> {MODES.find((mode) => mode.id === issue.mode)?.label}: {issue.message}</div>)}</div> : null}
-          <div class={`composer ${agent ? 'agent' : ''}`}>
+          <div class={`composer ${agent ? 'agent' : ''} ${dictation.active ? 'dictating' : ''}`}>
             {agent || modes.length ? <div class="composer-chips">{agent ? <Pill tone="violet" dot>Agent</Pill> : null}{modes.map((id) => <button type="button" key={id} class="chip active" onClick={() => setModes(modes.filter((mode) => mode !== id))}>{MODES.find((mode) => mode.id === id)?.label} <Icon name="close" size={11} /></button>)}</div> : null}
-            <textarea ref={input} value={text} rows={1} enterkeyhint={touch ? 'enter' : 'send'} placeholder={agent ? 'Beschreibe den Auftrag für deine Agenten…' : 'Schreib eine Nachricht…'} aria-label="Nachricht"
-              onInput={(event) => setText((event.target as HTMLTextAreaElement).value)}
+            <textarea ref={input} value={text} rows={1} enterkeyhint={touch ? 'enter' : 'send'} placeholder={dictation.active ? 'Ich höre zu …' : agent ? 'Was sollen deine Agenten bauen?' : 'Frag etwas oder beschreibe eine Idee'} aria-label="Nachricht"
+              onInput={(event) => { if (dictation.active) dictation.cancel(); setText((event.target as HTMLTextAreaElement).value); }}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !touch && !event.isComposing) { event.preventDefault(); void send(); } }} />
             <div class="composer-bar">
               <div class="composer-left">
@@ -291,10 +307,15 @@ export function ChatView({ chatId }: { chatId: string | null }) {
                 <LimitButton modelKey={agent ? agentModel?.id ?? null : chatModel} />
                 {text.trim().length > 8 ? <IconButton icon="history" label="Als Vorlage speichern" onClick={() => void saveTemplate()} /> : null}
               </div>
-              {stream && !stream.done ? <IconButton icon="stop" label="Antwort stoppen" class="send stop" onClick={() => abort.current?.abort()} /> : <button type="submit" class="send" disabled={!text.trim() || busy} aria-label="Senden"><Icon name="send" size={18} /></button>}
+              <div class="composer-right">
+                {dictation.state !== 'unsupported' || !text.trim() ? <button type="button" class={`mic ${dictation.active ? 'live' : ''} ${dictation.hearing ? 'hearing' : ''}`} aria-pressed={dictation.active} aria-label={dictation.active ? 'Diktat beenden' : 'Diktieren'} title={dictation.active ? 'Diktat beenden' : 'Diktieren'} onClick={() => (dictation.active ? dictation.stop() : dictation.start())}>
+                  {dictation.active ? <span class="mic-bars" aria-hidden="true"><i /><i /><i /><i /></span> : <Icon name="mic" size={18} />}
+                </button> : null}
+                {stream && !stream.done ? <IconButton icon="stop" label="Antwort stoppen" class="send stop" onClick={() => abort.current?.abort()} /> : <button type="submit" class={`send ${text.trim() ? 'ready' : ''}`} disabled={!text.trim() || busy} aria-label="Senden"><Icon name="send" size={18} /></button>}
+              </div>
             </div>
           </div>
-          <p class="composer-foot">{agent ? 'Agentenaufträge laufen im Cloud-Worker und werden dauerhaft gespeichert. Destruktive Aktionen brauchen deine Freigabe.' : 'KI kann Fehler machen. Im Zero-Cost-Modus werden nur kostenlose Modelle verwendet.'}</p>
+          <p class="composer-foot">{dictation.active ? 'Diktat läuft – erneut tippen zum Beenden.' : agent ? 'Läuft in der Cloud weiter, auch wenn du die App schließt.' : 'Nur kostenlose Modelle. KI kann Fehler machen.'}</p>
         </form>
       </section>
       {desktop && activeRun ? <aside class="workspace-pane"><WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /></aside> : null}

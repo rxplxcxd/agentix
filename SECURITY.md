@@ -19,3 +19,6 @@
 | Audit | jede Werkzeugausführung, Freigabe und Kostenblockade als Ereignis gespeichert | Integrationstests |
 
 **Hinweis:** Der GitHub-Token im Tresor sollte als fein granularer Token nur für das Projekt-Repository gelten und ablaufen (Standard 90 Tage). Der Firebase-Refresh-Token im Repository-Secret gewährt Zugriff auf deinen Agentix-Datenbereich – bei Verdacht in der Firebase-Konsole das Passwort ändern (widerruft Tokens) und den Worker neu installieren.
+
+## Drittanbieter-Assets
+- Icons `mic`, `wave`, `sparkles`, `compass`, `blocks`, `grid` in `src/web/ui/icons.tsx` stammen aus [Lucide](https://lucide.dev) (ISC-Lizenz, © Lucide Icons and Contributors). Schriftart Playfair Display: SIL Open Font License.

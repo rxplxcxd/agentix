@@ -178,7 +178,7 @@ export function HubView() {
   const installed = models.value;
   return (
     <div class="content">
-      <PageHeader eyebrow="Modelle entdecken & verwalten" title="Model Hub" actions={<Pill tone={effectiveSettings.value.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{effectiveSettings.value.costPolicy.zeroCostMode ? 'FREE_ONLY' : 'Kosten erlaubt'}</Pill>}>Ein Katalogeintrag ist keine Recheninfrastruktur: Agentix zeigt getrennt, wo ein Modell läuft, wo Gewichte liegen und ob es getestet ist.</PageHeader>
+      <PageHeader title="Modelle" actions={<Pill tone={effectiveSettings.value.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{effectiveSettings.value.costPolicy.zeroCostMode ? 'FREE_ONLY' : 'Kosten erlaubt'}</Pill>}>Kostenlose Modelle finden, testen und verwalten.</PageHeader>
       <Tabs value={source} onChange={(value) => { setSource(value); setCompare([]); }} tabs={[{ id: 'free', label: 'Kostenlos nutzbar', icon: 'bolt' }, { id: 'openrouter', label: 'OpenRouter' }, { id: 'huggingface', label: 'Open Weights (HF)' }, { id: 'installed', label: 'Mein Verzeichnis', count: installed.length }]} />
       {source !== 'installed' ? (
         <div class="hub-filters">

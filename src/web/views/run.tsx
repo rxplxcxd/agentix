@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { fileActivity, groupEvents, toolLabel, type ActivityGroup } from '../../core/events';
+import { fileActivity, groupEvents, isVisualEvent, toolLabel, type ActivityGroup } from '../../core/events';
 import { workerSnapshots } from '../../core/resources/worker';
 import { buildTree, progressOf, type TaskTreeNode } from '../../core/tasks';
 import type { AgentEvent, AgentInstance, Artifact, Checkpoint, FileOp, HandoffRecord, ModelPolicy, Run, TaskNode } from '../../core/types';
@@ -10,6 +10,7 @@ import { clock, relTime, useNow, useQuery } from '../hooks';
 import { answerApproval, buildRunReport, buildRunTranscript, cancelRun, chooseModelSwitch, continueRun, dispatches, downloadText, githubClient, pauseRun, requestModelSwitch, resumeRun, sendInstruction, setRunModelPolicy, setRunPriority } from '../services/runs';
 import { db, effectiveSettings, models, toast, workers } from '../state';
 import { Icon } from '../ui/icons';
+import { Thinker } from '../ui/thinker';
 import { copyText, DiffView, Markdown } from '../ui/markdown';
 import { Button, Card, Collapse, Empty, IconButton, Meter, Pill, QualityBadge, Sheet, StatusPill, Tabs, useConfirm } from '../ui/primitives';
 
@@ -76,8 +77,32 @@ function GroupRow({ group, agents, onOpenFile, defaultOpen }: { group: ActivityG
   );
 }
 
+/** Visuelles Zwischenergebnis (Screenshot, Rendering, Video) direkt in der Chronik. */
+function VisualEvent({ event, artifact, agent }: { event: AgentEvent; artifact: Artifact | null; agent: AgentInstance | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li class="ev-visual">
+      {artifact ? <VisualPreview artifact={artifact} onOpen={() => setOpen(true)} /> : <div class="visual-skeleton" aria-label="Vorschau lädt" />}
+      <div class="visual-caption"><Icon name={event.data?.kind === 'video' ? 'play' : 'image'} size={13} /><span class="clamp1">{event.title.replace(/^Ergebnis: /, '')}</span>{agent ? <span class="ev-agent">{agent.name}</span> : null}<time class="ev-time">{clock(event.at)}</time></div>
+      {event.detail ? <small class="muted clamp1">{event.detail}</small> : null}
+      {artifact ? <Sheet open={open} title={artifact.name} onClose={() => setOpen(false)} wide><ArtifactViewer artifact={artifact} /></Sheet> : null}
+    </li>
+  );
+}
+
+function VisualPreview({ artifact, onOpen }: { artifact: Artifact; onOpen: () => void }) {
+  const { url, error } = useArtifactUrl(artifact);
+  const [loaded, setLoaded] = useState(false);
+  if (error) return <button type="button" class="visual-frame visual-missing" onClick={onOpen}><Icon name="lock" size={16} /><span>{error}</span></button>;
+  return (
+    <button type="button" class={`visual-frame ${loaded ? 'loaded' : ''}`} onClick={onOpen} aria-label={`${artifact.name} vergrößern`}>
+      {url && artifact.kind === 'video' ? <video src={url} muted playsInline autoPlay loop onLoadedData={() => setLoaded(true)} /> : url ? <img src={url} alt={artifact.name} loading="lazy" decoding="async" onLoad={() => setLoaded(true)} /> : null}
+    </button>
+  );
+}
+
 /** Live-Aktivitätschronik: ausschließlich aus gespeicherten Ereignissen des Runners. */
-export function Timeline({ events, agents, onOpenFile, limit = 40, agentId = null }: { events: AgentEvent[]; agents: AgentInstance[]; onOpenFile: (path: string) => void; limit?: number; agentId?: string | null }) {
+export function Timeline({ events, agents, onOpenFile, limit = 40, agentId = null, artifacts = [] }: { events: AgentEvent[]; agents: AgentInstance[]; onOpenFile: (path: string) => void; limit?: number; agentId?: string | null; artifacts?: Artifact[] }) {
   const [showAll, setShowAll] = useState(false);
   const groups = useMemo(() => groupEvents(events.filter((event) => !(event.kind === 'message' && event.data?.final)), { agentId }), [events, agentId]);
   const agentMap = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
@@ -89,6 +114,8 @@ export function Timeline({ events, agents, onOpenFile, limit = 40, agentId = nul
       <ol>
         {visible.map((group, index) => group.kind === 'group'
           ? <GroupRow key={group.id} group={group} agents={agentMap} onOpenFile={onOpenFile} defaultOpen={index === visible.length - 1 && group.status === 'running'} />
+          : isVisualEvent(group.events[0])
+            ? <VisualEvent key={group.id} event={group.events[0]} artifact={artifacts.find((artifact) => artifact.id === group.events[0].data?.artifactId) ?? null} agent={group.agentId !== 'main' ? agentMap.get(group.agentId) ?? null : null} />
           : group.events[0].kind === 'message'
             ? <li key={group.id} class="ev-message"><Markdown text={group.events[0].detail ?? group.events[0].title} />{group.agentId !== 'main' ? <span class="ev-agent">{agentMap.get(group.agentId)?.name}</span> : null}</li>
             : <EventRow key={group.id} event={group.events[0]} agents={agentMap} onOpenFile={onOpenFile} />)}
@@ -142,6 +169,14 @@ export function WorkerNotice({ run, now }: { run: Run; now: number }) {
 }
 const isTerminalStatus = (status: Run['status']) => ['completed', 'cancelled'].includes(status);
 
+/** Was der Worker gerade tatsächlich tut: laufende Werkzeuge und Aktivitäten der Agenten (keine erfundenen Texte). */
+function liveStatuses(run: Run, events: AgentEvent[], agents: AgentInstance[]): string[] {
+  const finished = new Set(events.filter((event) => event.callId && event.status !== 'started').map((event) => event.callId));
+  const running = events.filter((event) => event.status === 'started' && !(event.callId && finished.has(event.callId))).slice(-3).map((event) => event.title);
+  const agentLines = agents.filter((agent) => agent.parentId && agent.status === 'running' && agent.currentActivity).slice(0, 3).map((agent) => `${agent.name}: ${agent.currentActivity}`);
+  return [...new Set([...running.reverse(), ...agentLines, run.currentActivity ?? ''].filter(Boolean))].slice(0, 5);
+}
+
 /** Kompakte Auftragskarte direkt im Chat. */
 export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpenWorkspace: () => void; onOpenFile: (path: string) => void }) {
   const now = useNow();
@@ -163,6 +198,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
         <div class="run-head-actions"><RunControls run={run} compact now={now} /><CopyRunButton run={run} data={data} /><Button size="sm" variant="ghost" icon="panel" onClick={onOpenWorkspace} aria-label="Arbeitsbereich öffnen">Details</Button></div>
       </header>
       {progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}
+      {run.status === 'running' && run.lease && Date.parse(run.lease.expiresAt) > now ? <Thinker size="sm" class="run-thinker" statuses={liveStatuses(run, data.events, data.agents)} meta={time != null ? formatDuration(time) : null} /> : null}
       {run.pendingApproval ? (
         <div class="approval">
           <Icon name="shield" size={18} />
@@ -177,9 +213,9 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
       {run.error && run.status === 'failed' ? <div class="run-note error"><Icon name="alert" size={15} /> {run.error}</div> : null}
       <Collapse open={expanded}>
         {run.status !== 'failed' || run.repo ? <SteerBox run={run} /> : null}
-        <Timeline events={data.events} agents={data.agents} onOpenFile={onOpenFile} limit={6} />
-        {images.length ? <div class="run-thumbs">{images.map((artifact) => <ArtifactThumb key={artifact.id} artifact={artifact} />)}</div> : null}
+        <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={onOpenFile} limit={6} />
       </Collapse>
+      {!expanded && images.length ? <div class="run-thumbs">{images.map((artifact) => <ArtifactThumb key={artifact.id} artifact={artifact} onOpen={onOpenWorkspace} />)}</div> : null}
     </article>
   );
 }
@@ -547,7 +583,7 @@ export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTa
         { id: 'resources', label: 'Ressourcen', icon: 'gauge' },
       ]} />
       <div class="workspace-body">
-        {tab === 'activity' ? <Timeline events={data.events} agents={data.agents} onOpenFile={setFile} limit={120} /> : null}
+        {tab === 'activity' ? <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={setFile} limit={120} /> : null}
         {tab === 'tasks' ? <TasksPanel tasks={data.tasks} agents={data.agents} /> : null}
         {tab === 'models' ? <ModelsPanel run={run} agents={data.agents} /> : null}
         {tab === 'agents' ? <AgentsPanel agents={data.agents} events={data.events} tasks={data.tasks} onOpenFile={setFile} /> : null}

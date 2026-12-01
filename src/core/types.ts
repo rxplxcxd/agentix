@@ -90,6 +90,7 @@ export interface Settings {
   modelSwitch?: ModelPolicy;
   templates?: WorkflowTemplate[];
   notifications?: { enabled: boolean; system: boolean };
+  personalization?: import('./personalization').Personalization;
   search?: SearchSetup | null;
   costPolicy: CostPolicy;
   resourceProtection: ResourceProtection;

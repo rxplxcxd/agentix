@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.0 – 01.12.2026
+
+### Neu
+- **Live-Diktat**: Mikrofon im Eingabefeld schreibt Gesprochenes sofort ins Textfeld (Web Speech API), setzt nach Pausen automatisch fort, verdoppelt keine Safari-Teilergebnisse; Tippen beendet das Diktat.
+- **Eigene Anweisungen** (Einstellungen): Name der KI, Anrede und beliebig langer Freitext (bis 12 000 Zeichen) – im Chat und in allen Agenten (Haupt- und Subagents) berücksichtigt; Plattformregeln haben Vorrang.
+- **Visuelle Zwischenergebnisse**: Bild- und Video-Ergebnisse (Screenshots, Renderings) erscheinen als eigene Meldung mit Vorschau in der Chronik; `publish_artifact` ist für Zwischenstände gedacht.
+- **Denk-Indikator** mit sechs Formen und echten Statusmeldungen; laufende Aufträge zeigen, welche Werkzeuge gerade arbeiten.
+- **Startanimation** mit dem Logo, **neue Seitenleiste** mit „Werkstatt“, Suche in der Seitenleiste, Dutzende Mikroanimationen.
+- Produkttexte geschärft (kostenlose Agentic-/Vibe-Coding-Plattform) und Erklärtexte gekürzt. Neue Icons aus Lucide (ISC).
+
+### Behoben
+- Startbildschirm scrollte beim Laden ungewollt nach unten.
+
 ## 2.1.0 – 01.12.2026
 
 ### Neu

@@ -144,12 +144,16 @@ afterAll(async () => {
 describe('Agentix im Browser (iPhone)', () => {
   it('Navigation: alle Bereiche öffnen ohne Laufzeitfehler', async () => {
     await page.goto(BASE, { waitUntil: 'networkidle' });
-    await page.getByRole('heading', { name: /Was möchtest du/ }).waitFor();
+    await page.getByRole('heading', { name: /Was bauen wir/ }).waitFor();
     await shot('01-start');
-    const sections = ['Projekte', 'Agenten', 'Aufgaben', 'Model Hub', 'Tools', 'Dateien', 'Ressourcen', 'Automatisierungen', 'Einstellungen'];
+    const sections = ['Aufträge', 'Projekte', 'Dateien', 'Modelle', 'Integrationen', 'Tools', 'Automatisierungen', 'Agenten', 'Ressourcen', 'Einstellungen'];
     for (const label of sections) {
       await page.getByRole('button', { name: 'Navigation öffnen' }).click();
-      await page.locator('.drawer.open').getByRole('button', { name: label, exact: true }).first().click();
+      const drawer = page.locator('.drawer.open');
+      const target = drawer.getByRole('button', { name: label, exact: true }).first();
+      // Ausstattung und System liegen in der aufklappbaren „Werkstatt“.
+      if (!(await target.isVisible()) || (await drawer.locator('.nav-sub:not(.open)').count())) { if (await drawer.locator('.nav-sub:not(.open)').count() && !['Aufträge', 'Projekte', 'Dateien', 'Einstellungen'].includes(label)) await drawer.getByRole('button', { name: 'Werkstatt' }).click(); }
+      await target.click();
       await page.locator('.topbar-title', { hasText: label }).waitFor();
     }
     await shot('02-einstellungen-lokal');

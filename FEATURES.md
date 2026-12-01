@@ -30,6 +30,16 @@ arbeiten lässt – ohne PC, ohne Kosten? Status: `[x]` umgesetzt und getestet �
 | **Benachrichtigungen** | Hinweis, wenn ein Auftrag fertig ist, eine Freigabe braucht oder scheitert (Systembenachrichtigung, wenn erlaubt) | [x] |
 | **Bericht exportieren** | Auftrag als Markdown-Bericht (Aufgaben, Ergebnisse, Dateien, Checkpoints, Modellwechsel) teilen | [x] |
 | Push-Benachrichtigungen bei geschlossener App | braucht einen Push-Dienst (Web Push + Server) – im kostenlosen, serverlosen Aufbau nicht ohne Weiteres möglich | [ ] |
-| Sprachauftrag (Diktat) | iOS-Tastatur-Diktat funktioniert bereits im Eingabefeld; eigene Spracherkennung nicht nötig | – |
+| **Live-Diktat** | Mikrofon im Eingabefeld: Gesprochenes erscheint sofort im Textfeld (Web Speech API, kostenlos, ohne Server), automatischer Neustart nach Pausen | [x] |
 | Gemeinsame Projekte/Teams | erfordert Rollen und geteilte Firestore-Bereiche | [ ] |
 | Kostenloser Vorschau-Link für Web-Ergebnisse (Pages-Branch) | sinnvoll für Webprojekte; braucht Pages-Konfiguration im Projekt-Repository | [ ] |
+
+## 4. Paket 2.2 – Produktgefühl
+| Funktion | Warum | Status |
+|---|---|---|
+| **Eigene Anweisungen** | Ein freier Text (plus optional Name der KI und Anrede) gilt in jedem Chat und für alle Agenten | [x] |
+| **Visuelle Zwischenergebnisse** | Screenshots, Renderings und Videos erscheinen sofort als eigene Meldung mit Vorschau in der Auftragskarte | [x] |
+| **Denk-Indikator** | Sechs fließend wechselnde Punkt-Formen (60 fps, nur transform/opacity) mit echten Zuständen: Modellwahl, Anfrage, Wartezeit, laufende Werkzeuge | [x] |
+| **Startanimation** | Logo-Strahlen schießen aus der Mitte, Schriftzug steigt auf – nur solange die App ohnehin lädt | [x] |
+| **Aufgeräumte Seitenleiste** | Aufträge, Projekte, Dateien oben; Modelle, Integrationen, Tools, Automatisierungen, Agenten, Ressourcen in der „Werkstatt“ | [x] |
+| **Bewegung** | Seiten-/Chatwechsel, Schalter mit Federung, Tabs, Chips, Karten, Toasts, Freigaben – „Reduzierte Bewegung“ wird respektiert | [x] |

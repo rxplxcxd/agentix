@@ -287,7 +287,7 @@ export function SetupView({ onLogin }: { onLogin: () => void }) {
   const firstOpen = steps.findIndex((value) => !value);
   return (
     <div class="content narrow">
-      <PageHeader eyebrow={`${done}/${steps.length} erledigt`} title="Einrichtung">Alles im Browser: kein Terminal, keine Konfigurationsdateien, kein dauerhaft laufender PC.</PageHeader>
+      <PageHeader eyebrow={`${done}/${steps.length} erledigt`} title="Einrichtung">Einmal einrichten, alles im Browser.</PageHeader>
       <Step n={1} title="Konto & Cloud-Datenbank" done={steps[0]} open={firstOpen === 0}>
         {user.value ? <><p class="run-note"><Icon name="check" size={15} /> Angemeldet als {user.value.email ?? user.value.uid}</p><DatabaseStep /></> : <div class="stack"><p>Firebase (Spark-Tarif, kostenlos, ohne Karte) speichert Aufträge, Ereignisse und Checkpoints dauerhaft.</p><Button variant="primary" onClick={onLogin}>Anmelden</Button></div>}
       </Step>

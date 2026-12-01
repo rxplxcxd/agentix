@@ -5,6 +5,7 @@ import { authErrorMessage, completeGoogleRedirect, firebaseConfigured, googleRed
 import { resumeStalledRuns } from './services/runs';
 import { chats, cloud, dataError, db, integrations, online, runs, secrets, toast, toasts, user, vaultBlob } from './state';
 import { Icon } from './ui/icons';
+import { BootScreen } from './ui/boot';
 import { Button, Field, Sheet } from './ui/primitives';
 import { ChatView } from './views/chat';
 import { lazy, Suspense } from 'preact/compat';
@@ -24,19 +25,23 @@ const SetupView = lazy(() => import('./views/setup').then((module) => module.Set
 const CommandPalette = lazy(() => import('./views/palette').then((module) => module.CommandPalette));
 const IntegrationsView = lazy(() => import('./views/integrations').then((module) => module.IntegrationsView));
 
-const NAV = [
-  { page: 'chat', label: 'Chat', icon: 'chat' },
+// Hauptnavigation bewusst kurz: was man täglich braucht oben, Ausstattung und System in der „Werkstatt“.
+const PRIMARY = [
+  { page: 'tasks', label: 'Aufträge', icon: 'tasks' },
   { page: 'projects', label: 'Projekte', icon: 'folder' },
-  { page: 'agents', label: 'Agenten', icon: 'agent' },
-  { page: 'tasks', label: 'Aufgaben', icon: 'tasks' },
-  { page: 'hub', label: 'Model Hub', icon: 'cube' },
-  { page: 'integrations', label: 'Integrationen', icon: 'link' },
-  { page: 'tools', label: 'Tools', icon: 'tool' },
   { page: 'files', label: 'Dateien', icon: 'file' },
-  { page: 'resources', label: 'Ressourcen', icon: 'gauge' },
-  { page: 'automations', label: 'Automatisierungen', icon: 'repeat' },
-  { page: 'settings', label: 'Einstellungen', icon: 'settings' },
 ];
+const WORKSHOP = [
+  { page: 'hub', label: 'Modelle', icon: 'brain' },
+  { page: 'integrations', label: 'Integrationen', icon: 'blocks' },
+  { page: 'tools', label: 'Tools', icon: 'tool' },
+  { page: 'automations', label: 'Automatisierungen', icon: 'repeat' },
+  { page: 'agents', label: 'Agenten', icon: 'agent' },
+  { page: 'resources', label: 'Ressourcen', icon: 'gauge' },
+];
+const WORKSHOP_KEY = 'agentix-workshop-open';
+function readFlag(key: string) { try { return localStorage.getItem(key) === '1'; } catch { return false; } }
+function writeFlag(key: string, value: boolean) { try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* privat */ } }
 
 const googleSetupHint = signal(false);
 export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -63,50 +68,61 @@ export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => voi
   );
 }
 
-function Sidebar({ onNavigate }: { onNavigate: () => void }) {
+function Sidebar({ onNavigate, onSearch }: { onNavigate: () => void; onSearch: () => void }) {
   const current = route.value;
   const active = runs.value.filter((run) => run.status === 'running').length;
   const waiting = runs.value.filter((run) => run.status === 'waiting' && run.pendingApproval).length;
+  const inWorkshop = WORKSHOP.some((item) => item.page === current.page);
+  const [workshop, setWorkshop] = useState(() => readFlag(WORKSHOP_KEY) || inWorkshop);
+  useEffect(() => { if (inWorkshop) setWorkshop(true); }, [inWorkshop]);
   const [query, setQuery] = useState('');
   const list = chats.value.filter((chat) => !chat.archived && chat.title.toLowerCase().includes(query.toLowerCase())).slice(0, 60);
   const go = (page: string, id?: string) => { navigate(page, id); onNavigate(); };
+  const item = (entry: { page: string; label: string; icon: string }) => (
+    <button type="button" key={entry.page} class={`nav-item ${current.page === entry.page ? 'active' : ''}`} onClick={() => go(entry.page)} aria-current={current.page === entry.page ? 'page' : undefined}>
+      <Icon name={entry.icon} size={18} /><span>{entry.label}</span>
+      {entry.page === 'tasks' && waiting ? <small class="badge warn" title="Wartet auf Freigabe">{waiting}</small> : entry.page === 'tasks' && active ? <small class="badge live" title="Laufende Aufträge">{active}</small> : null}
+    </button>
+  );
   return (
     <nav class="sidebar" aria-label="Hauptnavigation">
       <div class="brand"><span class="brand-mark"><Icon name="sparkle" size={18} /></span><span class="brand-name">Agentix</span></div>
-      <button type="button" class="new-chat" onClick={() => go('chat')}><Icon name="plus" size={17} /> Neues Gespräch</button>
+      <div class="side-actions">
+        <button type="button" class="new-chat" onClick={() => go('chat')}><Icon name="plus" size={17} /> Neuer Chat</button>
+        <button type="button" class="icon-btn side-search-btn" aria-label="Suchen (⌘K)" title="Suchen (⌘K)" onClick={() => { onSearch(); onNavigate(); }}><Icon name="search" size={17} /></button>
+      </div>
       <div class="nav-list">
-        {NAV.slice(0, 10).map((item) => (
-          <button type="button" key={item.page} class={`nav-item ${current.page === item.page && !(item.page === 'chat' && current.id) ? 'active' : ''}`} onClick={() => go(item.page)} aria-current={current.page === item.page ? 'page' : undefined}>
-            <Icon name={item.icon} size={18} /><span>{item.label}</span>
-            {item.page === 'agents' && active ? <small class="badge live">{active}</small> : null}
-            {item.page === 'tasks' && waiting ? <small class="badge warn">{waiting}</small> : null}
-          </button>
-        ))}
+        {PRIMARY.map(item)}
+        <button type="button" class={`nav-item nav-group ${workshop ? 'open' : ''} ${inWorkshop && !workshop ? 'active' : ''}`} aria-expanded={workshop} onClick={() => { setWorkshop(!workshop); writeFlag(WORKSHOP_KEY, !workshop); }}>
+          <Icon name="grid" size={18} /><span>Werkstatt</span><Icon name="chevron" size={14} class="nav-chev" />
+        </button>
+        <div class={`nav-sub ${workshop ? 'open' : ''}`} inert={!workshop}><div>{WORKSHOP.map(item)}</div></div>
       </div>
       <div class="side-section">
-        <div class="side-title">Gespräche</div>
-        {chats.value.length > 8 ? <input class="side-search" type="search" placeholder="Suchen" value={query} onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Gespräche durchsuchen" /> : null}
+        <div class="side-title">Verlauf</div>
+        {chats.value.length > 8 ? <input class="side-search" type="search" placeholder="Chats filtern" value={query} onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Gespräche durchsuchen" /> : null}
         <div class="chat-list">
           {list.length ? list.map((chat) => {
             const live = runs.value.some((run) => run.chatId === chat.id && run.status === 'running');
             return <button type="button" key={chat.id} class={`chat-item ${current.page === 'chat' && current.id === chat.id ? 'active' : ''}`} onClick={() => go('chat', chat.id)}>{live ? <span class="run-orb running" aria-label="Agent arbeitet" /> : null}<span class="clamp1">{chat.title}</span><time>{relTime(chat.lastMessageAt)}</time></button>;
-          }) : <p class="muted small pad">Noch keine Gespräche.</p>}
+          }) : <p class="muted small pad">Noch keine Chats.</p>}
         </div>
       </div>
       <div class="sidebar-foot">
-        <button type="button" class={`nav-item ${current.page === 'settings' ? 'active' : ''}`} onClick={() => go('settings')}><Icon name="settings" size={18} /><span>Einstellungen</span></button>
+        <button type="button" class={`nav-item ${current.page === 'settings' || current.page === 'setup' ? 'active' : ''}`} onClick={() => go('settings')}><Icon name="settings" size={18} /><span>Einstellungen</span></button>
       </div>
     </nav>
   );
 }
 
-const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufgaben', hub: 'Model Hub', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung' };
+const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufträge', hub: 'Modelle', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung' };
 
 export function App() {
   const [drawer, setDrawer] = useState(false);
   const [auth, setAuth] = useState(false);
   const [vault, setVault] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [booted, setBooted] = useState(false);
   // Rückkehr vom Google-Login (Homescreen-App, Weiterleitung)
   useEffect(() => { void completeGoogleRedirect().then((error) => { if (location.hash === '#/chat') navigate('chat'); if (error === 'redirect_uri_mismatch') { googleSetupHint.value = true; setAuth(true); } else if (error) toast(error, 'error'); }, (error) => toast(authErrorMessage(error), 'error')); }, []);
   useEffect(() => { const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette((value) => !value); } }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, []);
@@ -134,12 +150,16 @@ export function App() {
       default: return <ChatView chatId={current.id} />;
     }
   })();
-  if (db.value === null || user.value === undefined) return <div class="boot"><span class="brand-mark big"><Icon name="sparkle" size={26} /></span></div>;
+  const ready = db.value !== null && user.value !== undefined;
+  // Gleiche Baumstruktur vor und nach dem Laden, damit die Startanimation nicht neu beginnt.
+  const boot = booted ? null : <BootScreen ready={ready} onDone={() => setBooted(true)} />;
+  if (!ready) return <>{boot}{null}</>;
   return (
+    <>{boot}
     <div class={`shell ${desktop ? 'desktop' : 'mobile'}`}>
-      {desktop ? <Sidebar onNavigate={() => undefined} /> : (
+      {desktop ? <Sidebar onNavigate={() => undefined} onSearch={() => setPalette(true)} /> : (
         <>
-          <div class={`drawer ${drawer ? 'open' : ''}`} aria-hidden={!drawer}><Sidebar onNavigate={() => setDrawer(false)} /></div>
+          <div class={`drawer ${drawer ? 'open' : ''}`} aria-hidden={!drawer}><Sidebar onNavigate={() => setDrawer(false)} onSearch={() => setPalette(true)} /></div>
           <div class={`scrim ${drawer ? 'show' : ''}`} onClick={() => setDrawer(false)} aria-hidden="true" />
         </>
       )}
@@ -163,6 +183,7 @@ export function App() {
       {palette ? <Suspense fallback={null}><CommandPalette open={palette} onClose={() => setPalette(false)} onVault={() => setVault(true)} /></Suspense> : null}
       <Sheet open={vault} title="Schlüsseltresor" onClose={() => setVault(false)}><VaultUnlock onDone={() => setVault(false)} /></Sheet>
     </div>
+    </>
   );
 }
 

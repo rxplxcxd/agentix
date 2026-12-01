@@ -9,8 +9,8 @@ import { Icon } from '../ui/icons';
 interface Item { id: string; group: string; icon: string; title: string; hint?: string; keywords?: string; run: () => void }
 
 const PAGES = [
-  ['chat', 'Neues Gespräch', 'plus', 'chat neu start'], ['projects', 'Projekte', 'folder', ''], ['agents', 'Agenten', 'agent', ''], ['tasks', 'Aufgaben', 'tasks', 'runs aufträge'],
-  ['hub', 'Model Hub', 'cube', 'modelle provider'], ['integrations', 'Integrationen', 'link', 'mcp store api'], ['tools', 'Tools', 'tool', 'werkzeuge'], ['files', 'Dateien', 'file', ''],
+  ['chat', 'Neuer Chat', 'plus', 'chat neu start gespräch'], ['projects', 'Projekte', 'folder', ''], ['agents', 'Agenten', 'agent', ''], ['tasks', 'Aufträge', 'tasks', 'runs aufgaben'],
+  ['hub', 'Modelle', 'brain', 'model hub provider'], ['integrations', 'Integrationen', 'blocks', 'mcp store api'], ['tools', 'Tools', 'tool', 'werkzeuge'], ['files', 'Dateien', 'file', ''],
   ['resources', 'Ressourcen', 'gauge', 'limits kontingent quota'], ['automations', 'Automatisierungen', 'repeat', 'zeitplan'], ['setup', 'Einrichtung', 'settings', 'setup worker github'], ['settings', 'Einstellungen', 'settings', 'tresor theme'],
 ] as const;
 
@@ -28,7 +28,8 @@ export function CommandPalette({ open, onClose, onVault }: { open: boolean; onCl
   const items = useMemo<Item[]>(() => {
     const list: Item[] = [];
     list.push({ id: 'new-agent', group: 'Aktionen', icon: 'agent', title: 'Neuer Agentenauftrag', hint: 'Cloud-Worker', keywords: 'agent auftrag task autonom', run: go(() => { navigate('chat'); composerPreset.value = { text: '', agent: true, modes: ['autonomous'] }; }) });
-    list.push({ id: 'new-chat', group: 'Aktionen', icon: 'chat', title: 'Neues Gespräch', keywords: 'chat frage', run: go(() => { navigate('chat'); composerPreset.value = { text: '', agent: false, modes: [] }; }) });
+    list.push({ id: 'personal', group: 'Aktionen', icon: 'user', title: 'Eigene Anweisungen bearbeiten', keywords: 'personalisierung name anrede stil persönlichkeit prompt', run: go(() => navigate('settings')) });
+    list.push({ id: 'new-chat', group: 'Aktionen', icon: 'chat', title: 'Neuer Chat', keywords: 'chat frage gespräch', run: go(() => { navigate('chat'); composerPreset.value = { text: '', agent: false, modes: [] }; }) });
     list.push({ id: 'vault', group: 'Aktionen', icon: secrets.value ? 'unlock' : 'lock', title: secrets.value ? 'Tresor sperren/verwalten' : 'Tresor entsperren', keywords: 'schlüssel passphrase vault', run: go(onVault) });
     list.push({ id: 'add-mcp', group: 'Aktionen', icon: 'link', title: 'Eigenen MCP-Server hinzufügen', keywords: 'mcp server integration import', run: go(() => navigate('integrations')) });
     for (const template of effectiveSettings.value.templates ?? []) list.push({ id: `tpl-${template.id}`, group: 'Vorlagen', icon: 'sparkle', title: template.title, hint: template.agent ? 'Agent' : 'Chat', keywords: template.prompt, run: go(() => { navigate('chat'); composerPreset.value = { text: template.prompt, agent: template.agent, modes: template.modes, projectId: template.projectId }; }) });

@@ -84,7 +84,7 @@ export function groupEvents(events: AgentEvent[], options: { agentId?: string | 
     current = [];
   };
   for (const event of visible) {
-    if (GROUPABLE.has(event.kind)) {
+    if (GROUPABLE.has(event.kind) && !isVisualEvent(event)) {
       if (current.length && current[0].agentId !== event.agentId) flush();
       current.push(event);
     } else {
@@ -95,6 +95,11 @@ export function groupEvents(events: AgentEvent[], options: { agentId?: string | 
   }
   flush();
   return groups;
+}
+
+/** Bild- und Video-Ergebnisse erscheinen als eigene Zwischenmeldung mit Vorschau statt in einer Gruppe. */
+export function isVisualEvent(event: AgentEvent): boolean {
+  return event.kind === 'artifact' && (event.data?.kind === 'image' || event.data?.kind === 'video');
 }
 
 export function describe(event: AgentEvent): string {

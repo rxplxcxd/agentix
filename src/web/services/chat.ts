@@ -1,3 +1,4 @@
+import { personalizationPrompt } from '../../core/personalization';
 import { chat, type ChatMsg, ProviderError } from '../../core/providers/chat';
 import { providerTemplate } from '../../core/providers/registry';
 import { ResourceBlockedError } from '../../core/resources/manager';
@@ -20,7 +21,7 @@ export async function chooseChatModel(preferredKey: string | null) {
   return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser' });
 }
 
-export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean }
+export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean; phase?: 'routing' | 'waiting' | 'streaming'; startedAt?: number }
 
 /**
  * Direkter Chat: Antwort wird echt gestreamt (SSE) und erst nach Abschluss gespeichert (2 Writes pro Austausch).
@@ -34,6 +35,8 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
     { type: 'set', path: `chats/${chatId}/messages/${userMessage.id}`, data: userMessage as unknown as Record<string, unknown> },
     { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: now, updatedAt: now } },
   ]);
+  const startedAt = Date.now();
+  onUpdate({ text: '', model: null, error: null, done: false, phase: 'routing', startedAt });
   const route = await chooseChatModel(preferredKey);
   if (!route.chosen) {
     const state = { text: '', model: null, error: route.explanation, done: true };
@@ -44,15 +47,18 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
   const model = route.chosen;
   const provider = providers.value.find((item) => item.id === model.providerId)!;
   const messages: ChatMsg[] = [
-    { role: 'system', content: 'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.' },
+    { role: 'system', content: [
+      'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
+      personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
+    ].filter(Boolean).join('\n\n') },
     ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
     { role: 'user', content: text },
   ];
-  const state: StreamState = { text: '', model, error: null, done: false };
+  const state: StreamState = { text: '', model, error: null, done: false, phase: 'waiting', startedAt };
   onUpdate({ ...state });
   try {
     const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
-    const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; onUpdate({ ...state }); } }));
+    const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; state.phase = 'streaming'; onUpdate({ ...state }); } }));
     state.text = response.text || state.text;
     // Eine leere Antwort ist kein Ergebnis – sichtbar melden statt einer leeren Sprechblase.
     if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge nutzen – im Chatmodus gibt es keine. Für Arbeit mit Werkzeugen den Agentenmodus wählen.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);

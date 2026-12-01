@@ -26,7 +26,7 @@ import type { GitHubContext } from './tools/context';
 import { WorkerHost } from './worker';
 import type { WorkerKind } from '../src/core/types';
 
-export const RUNNER_VERSION = '1.2.0';
+export const RUNNER_VERSION = '1.3.0';
 const SANDBOX_USER = 'agentix-tool';
 
 const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY'];

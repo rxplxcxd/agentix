@@ -309,9 +309,7 @@ export function IntegrationsView() {
   const installedList = integrations.value.map((item) => ({ item, manifest: manifestOf(item) }));
   return (
     <div class="content">
-      <PageHeader eyebrow="Integration Hub" title="Integrationen">
-        MCP-Server, API-Integrationen und integrierte Werkzeuge in einer gemeinsamen Registry. Der Supervisor gibt jedem Agenten nur die Werkzeuge, die seine Aufgabe braucht.
-      </PageHeader>
+      <PageHeader title="Integrationen">Verbinde Dienste per MCP oder API – Agenten bekommen nur, was ihre Aufgabe braucht.</PageHeader>
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'discover', label: 'Entdecken', count: INTEGRATION_CATALOG.length }, { id: 'installed', label: 'Installiert', count: integrations.value.length }, { id: 'registry', label: 'MCP-Registry' }, { id: 'custom', label: 'Eigener Server' }]} />
       {tab === 'discover' ? (
         <>

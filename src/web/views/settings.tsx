@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks';
+import { EMPTY_PERSONALIZATION, PERSONALIZATION_MAX, type Personalization } from '../../core/personalization';
+import { useEffect, useState } from 'preact/hooks';
 import { DEFAULT_RESOURCE_PROTECTION } from '../../core/types';
 import { navigate } from '../hooks';
 import { currentRefreshToken, firebaseConfig, signOutUser } from '../services/firebase';
@@ -35,6 +36,32 @@ export function VaultUnlock({ onDone }: { onDone?: () => void }) {
   );
 }
 
+/** Eigene Anweisungen: ein freier Text, den Chat und Agenten in jeder Antwort berücksichtigen. */
+function PersonalizationCard() {
+  const saved = effectiveSettings.value.personalization ?? EMPTY_PERSONALIZATION;
+  const [draft, setDraft] = useState<Personalization>(saved);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setDraft(saved); }, [saved.updatedAt]);
+  const dirty = draft.text !== saved.text || draft.assistantName !== saved.assistantName || draft.userName !== saved.userName || draft.enabled !== saved.enabled;
+  const save = async () => { setBusy(true); try { await saveSettings({ personalization: { ...draft, text: draft.text.slice(0, PERSONALIZATION_MAX), updatedAt: new Date().toISOString() } }); toast('Gespeichert – gilt ab der nächsten Nachricht.', 'success'); } finally { setBusy(false); } };
+  return (
+    <Card title="Eigene Anweisungen" class="personal-card">
+      <p class="muted small">Schreib einfach auf, was die KI über dich und deine Wünsche wissen soll. Gilt im Chat und für alle Agenten.</p>
+      <div class="personal-names">
+        <Field label="Name der KI"><input value={draft.assistantName} maxLength={60} placeholder="z. B. Nova" onInput={(event) => setDraft({ ...draft, assistantName: (event.target as HTMLInputElement).value })} /></Field>
+        <Field label="So nennt sie dich"><input value={draft.userName} maxLength={60} placeholder="z. B. Alex" onInput={(event) => setDraft({ ...draft, userName: (event.target as HTMLInputElement).value })} /></Field>
+      </div>
+      <Field label="Alles Weitere" hint={`${draft.text.length.toLocaleString('de-DE')} / ${PERSONALIZATION_MAX.toLocaleString('de-DE')} Zeichen`}>
+        <textarea class="personal-text" rows={8} maxLength={PERSONALIZATION_MAX} value={draft.text} aria-label="Eigene Anweisungen"
+          placeholder={'Zum Beispiel:\nDuze mich und antworte locker, aber auf den Punkt.\nIch bin Einsteiger beim Programmieren – erklär Fachbegriffe kurz.\nAm liebsten Stichpunkte statt langer Absätze.\nIch arbeite meist mit TypeScript und Preact.'}
+          onInput={(event) => setDraft({ ...draft, text: (event.target as HTMLTextAreaElement).value })} />
+      </Field>
+      <Toggle checked={draft.enabled} onChange={(value) => setDraft({ ...draft, enabled: value })} label="Anweisungen verwenden" />
+      <div class="sheet-actions"><Button variant="primary" icon="check" loading={busy} disabled={!dirty} onClick={() => void save()}>Speichern</Button></div>
+    </Card>
+  );
+}
+
 export function SettingsView({ onLogin }: { onLogin: () => void }) {
   const settings = effectiveSettings.value;
   const protection = settings.resourceProtection;
@@ -44,7 +71,9 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
   const setThreshold = (key: keyof typeof protection.thresholds, value: number) => setProtection({ thresholds: { ...protection.thresholds, [key]: value } });
   return (
     <div class="content">
-      <PageHeader eyebrow="Konfiguration" title="Einstellungen">Kostenkontrolle, Resource Protection, Worker-Budgets, Tresor und Darstellung.</PageHeader>
+      <PageHeader title="Einstellungen" />
+
+      <PersonalizationCard />
 
       <Card title="Konto">
         {user.value ? (

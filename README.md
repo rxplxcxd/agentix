@@ -1,6 +1,8 @@
 # Agentix
 
-Eine KI-Agentenplattform als Web-App (PWA, iPhone-first): Chat wie bei Claude, dazu **Cloud-Agenten**, die Aufträge planen, mit echten Werkzeugen arbeiten, Checkpoints sichern und nach Unterbrechungen fortsetzen – **ohne dauerhaft laufenden PC und ohne laufende Kosten**.
+**Die kostenlose Agentic- und Vibe-Coding-Plattform.** Beschreib deine Idee – Agenten planen, programmieren, testen und recherchieren in der Cloud. Mit bewährten kostenlosen Modellen, ohne Abo, ohne laufenden PC, für immer kostenlos (alle Dienste laufen in kostenlosen Kontingenten: GitHub Actions, Firebase Spark, Free-Tier-Modelle).
+
+Als Web-App (PWA, iPhone-first): Chat mit Live-Diktat, Cloud-Agenten mit echten Werkzeugen, Checkpoints und Fortsetzung nach Unterbrechungen.
 
 **App:** <https://rxplxcxd.github.io/agentix/> · **Einrichtung:** [SETUP.md](SETUP.md) · **Stand:** [PROJECT_STATUS.md](PROJECT_STATUS.md)
 

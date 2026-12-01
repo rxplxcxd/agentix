@@ -35,7 +35,7 @@ export function ProjectsView() {
   };
   return (
     <div class="content">
-      <PageHeader eyebrow="Kontext" title="Projekte" actions={<Button variant="primary" icon="plus" onClick={() => void open(null)}>Projekt</Button>}>Projekte bündeln Anweisungen, Repository und Gespräche. Agentenaufträge in einem Projekt arbeiten im verknüpften Repository.</PageHeader>
+      <PageHeader title="Projekte" actions={<Button variant="primary" icon="plus" onClick={() => void open(null)}>Projekt</Button>}>Anweisungen, Repository und Chats an einem Ort.</PageHeader>
       {projects.value.length ? <div class="card-grid">{projects.value.map((project) => {
         const projectRuns = runs.value.filter((run) => run.projectId === project.id);
         return (
@@ -90,7 +90,7 @@ export function AgentsView() {
   const recent = runs.value.filter((run) => !active.includes(run)).slice(0, 4);
   return (
     <div class="content">
-      <PageHeader eyebrow="Subagent-Dashboard" title="Agenten">Jede Karte ist eine tatsächlich gestartete Agenteninstanz mit eigenem Kontext, eigenem Modell und eigenem Ereignisprotokoll.</PageHeader>
+      <PageHeader title="Agenten">Jede gestartete Instanz mit Modell und Verlauf.</PageHeader>
       {active.length ? active.map((run) => <RunAgentsCard key={run.id} run={run} />) : <Empty icon="agent" title="Gerade arbeitet kein Agent" action={<Button variant="primary" onClick={() => navigate('chat')}>Auftrag im Chat starten</Button>}>Starte im Chat einen Agentenauftrag. Der Hauptagent kann parallel spezialisierte Subagents einsetzen.</Empty>}
       {recent.length ? <><h2 class="section-title">Zuletzt</h2>{recent.map((run) => <RunAgentsCard key={run.id} run={run} />)}</> : null}
     </div>
@@ -119,11 +119,11 @@ function RunTaskCard({ run, open, onOpen }: { run: Run; open: boolean; onOpen: (
 export function TasksView({ runId }: { runId: string | null }) {
   const [filter, setFilter] = useState<'active' | 'all' | 'done' | 'failed'>('active');
   const [open, setOpen] = useState<string | null>(runId);
-  if (!cloud.value) return <div class="content"><PageHeader title="Aufgaben" /><CloudOnly /></div>;
+  if (!cloud.value) return <div class="content"><PageHeader title="Aufträge" /><CloudOnly /></div>;
   const list = runs.value.filter((run) => filter === 'all' || (filter === 'active' ? ['running', 'waiting', 'ready', 'paused', 'pending'].includes(run.status) : filter === 'done' ? run.status === 'completed' : ['failed', 'cancelled'].includes(run.status))).sort((a, b) => a.priority - b.priority || b.updatedAt.localeCompare(a.updatedAt));
   return (
     <div class="content">
-      <PageHeader eyebrow="Task Engine" title="Aufgaben">Alle Aufträge mit ihrem Aufgabenbaum. Fortschritt wird ausschließlich aus den tatsächlichen Aufgabenstatus berechnet.</PageHeader>
+      <PageHeader title="Aufträge">Alles, woran deine Agenten arbeiten.</PageHeader>
       <Tabs value={filter} onChange={setFilter} tabs={[{ id: 'active', label: 'Aktiv', count: runs.value.filter((run) => ['running', 'waiting', 'ready', 'paused'].includes(run.status)).length }, { id: 'all', label: 'Alle' }, { id: 'done', label: 'Erledigt' }, { id: 'failed', label: 'Fehler/abgebrochen' }]} />
       {list.length ? <div class="task-runs">{list.map((run) => <RunTaskCard key={run.id} run={run} open={open === run.id} onOpen={() => setOpen(open === run.id ? null : run.id)} />)}</div> : <Empty icon="tasks" title="Keine Aufträge in dieser Ansicht" />}
     </div>
@@ -137,7 +137,7 @@ export function ToolsView() {
   const categories = [...new Set(TOOL_SPECS.map((spec) => spec.category))] as ToolCategory[];
   return (
     <div class="content">
-      <PageHeader eyebrow="Werkzeuge & Plugins" title="Tools">Jedes Werkzeug ist registriert, beschrieben, mit Berechtigung versehen und tatsächlich implementiert. Die Verfügbarkeit stammt aus der Messung des zuletzt gestarteten Workers.</PageHeader>
+      <PageHeader title="Tools">Was deine Agenten können – Verfügbarkeit laut letztem Worker.</PageHeader>
       <Card title="Ausführungsumgebung">
         {latest ? <dl class="kv small">
           <dt>Worker</dt><dd>{latest.label} · {relTime(latest.heartbeatAt, now)}</dd>
@@ -224,7 +224,7 @@ export function FilesView() {
   const [tab, setTab] = useState<'activity' | 'repo'>('activity');
   return (
     <div class="content">
-      <PageHeader eyebrow="Datei- und Änderungsverfolgung" title="Dateien">Welche Dateien Agenten gelesen, erstellt, geändert, heruntergeladen oder extrahiert haben – mit Diff und Vorschau.</PageHeader>
+      <PageHeader title="Dateien">Alles, was Agenten gelesen und geändert haben – mit Diff.</PageHeader>
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'activity', label: 'Agenten-Aktivität' }, { id: 'repo', label: 'Repository' }]} />
       {tab === 'activity' ? (cloud.value ? (runs.value.length ? runs.value.slice(0, 10).map((run) => <RunFiles key={run.id} run={run} />) : <Empty icon="file" title="Noch keine Dateiaktivität" />) : <CloudOnly />) : <RepoBrowser />}
     </div>
@@ -261,7 +261,7 @@ export function AutomationsView() {
   const schedule = editing?.schedule as Schedule | undefined;
   return (
     <div class="content">
-      <PageHeader eyebrow="Zeitgesteuerte Aufträge" title="Automatisierungen" actions={<Button variant="primary" icon="plus" onClick={() => setEditing(newAutomation())}>Automatisierung</Button>}>Wiederkehrende Agentenaufträge. Ein Zeitplan-Wächter im Workflow prüft fällige Termine und setzt unterbrochene Aufträge fort – ohne laufenden PC.</PageHeader>
+      <PageHeader title="Automatisierungen" actions={<Button variant="primary" icon="plus" onClick={() => setEditing(newAutomation())}>Automatisierung</Button>}>Wiederkehrende Aufträge, die von selbst starten.</PageHeader>
       <Card title="Zeitplan-Wächter (GitHub Actions schedule)">
         <p class="muted small">Startet in festen Abständen einen kurzen Worker-Lauf, der fällige Automatisierungen anlegt, wartende Aufträge nach einem Limit-Reset und abgestürzte Läufe fortsetzt. Für öffentliche Repositories kostenlos; GitHub deaktiviert Zeitpläne in öffentlichen Repos nach 60 Tagen ohne Repository-Aktivität.</p>
         <div class="row-wrap">

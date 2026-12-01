@@ -1,7 +1,7 @@
 {
   "name": "Agentix – KI-Agentenplattform",
   "short_name": "Agentix",
-  "description": "Chat, Cloud-Agenten, Model Hub und Ressourcen-Monitoring – ohne dauerhaft laufenden PC.",
+  "description": "Kostenlose Agentic- und Vibe-Coding-Plattform: Agenten bauen, testen und recherchieren in der Cloud – mit kostenlosen Modellen, ohne Abo.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

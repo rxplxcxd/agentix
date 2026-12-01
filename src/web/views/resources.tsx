@@ -112,7 +112,7 @@ export function ResourcesView() {
   const resets = Object.entries(snapshots).flatMap(([key, list]) => list.filter((snap) => snap.resetAt).map((snap) => ({ key, snap }))).sort((a, b) => a.snap.resetAt!.localeCompare(b.snap.resetAt!)).slice(0, 8);
   return (
     <div class="content">
-      <PageHeader eyebrow="Live-Monitoring" title="Ressourcen">Kontingente, Worker und Prognosen. Werte ohne Anbieterquelle sind als Schätzung markiert; fehlende Daten erscheinen als UNKNOWN.</PageHeader>
+      <PageHeader title="Ressourcen">Kontingente und Worker live. Unbekanntes bleibt UNKNOWN.</PageHeader>
       <div class="stat-grid">
         <div class="stat"><small>Aktive Provider</small><strong>{providers.value.filter((provider) => provider.enabled).length}</strong></div>
         <div class="stat"><small>Worker online</small><strong>{onlineWorkers.length}</strong></div>

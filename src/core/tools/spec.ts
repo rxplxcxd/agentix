@@ -87,7 +87,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   { name: 'image_process', category: 'media', label: 'Bild verarbeiten', description: 'Skaliert/konvertiert Bilder oder erstellt Kontaktabzüge (ffmpeg).', permission: 'execute', requiresApproval: false, requires: ['ffmpeg'], parameters: obj({ input: str('Eingabe'), output: str('Ausgabe'), width: num('Breite') }, ['input', 'output']), produces: ['image'] },
   { name: 'ffmpeg', category: 'media', label: 'FFmpeg', description: 'Führt ffmpeg mit Argumenten aus (Video/Audio konvertieren, Frames extrahieren).', permission: 'execute', requiresApproval: false, requires: ['ffmpeg'], parameters: obj({ args: arr('Argumente') }, ['args']), produces: ['video', 'image'] },
   // Ergebnisse
-  { name: 'publish_artifact', category: 'artifacts', label: 'Ergebnis veröffentlichen', description: 'Legt eine Datei als sichtbares Ergebnis (Galerie) ab: Bild, PDF, Dokument, Code, Build.', permission: 'write', requiresApproval: false, requires: [], parameters: obj({ path: str('Datei'), title: str('Titel'), description: str('Beschreibung') }, ['path']), produces: ['image', 'document'] },
+  { name: 'publish_artifact', category: 'artifacts', label: 'Ergebnis veröffentlichen', description: 'Legt eine Datei als sichtbares Ergebnis ab: Bild, Video, PDF, Dokument, Code, Build. Bilder und Videos erscheinen sofort als Zwischenmeldung im Chat – nutze das auch für Zwischenstände (Screenshot, Rendering, Diagramm), damit der Nutzer den Fortschritt sieht.', permission: 'write', requiresApproval: false, requires: [], parameters: obj({ path: str('Datei'), title: str('Titel'), description: str('Beschreibung') }, ['path']), produces: ['image', 'document'] },
 ];
 
 export const TOOL_BY_NAME = new Map(TOOL_SPECS.map((tool) => [tool.name, tool]));
