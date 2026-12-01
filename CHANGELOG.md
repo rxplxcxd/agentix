@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.5.0 – 01.12.2026 – Master Development Phase
+
+### Neu
+- **Intelligentes Failover**: Fehleranalyse je Modellaufruf (429, 402, 401/403, 404, 400 nach Inhalt, 5xx, Zeitüberschreitung, Netzwerk) mit Modell- oder Anbietersperre, Reset-Zeitpunkt bzw. exponentiellem Backoff; gemeinsames Sperrbuch für Browser und alle Worker.
+- **6 neue Anbieter**: NVIDIA NIM, OVHcloud AI Endpoints (anonym), Z.ai GLM-Flash, Cloudflare Workers AI, SambaNova, Cohere-Trial – mit Nachweisstatus (PROVIDER_MATRIX.md).
+- **Model Hub**: „Meine Modelle“ mit kombinierbaren Filtern, Fähigkeiten mit Nachweis (laut Anbieter / getestet / Schätzung), getrennte Bild-, Audio- und Videofähigkeiten, standardisierte Modelltests (Browser und Worker), Katalog-Synchronisierung, Ansicht gesperrter Anbieter.
+- **Modellsammlungen** (statisch/dynamisch, Vorlagen per Klick, Import/Export) und **Modellgruppen je Agentenrolle** mit Fallback-Kette.
+- **Fortschritt im Chat**: Start, Plan, Schritte, eigene Statusmeldungen, Modellwechsel mit Grund, Fehler, Pausen – aus echten Ereignissen, gedrosselt.
+- Werkzeuge `http_request` (lesend) und `diff_files`.
+
+### Verbessert / behoben
+- HTTP 400 führt zu Modellwechsel statt Abbruch; Wechselbremse; Tool-Calling-Erkennung für Groq/Mistral/NVIDIA; Gemini-Bildmodelle ohne Tools.
+- Worker-Workflow übergibt nur benötigte Secrets (keine pauschale Weitergabe) und wird automatisch aktualisiert; Secret-Maskierung in Ereignissen, Chat und Logs.
+- Gemeinsamer, pausierender Zeittakt; keine Live-Abfragen für eingeklappte beendete Aufträge.
+- Neue Berichte: PLATFORM_AUDIT, PROVIDER_MATRIX, MODEL_CATALOG, MODEL_COLLECTIONS, TOOL_INVENTORY, UI_UX_AUDIT, FEATURE_GAP_ANALYSIS, IMPLEMENTATION_REPORT.
+
 ## 2.4.0 – 01.12.2026
 
 ### Neu – Oberfläche nach Vorbild großer KI-Plattformen
