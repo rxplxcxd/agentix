@@ -13,6 +13,8 @@ export async function startScriptedModel(script: Script, options: { delayMs?: nu
   const requests: Array<{ at: number; messages: Msg[]; model: string; tools: string[] }> = [];
   let counter = 0;
   const server: Server = createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', '*'); res.setHeader('Access-Control-Allow-Methods', '*'); res.setHeader('Access-Control-Expose-Headers', '*');
+    if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     if (req.url?.endsWith('/models')) { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: (options.models ?? ['scripted-1']).map((id) => ({ id, name: id === 'scripted-1' ? 'Scripted Test Model' : id, context_length: 64000, supported_parameters: ['tools'] })) })); return; }

@@ -1,4 +1,4 @@
-import { encryptSecretForGitHub, toBase64 } from './sealedbox';
+import { toBase64 } from './sealedbox-lite';
 
 /** Browserseitiger GitHub-REST-Client (CORS-fähig) mit fein granularem Personal Access Token. */
 export class GitHub {
@@ -44,6 +44,7 @@ export class GitHub {
   async setSecret(owner: string, repo: string, name: string, value: string) {
     if (!/^[A-Z_][A-Z0-9_]*$/.test(name) || name.startsWith('GITHUB_')) throw new Error(`Ungültiger Secret-Name ${name}.`);
     const key = await this.request<{ key_id: string; key: string }>('GET', `/repos/${owner}/${repo}/actions/secrets/public-key`);
+    const { encryptSecretForGitHub } = await import('./sealedbox');
     await this.request('PUT', `/repos/${owner}/${repo}/actions/secrets/${name}`, { encrypted_value: encryptSecretForGitHub(value, key.key), key_id: key.key_id });
   }
   listSecrets(owner: string, repo: string) { return this.request<{ secrets: Array<{ name: string; updated_at: string }> }>('GET', `/repos/${owner}/${repo}/actions/secrets?per_page=100`); }

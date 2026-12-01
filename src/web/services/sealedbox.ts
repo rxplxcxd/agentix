@@ -18,7 +18,8 @@ export function sealedBox(message: Uint8Array, recipientPublicKey: Uint8Array): 
   return out;
 }
 
-export const toBase64 = (bytes: Uint8Array) => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
+import { toBase64 } from './sealedbox-lite';
+export { toBase64 };
 export const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
 export function encryptSecretForGitHub(value: string, publicKeyBase64: string) {

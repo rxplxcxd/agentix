@@ -84,3 +84,16 @@ Die Zielarchitektur steht in `ARCHITECTURE.md`, Kosten/Limits in `COST_MATRIX.md
 
 ## 3. Testläufe
 
+| Lauf | Ergebnis |
+|---|---|
+| Lokal `npx vitest run` (Unit + Integration inkl. SIGKILL-Recovery, Freigaben, Zero-Cost, 429-Wechsel, alle Werkzeuge) | 51/51 bestanden |
+| Lokal Firebase-Emulator (`vitest.emulator.config.ts`) | 6/6 bestanden |
+| Lokal Browser-E2E, iPhone-15-Pro-Profil (`vitest.e2e.config.ts`) | 7/7 bestanden, Screenshots in `test-results/e2e/` |
+| CI 46554061677 – Online-Job (echtes Internet) | bestanden: CORS-Matrix, OpenRouter-Katalog, HF-GGUF, Wikipedia, **Blender-Rendering (124 KB PNG)**, **Ollama-Inferenz (≈ 0,9 s)**, **echter Agentenlauf mit Qwen2.5-3B im Runner: Datei per Werkzeug erstellt, Checkpoint, abgeschlossen in 111 s inkl. 2,1 GB Download** |
+| CI 46554061677 – GitHub Models | Endpunkt liefert `text/plain "OK"` statt Katalog → Einstellung bestätigt, Anbieter blockiert |
+| CI 46554061677 – Test-Job | Unit/Integration/Emulator grün; E2E-Testartefakt (fehlende CORS-Header im Test-Doppelgänger) behoben |
+
+### Nächste sinnvolle Schritte
+1. Manuelle Einrichtung laut SETUP.md durchführen (≈ 15 min) und den ersten echten Auftrag starten.
+2. Optional: Zeitplan-Wächter aktivieren, damit wartende Aufträge auch ohne geöffnete App fortgesetzt werden.
+3. Weitere Runner (Godot/Unity/.NET) erst nach Bedarf.

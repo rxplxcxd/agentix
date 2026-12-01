@@ -6,11 +6,20 @@ import { chats, cloud, dataError, db, online, runs, secrets, toasts, user, vault
 import { Icon } from './ui/icons';
 import { Button, Field, Sheet } from './ui/primitives';
 import { ChatView } from './views/chat';
-import { AgentsView, AutomationsView, FilesView, ProjectsView, TasksView, ToolsView } from './views/pages';
-import { HubView } from './views/hub';
-import { ResourcesView } from './views/resources';
+import { lazy, Suspense } from 'preact/compat';
 import { SettingsView, VaultUnlock } from './views/settings';
-import { SetupView } from './views/setup';
+
+// Selten genutzte Bereiche werden erst bei Bedarf geladen (schnellerer Start auf dem iPhone).
+const pages = () => import('./views/pages');
+const ProjectsView = lazy(() => pages().then((module) => module.ProjectsView));
+const AgentsView = lazy(() => pages().then((module) => module.AgentsView));
+const TasksView = lazy(() => pages().then((module) => module.TasksView));
+const ToolsView = lazy(() => pages().then((module) => module.ToolsView));
+const FilesView = lazy(() => pages().then((module) => module.FilesView));
+const AutomationsView = lazy(() => pages().then((module) => module.AutomationsView));
+const HubView = lazy(() => import('./views/hub').then((module) => module.HubView));
+const ResourcesView = lazy(() => import('./views/resources').then((module) => module.ResourcesView));
+const SetupView = lazy(() => import('./views/setup').then((module) => module.SetupView));
 
 const NAV = [
   { page: 'chat', label: 'Chat', icon: 'chat' },
@@ -133,7 +142,7 @@ export function App() {
           </div>
         </header>
         {dataError.value ? <div class="banner error"><Icon name="alert" size={15} /> Datenbankfehler: {dataError.value}{/permission/i.test(dataError.value) ? ' – Firestore-Regeln veröffentlichen (Einrichtung → Datenbank).' : ''}</div> : null}
-        <div class="page">{page}</div>
+        <div class="page"><Suspense fallback={<div class="content"><p class="muted center">Lädt…</p></div>}>{page}</Suspense></div>
       </main>
       <div class="toasts" role="status" aria-live="polite">{toasts.value.map((item) => <div key={item.id} class={`toast toast-${item.tone}`}>{item.text}</div>)}</div>
       <AuthSheet open={auth} onClose={() => setAuth(false)} />
