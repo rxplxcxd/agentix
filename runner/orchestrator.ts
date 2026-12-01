@@ -119,6 +119,8 @@ export class RunSession implements AgentHost {
     this.hub = new ModelHub(this.repo, this.options.secrets, this.options.environment, (event) => {
       this.events.emit({ kind: 'resource', status: event.level === 'blocked' ? 'blocked' : event.level === 'info' ? 'info' : 'warning', title: event.message, data: { providerId: event.providerId, model: event.model } });
     });
+    this.hub.cacheDir = this.options.cacheDir;
+    this.hub.onStatus = (text) => this.events.emit({ kind: 'status', title: text });
     const { policy } = await this.hub.load();
     this.sink = new ArtifactSink(this.repo, this.runId, this.options.github, this.options.workspace);
     this.effects = combineModes(this.run.modes ?? []);

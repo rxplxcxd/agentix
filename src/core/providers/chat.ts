@@ -286,7 +286,7 @@ export function chat(endpoint: Endpoint, request: ChatRequest): Promise<ChatResp
   return endpoint.template.kind === 'gemini' ? chatGemini(endpoint, request) : chatOpenAICompatible(endpoint, request);
 }
 
-export interface ListedModel { id: string; label: string; contextWindow: number | null; description: string | null; pricing: { inputPerMTok: number | null; outputPerMTok: number | null } | null; capabilities: string[] }
+export interface ListedModel { id: string; label: string; contextWindow: number | null; description: string | null; pricing: { inputPerMTok: number | null; outputPerMTok: number | null } | null; capabilities: string[]; rateLimitTier?: string | null }
 
 /** Liest die echte Modellliste eines Providers. */
 export async function listModels(endpoint: Endpoint, signal?: AbortSignal): Promise<ListedModel[]> {
@@ -304,7 +304,7 @@ export async function listModels(endpoint: Endpoint, signal?: AbortSignal): Prom
     if (!response.ok) await failFromResponse(response, null);
     const data = await response.json();
     return (Array.isArray(data) ? data : []).map((item: any) => ({
-      id: item.id, label: item.name ?? item.id, contextWindow: item.limits?.max_input_tokens ?? null, description: item.summary ?? null, pricing: null,
+      id: item.id, label: item.name ?? item.id, contextWindow: item.limits?.max_input_tokens ?? null, description: item.summary ?? null, pricing: null, rateLimitTier: item.rate_limit_tier ?? null,
       capabilities: ['chat', ...((item.capabilities ?? []) as string[]).map((cap) => (cap === 'tool-calling' ? 'tools' : cap)), ...((item.supported_input_modalities ?? []).includes('image') ? ['vision'] : [])],
     }));
   }

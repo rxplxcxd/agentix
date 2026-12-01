@@ -1,4 +1,5 @@
 import type { ComponentChildren, JSX } from 'preact';
+import { createPortal } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DataQuality, TaskStatus } from '../../core/types';
 import { QUALITY_LABEL } from '../../core/resources/model';
@@ -99,14 +100,16 @@ export function Sheet({ open, onClose, title, children, wide }: { open: boolean;
     return () => { document.removeEventListener('keydown', onKey); previous?.focus?.(); };
   }, [open]);
   if (!open) return null;
-  return (
+  // Portal: verschachtelte Sheets (z. B. Datei-Diff im Arbeitsbereich) beziehen sich immer auf das Fenster.
+  return createPortal(
     <div class="sheet-layer" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={ref} class={`sheet ${wide ? 'sheet-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div class="sheet-grabber" aria-hidden="true" />
         <div class="sheet-head"><h2>{title}</h2><IconButton class="sheet-close" icon="close" label="Schließen" onClick={onClose} /></div>
         <div class="sheet-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

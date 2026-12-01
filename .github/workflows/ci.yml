@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: ['main', 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  models: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Unit, Integration, Emulator & Browser-E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg python3-venv
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit- und Integrationstests
+        run: npx vitest run
+      - name: Firestore-Emulator + Browser-E2E
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-agentix "npx vitest run --config vitest.emulator.config.ts && npx vitest run --config vitest.e2e.config.ts"
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: test-results/
+          if-no-files-found: ignore
+
+  online:
+    name: Online (echte Anbieter, Blender, Ollama, GitHub Models)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Werkzeug-Cache laden
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/agentix
+          key: agentix-ci-tools-${{ github.run_id }}
+          restore-keys: agentix-ci-tools-
+      - name: Online-Tests
+        run: npx vitest run --config vitest.online.config.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Werkzeug-Cache speichern
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/agentix
+          key: agentix-ci-tools-${{ github.run_id }}
+      - name: Bericht
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: online-report
+          path: test-results/
+          if-no-files-found: ignore

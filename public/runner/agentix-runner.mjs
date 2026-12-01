@@ -783,11 +783,11 @@ var init_lib = __esm({
           }
         }
       },
-      addToPath: function addToPath(path13, added, removed, oldPosInc, options) {
-        var last = path13.lastComponent;
+      addToPath: function addToPath(path14, added, removed, oldPosInc, options) {
+        var last = path14.lastComponent;
         if (last && !options.oneChangePerToken && last.added === added && last.removed === removed) {
           return {
-            oldPos: path13.oldPos + oldPosInc,
+            oldPos: path14.oldPos + oldPosInc,
             lastComponent: {
               count: last.count + 1,
               added,
@@ -797,7 +797,7 @@ var init_lib = __esm({
           };
         } else {
           return {
-            oldPos: path13.oldPos + oldPosInc,
+            oldPos: path14.oldPos + oldPosInc,
             lastComponent: {
               count: 1,
               added,
@@ -1244,9 +1244,9 @@ var init_files = __esm({
 });
 
 // runner/index.ts
-import fs15 from "node:fs/promises";
+import fs16 from "node:fs/promises";
 import os4 from "node:os";
-import path12 from "node:path";
+import path13 from "node:path";
 
 // runner/store/fileStore.ts
 import fs from "node:fs/promises";
@@ -1261,8 +1261,8 @@ var PreconditionFailed = class extends Error {
 };
 function applyFieldPaths(target, data, increments = {}) {
   const result = structuredClone(target);
-  const setPath = (path13, value, increment = false) => {
-    const segments = path13.split(".");
+  const setPath = (path14, value, increment = false) => {
+    const segments = path14.split(".");
     let node = result;
     for (const segment of segments.slice(0, -1)) {
       if (!node[segment] || typeof node[segment] !== "object" || Array.isArray(node[segment])) node[segment] = {};
@@ -1273,8 +1273,8 @@ function applyFieldPaths(target, data, increments = {}) {
     else if (value === void 0) delete node[last];
     else node[last] = structuredClone(value);
   };
-  for (const [path13, value] of Object.entries(data)) setPath(path13, value);
-  for (const [path13, value] of Object.entries(increments)) setPath(path13, value, true);
+  for (const [path14, value] of Object.entries(data)) setPath(path14, value);
+  for (const [path14, value] of Object.entries(increments)) setPath(path14, value, true);
   return result;
 }
 
@@ -1463,13 +1463,13 @@ function decodeFields(fields) {
   for (const [key, item] of Object.entries(fields)) result[key] = decodeValue(item);
   return result;
 }
-function quoteFieldPath(path13) {
-  return path13.split(".").map((segment) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(segment) ? segment : `\`${segment.replace(/[`\\]/g, (char) => `\\${char}`)}\``).join(".");
+function quoteFieldPath(path14) {
+  return path14.split(".").map((segment) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(segment) ? segment : `\`${segment.replace(/[`\\]/g, (char) => `\\${char}`)}\``).join(".");
 }
 function nestFromPaths(data) {
   const root = {};
-  for (const [path13, value] of Object.entries(data)) {
-    const segments = path13.split(".");
+  for (const [path14, value] of Object.entries(data)) {
+    const segments = path14.split(".");
     let node = root;
     for (const segment of segments.slice(0, -1)) {
       node[segment] ??= {};
@@ -1541,19 +1541,19 @@ var FirestoreRestStore = class {
     }
     return data;
   }
-  name(path13) {
-    return `${this.dbName}/documents/${path13}`;
+  name(path14) {
+    return `${this.dbName}/documents/${path14}`;
   }
-  async get(path13, transaction) {
+  async get(path14, transaction) {
     this.counters.reads += 1;
     if (transaction) {
-      const rows = await this.request("POST", `${this.root}:batchGet`, { documents: [this.name(path13)], transaction });
+      const rows = await this.request("POST", `${this.root}:batchGet`, { documents: [this.name(path14)], transaction });
       const found = rows.find((row) => row.found)?.found;
-      return found ? { id: path13.split("/").at(-1), path: path13, data: decodeFields(found.fields ?? {}), updateTime: found.updateTime } : null;
+      return found ? { id: path14.split("/").at(-1), path: path14, data: decodeFields(found.fields ?? {}), updateTime: found.updateTime } : null;
     }
-    const data = await this.request("GET", `${this.root}/${path13}`);
+    const data = await this.request("GET", `${this.root}/${path14}`);
     if (!data) return null;
-    return { id: path13.split("/").at(-1), path: path13, data: decodeFields(data.fields ?? {}), updateTime: data.updateTime };
+    return { id: path14.split("/").at(-1), path: path14, data: decodeFields(data.fields ?? {}), updateTime: data.updateTime };
   }
   encodeWrite(write) {
     const precondition = write.precondition ? "exists" in write.precondition ? { exists: write.precondition.exists } : { updateTime: write.precondition.updateTime } : void 0;
@@ -1588,8 +1588,8 @@ var FirestoreRestStore = class {
     const docs = rows.filter((row) => row.document);
     this.counters.reads += Math.max(1, docs.length);
     return docs.map((row) => {
-      const path13 = String(row.document.name).split("/documents/")[1];
-      return { id: path13.split("/").at(-1), path: path13, data: decodeFields(row.document.fields ?? {}), updateTime: row.document.updateTime };
+      const path14 = String(row.document.name).split("/documents/")[1];
+      return { id: path14.split("/").at(-1), path: path14, data: decodeFields(row.document.fields ?? {}), updateTime: row.document.updateTime };
     });
   }
   async runTransaction(fn, attempts = 5) {
@@ -1599,15 +1599,15 @@ var FirestoreRestStore = class {
       const transaction = begin.transaction;
       const writes = [];
       const tx = {
-        get: (path13) => this.get(path13, transaction),
-        set: (path13, data) => {
-          writes.push({ type: "set", path: path13, data });
+        get: (path14) => this.get(path14, transaction),
+        set: (path14, data) => {
+          writes.push({ type: "set", path: path14, data });
         },
-        update: (path13, data) => {
-          writes.push({ type: "update", path: path13, data });
+        update: (path14, data) => {
+          writes.push({ type: "update", path: path14, data });
         },
-        delete: (path13) => {
-          writes.push({ type: "delete", path: path13 });
+        delete: (path14) => {
+          writes.push({ type: "delete", path: path14 });
         }
       };
       try {
@@ -2293,6 +2293,7 @@ async function listModels(endpoint, signal) {
       contextWindow: item.limits?.max_input_tokens ?? null,
       description: item.summary ?? null,
       pricing: null,
+      rateLimitTier: item.rate_limit_tier ?? null,
       capabilities: ["chat", ...(item.capabilities ?? []).map((cap) => cap === "tool-calling" ? "tools" : cap), ...(item.supported_input_modalities ?? []).includes("image") ? ["vision"] : []]
     }));
   }
@@ -7256,16 +7257,16 @@ async function installBlender(ctx) {
   await fs7.rm(archive, { force: true });
   if (extract.exitCode !== 0) throw new Error(`Entpacken fehlgeschlagen: ${extract.stderr.slice(0, 400)}`);
   await fs7.writeFile(path6.join(ctx.cacheDir, ".changed"), (/* @__PURE__ */ new Date()).toISOString());
-  const binary = path6.join(dir, `blender-${version2}-linux-x64`, "blender");
+  const binary2 = path6.join(dir, `blender-${version2}-linux-x64`, "blender");
   ctx.events.emit({ kind: "status", agentId: ctx.agentId, taskId: ctx.taskId, title: `Blender ${version2} ist bereit${expected ? " (Pr\xFCfsumme verifiziert)" : ""}.` });
-  return binary;
+  return binary2;
 }
 async function blenderBinary(ctx) {
   return await findBlender(ctx.cacheDir) ?? installBlender(ctx);
 }
 async function runBlender(ctx, args, timeoutMs) {
-  const binary = await blenderBinary(ctx);
-  return ctx.runAs(binary, ["-b", "--factory-startup", "-noaudio", ...args], { cwd: ctx.workspace, timeoutMs, env: { BLENDER_USER_CONFIG: path6.join(ctx.cacheDir, "blender-config") } });
+  const binary2 = await blenderBinary(ctx);
+  return ctx.runAs(binary2, ["-b", "--factory-startup", "-noaudio", ...args], { cwd: ctx.workspace, timeoutMs, env: { BLENDER_USER_CONFIG: path6.join(ctx.cacheDir, "blender-config") } });
 }
 var blenderTools = [
   {
@@ -7418,7 +7419,7 @@ async function screenshot(ctx, target, name, fullPage = false) {
 }
 function staticServer(root) {
   const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2" };
-  const server = createServer(async (req, res) => {
+  const server2 = createServer(async (req, res) => {
     try {
       const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
       let file = path7.resolve(root, `.${pathname}`);
@@ -7434,9 +7435,9 @@ function staticServer(root) {
       res.writeHead(404).end("Not found");
     }
   });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
-    const address = server.address();
-    resolve({ server, url: `http://127.0.0.1:${address.port}` });
+  return new Promise((resolve) => server2.listen(0, "127.0.0.1", () => {
+    const address = server2.address();
+    resolve({ server: server2, url: `http://127.0.0.1:${address.port}` });
   }));
 }
 var browserTools = [
@@ -7524,7 +7525,7 @@ ${log2.join("\n")}
     available: () => null,
     async run(args, ctx) {
       const root = await resolveInside(ctx.workspace, str2(args, "path"), { mustExist: true });
-      const { server, url } = await staticServer(root);
+      const { server: server2, url } = await staticServer(root);
       try {
         const pw = await loadPlaywright(ctx.cacheDir);
         browser ??= await pw.chromium.launch({ headless: true, ...process.env.AGENTIX_CHROMIUM_PATH ? { executablePath: process.env.AGENTIX_CHROMIUM_PATH } : {} });
@@ -7547,7 +7548,7 @@ ${results.join("\n")}${consoleErrors.length ? `
 Konsolenfehler:
 ${consoleErrors.slice(0, 20).join("\n")}` : "\nKeine Konsolenfehler."}`, { consoleErrors: consoleErrors.length });
       } finally {
-        server.close();
+        server2.close();
       }
     }
   }
@@ -8211,11 +8212,11 @@ var IMPLEMENTATIONS = new Map([...planningTools, ...fileTools, ...archiveTools, 
 for (const spec of TOOL_SPECS) if (!IMPLEMENTATIONS.has(spec.name)) throw new Error(`Tool ${spec.name} ist spezifiziert, aber nicht implementiert.`);
 for (const name of IMPLEMENTATIONS.keys()) if (!TOOL_BY_NAME.has(name)) throw new Error(`Tool ${name} ist implementiert, aber nicht spezifiziert.`);
 async function version(command, args) {
-  const path13 = await which(command);
-  if (!path13) return null;
+  const path14 = await which(command);
+  if (!path14) return null;
   try {
     const result = await runProcess(command, args, { cwd: os2.tmpdir(), timeoutMs: 15e3, keepEnv: true });
-    return (result.stdout || result.stderr).split("\n")[0].trim().slice(0, 80) || path13;
+    return (result.stdout || result.stderr).split("\n")[0].trim().slice(0, 80) || path14;
   } catch {
     return null;
   }
@@ -8228,10 +8229,10 @@ async function probeCapabilities(cacheDir, options) {
 }
 async function loadPlaywrightIfPresent(cacheDir) {
   const { createRequire: createRequire3 } = await import("node:module");
-  const path13 = await import("node:path");
-  for (const base of [process.cwd(), path13.join(cacheDir, "playwright"), "/usr/lib/node_modules", "/usr/local/lib/node_modules"]) {
+  const path14 = await import("node:path");
+  for (const base of [process.cwd(), path14.join(cacheDir, "playwright"), "/usr/lib/node_modules", "/usr/local/lib/node_modules"]) {
     try {
-      const require3 = createRequire3(path13.join(base, "noop.js"));
+      const require3 = createRequire3(path14.join(base, "noop.js"));
       return `playwright ${require3("playwright/package.json").version}`;
     } catch {
     }
@@ -8249,7 +8250,7 @@ function availabilityReport(capabilities) {
 }
 
 // runner/worker.ts
-import fs14 from "node:fs/promises";
+import fs15 from "node:fs/promises";
 import os3 from "node:os";
 
 // src/core/tasks.ts
@@ -8310,6 +8311,7 @@ var DEFAULT_WORKER_BUDGET = { maxRuntimeMinPerDay: 600, maxChainLength: 8, maxSe
 var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
 var emptyStats = () => ({ events: 0, toolCalls: 0, filesRead: 0, filesChanged: 0, inputTokens: 0, outputTokens: 0, modelCalls: 0, subagents: 0, checkpoints: 0 });
 var modelKey = (providerId, model) => `${providerId}::${model}`;
+var modelDocId = (key) => key.replace(/\//g, "|");
 
 // runner/worker.ts
 init_util();
@@ -8331,8 +8333,8 @@ var WORKER_ENVIRONMENTS = {
 
 // runner/orchestrator.ts
 import { createHash as createHash4 } from "node:crypto";
-import fs13 from "node:fs/promises";
-import path11 from "node:path";
+import fs14 from "node:fs/promises";
+import path12 from "node:path";
 
 // src/core/modes.ts
 var MODES = [
@@ -8537,6 +8539,100 @@ async function routeModel(models, providers, policy, resources, request) {
   return { chosen, candidates, explanation };
 }
 
+// runner/ollama.ts
+init_sandbox();
+import { spawn as spawn2 } from "node:child_process";
+import fs12 from "node:fs/promises";
+import path10 from "node:path";
+var server = null;
+var HOST = "127.0.0.1:11434";
+async function up() {
+  try {
+    return (await fetch(`http://${HOST}/api/version`, { signal: AbortSignal.timeout(1500) })).ok;
+  } catch {
+    return false;
+  }
+}
+async function binary(cacheDir, log2) {
+  const system = await which("ollama");
+  if (system) return system;
+  const dir = path10.join(cacheDir, "ollama");
+  const local = path10.join(dir, "bin", "ollama");
+  try {
+    await fs12.access(local);
+    return local;
+  } catch {
+  }
+  await fs12.mkdir(dir, { recursive: true });
+  const arch = process.arch === "arm64" ? "arm64" : "amd64";
+  for (const [asset, flag] of [[`ollama-linux-${arch}.tar.zst`, "--zstd"], [`ollama-linux-${arch}.tgz`, "-z"]]) {
+    const url = `https://github.com/ollama/ollama/releases/latest/download/${asset}`;
+    log2(`Ich lade Ollama (${asset}) aus den offiziellen GitHub-Releases.`);
+    const response = await fetch(url, { redirect: "follow" });
+    if (!response.ok || !response.body) continue;
+    const archive = path10.join(dir, asset);
+    const handle = await fs12.open(archive, "w");
+    const reader = response.body.getReader();
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      await handle.write(value);
+    }
+    await handle.close();
+    const result = await runProcess("tar", ["-x", flag, "-f", archive, "-C", dir], { cwd: dir, timeoutMs: 6e5, keepEnv: true });
+    await fs12.rm(archive, { force: true });
+    if (result.exitCode === 0) {
+      await fs12.writeFile(path10.join(cacheDir, ".changed"), (/* @__PURE__ */ new Date()).toISOString());
+      return local;
+    }
+  }
+  throw new Error("Ollama konnte nicht installiert werden (Release-Download fehlgeschlagen).");
+}
+async function ensureOllama(cacheDir, log2) {
+  if (await up()) return;
+  const bin = await binary(cacheDir, log2);
+  const models = path10.join(cacheDir, "ollama", "models");
+  await fs12.mkdir(models, { recursive: true });
+  server = spawn2(bin, ["serve"], { env: { PATH: process.env.PATH, HOME: process.env.HOME, OLLAMA_HOST: HOST, OLLAMA_MODELS: models, OLLAMA_KEEP_ALIVE: "30m" }, stdio: "ignore", detached: false });
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (await up()) return;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error("Ollama-Server ist nicht gestartet.");
+}
+async function ensureModel(cacheDir, model, log2) {
+  await ensureOllama(cacheDir, log2);
+  const tags = await (await fetch(`http://${HOST}/api/tags`)).json();
+  if ((tags.models ?? []).some((item) => item.name === model || item.name === `${model}:latest`)) return false;
+  log2(`Ich lade die Modellgewichte ${model} direkt von der Quelle in den Runner-Cache.`);
+  const response = await fetch(`http://${HOST}/api/pull`, { method: "POST", body: JSON.stringify({ model, stream: true }) });
+  if (!response.ok || !response.body) throw new Error(`Ollama pull fehlgeschlagen: HTTP ${response.status}`);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let lastLog = 0;
+  let error = null;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const item = JSON.parse(line);
+      if (item.error) error = item.error;
+      if (item.total && item.completed && Date.now() - lastLog > 15e3) {
+        lastLog = Date.now();
+        log2(`Download ${model}: ${Math.round(item.completed / item.total * 100)} % von ${(item.total / 1e9).toFixed(2)} GB`);
+      }
+    }
+    if (done) break;
+  }
+  if (error) throw new Error(`Ollama pull: ${error}`);
+  await fs12.writeFile(path10.join(cacheDir, ".changed"), (/* @__PURE__ */ new Date()).toISOString());
+  return true;
+}
+
 // runner/models.ts
 var ModelHub = class {
   constructor(repo, secrets, environment, onResourceEvent) {
@@ -8557,6 +8653,9 @@ var ModelHub = class {
   protection = DEFAULT_RESOURCE_PROTECTION;
   providers = [];
   models = [];
+  prepared = /* @__PURE__ */ new Set();
+  cacheDir = null;
+  onStatus = () => void 0;
   async load() {
     const [settings, providers, models] = await Promise.all([this.repo.settings(), this.repo.providers(), this.repo.models()]);
     this.policy = { ...DEFAULT_COST_POLICY, ...settings?.costPolicy ?? {} };
@@ -8622,6 +8721,12 @@ var ModelHub = class {
     const provider = this.providers.find((item) => item.id === model.providerId);
     if (!provider) throw new Error(`Provider ${model.providerId} ist in dieser Umgebung nicht verf\xFCgbar.`);
     const endpoint = this.endpoint(provider);
+    if (provider.templateId === "ollama-runner" && !this.prepared.has(model.id)) {
+      if (!this.cacheDir) throw new Error("Kein Werkzeug-Cache f\xFCr Ollama konfiguriert.");
+      const downloaded = await ensureModel(this.cacheDir, model.modelId, this.onStatus);
+      this.prepared.add(model.id);
+      if (downloaded) await this.repo.store.commit([{ type: "update", path: this.repo.path("models", modelDocId(model.id)), data: { "status.downloaded": "runner-cache", updatedAt: (/* @__PURE__ */ new Date()).toISOString() } }]).catch(() => void 0);
+    }
     return this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
       model: model.modelId,
       messages: input.messages,
@@ -8807,8 +8912,8 @@ function describeToolCall(call) {
 
 // runner/artifacts.ts
 init_util();
-import fs12 from "node:fs/promises";
-import path10 from "node:path";
+import fs13 from "node:fs/promises";
+import path11 from "node:path";
 var ARTIFACT_BRANCH = "agentix-artifacts";
 var INLINE_LIMIT = 18e4;
 var MIME = {
@@ -8839,7 +8944,7 @@ var MIME = {
   ".blend": "application/octet-stream"
 };
 function artifactKind(file, mime) {
-  const ext = path10.extname(file).toLowerCase();
+  const ext = path11.extname(file).toLowerCase();
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
   if (ext === ".pdf") return "pdf";
@@ -8860,22 +8965,22 @@ var ArtifactSink = class {
   }
   queue = Promise.resolve();
   async publish(input) {
-    const data = await fs12.readFile(input.absolutePath);
-    const ext = path10.extname(input.absolutePath).toLowerCase();
+    const data = await fs13.readFile(input.absolutePath);
+    const ext = path11.extname(input.absolutePath).toLowerCase();
     const mime = MIME[ext] ?? "application/octet-stream";
     const kind = input.kind ?? artifactKind(input.absolutePath, mime);
     const id = makeId("art");
-    const name = input.title || path10.basename(input.absolutePath);
+    const name = input.title || path11.basename(input.absolutePath);
     let storage;
     const textual = mime.startsWith("text/") || mime === "application/json" || mime === "image/svg+xml";
     if (data.length <= INLINE_LIMIT && (textual || mime.startsWith("image/") || mime === "application/pdf")) {
       storage = textual && mime !== "image/svg+xml" ? { type: "inline", text: data.toString("utf8") } : { type: "inline", base64: data.toString("base64") };
     } else if (this.github) {
-      const target = `runs/${this.runId}/${id}-${path10.basename(input.absolutePath).replace(/[^\w.-]+/g, "_")}`;
+      const target = `runs/${this.runId}/${id}-${path11.basename(input.absolutePath).replace(/[^\w.-]+/g, "_")}`;
       const sha = await this.enqueue(() => this.uploadToBranch(target, data, `agentix: Ergebnis ${name}`));
       storage = { type: "github", owner: this.github.owner, repo: this.github.repo, branch: ARTIFACT_BRANCH, path: target, sha };
     } else {
-      storage = { type: "url", url: `local://${path10.relative(this.workspace, input.absolutePath).replace(/\\/g, "/")}` };
+      storage = { type: "url", url: `local://${path11.relative(this.workspace, input.absolutePath).replace(/\\/g, "/")}` };
     }
     const artifact = { id, runId: this.runId, taskId: input.taskId, agentId: input.agentId, kind, name, mime, bytes: data.length, sourceTool: input.sourceTool, storage, description: input.description ?? null, createdAt: (/* @__PURE__ */ new Date()).toISOString() };
     await this.repo.store.commit([this.repo.artifactWrite(artifact)]);
@@ -9185,6 +9290,8 @@ var RunSession = class {
     this.hub = new ModelHub(this.repo, this.options.secrets, this.options.environment, (event) => {
       this.events.emit({ kind: "resource", status: event.level === "blocked" ? "blocked" : event.level === "info" ? "info" : "warning", title: event.message, data: { providerId: event.providerId, model: event.model } });
     });
+    this.hub.cacheDir = this.options.cacheDir;
+    this.hub.onStatus = (text) => this.events.emit({ kind: "status", title: text });
     const { policy } = await this.hub.load();
     this.sink = new ArtifactSink(this.repo, this.runId, this.options.github, this.options.workspace);
     this.effects = combineModes(this.run.modes ?? []);
@@ -9225,9 +9332,9 @@ var RunSession = class {
     const ws2 = this.options.workspace;
     this.gitEnabled = Boolean(this.options.capabilities.git) && await isGitRepo(ws2);
     if (!this.gitEnabled) return;
-    const exclude = path11.join(ws2, ".git", "info", "exclude");
-    const current = await fs13.readFile(exclude, "utf8").catch(() => "");
-    if (!current.includes("agentix-results/")) await fs13.mkdir(path11.dirname(exclude), { recursive: true }).then(() => fs13.appendFile(exclude, "\n# Agentix\nagentix-results/\nexternal/\n.agentix-venv/\n"));
+    const exclude = path12.join(ws2, ".git", "info", "exclude");
+    const current = await fs14.readFile(exclude, "utf8").catch(() => "");
+    if (!current.includes("agentix-results/")) await fs14.mkdir(path12.dirname(exclude), { recursive: true }).then(() => fs14.appendFile(exclude, "\n# Agentix\nagentix-results/\nexternal/\n.agentix-venv/\n"));
     const branch = this.run.repo?.workBranch ?? `agentix/${this.runId.slice(-12)}`;
     const base = this.run.repo?.baseBranch ?? await currentBranch(ws2) ?? "main";
     let remoteExists = false;
@@ -9288,7 +9395,7 @@ var RunSession = class {
       let mismatches = 0;
       const missing = [];
       for (const file of checkpoint.files) {
-        const data = await fs13.readFile(path11.join(this.options.workspace, file.path)).catch(() => null);
+        const data = await fs14.readFile(path12.join(this.options.workspace, file.path)).catch(() => null);
         if (!data) {
           missing.push(file.path);
           continue;
@@ -9865,7 +9972,7 @@ Ber\xFChrte Dateien: ${agent.files.join(", ") || "keine"}` };
     for (const line of (await git(ws2, ["status", "--porcelain"], { allowFail: true })).stdout.split("\n")) if (line.trim()) names.add(line.slice(3).trim().replace(/^"|"$/g, ""));
     const files = [];
     for (const name of [...names].slice(0, 400)) {
-      const data = await fs13.readFile(path11.join(ws2, name)).catch(() => null);
+      const data = await fs14.readFile(path12.join(ws2, name)).catch(() => null);
       if (data) files.push({ path: name, sha256: createHash4("sha256").update(data).digest("hex"), bytes: data.length });
     }
     return files;
@@ -10075,14 +10182,14 @@ async function measureMetrics(dir) {
   let diskTotal = null;
   let diskFree = null;
   try {
-    const stat = await fs14.statfs(dir);
+    const stat = await fs15.statfs(dir);
     diskTotal = stat.blocks * stat.bsize;
     diskFree = stat.bavail * stat.bsize;
   } catch {
   }
   let gpu = null;
   try {
-    await fs14.access("/dev/nvidia0");
+    await fs15.access("/dev/nvidia0");
     gpu = "NVIDIA (Ger\xE4tedatei vorhanden)";
   } catch {
     gpu = null;
@@ -10090,7 +10197,7 @@ async function measureMetrics(dir) {
   let rx = null;
   let tx = null;
   try {
-    const net2 = await fs14.readFile("/proc/net/dev", "utf8");
+    const net2 = await fs15.readFile("/proc/net/dev", "utf8");
     rx = 0;
     tx = 0;
     for (const line of net2.split("\n").slice(2)) {
@@ -10356,20 +10463,20 @@ async function setupSandboxUser(dirs) {
     }
   }
   for (const dir of dirs) await runProcess("chmod", ["-R", "g+rwX", dir], { cwd: os4.tmpdir(), timeoutMs: 12e4, keepEnv: true });
-  await runProcess("chmod", ["-R", "g-rwx", path12.join(dirs[0], ".git")], { cwd: os4.tmpdir(), timeoutMs: 6e4, keepEnv: true }).catch(() => void 0);
+  await runProcess("chmod", ["-R", "g-rwx", path13.join(dirs[0], ".git")], { cwd: os4.tmpdir(), timeoutMs: 6e4, keepEnv: true }).catch(() => void 0);
   log(`Werkzeuge laufen unter dem separaten Benutzer ${SANDBOX_USER}.`);
   return SANDBOX_USER;
 }
 async function main() {
   const { secrets, refresh } = takeSecrets();
   const jobStartedAt = Number(process.env.AGENTIX_JOB_STARTED_AT ? Date.parse(process.env.AGENTIX_JOB_STARTED_AT) : NaN) || Date.now() - Math.round(process.uptime() * 1e3);
-  const workspace = path12.resolve(process.env.AGENTIX_WORKSPACE ?? process.env.GITHUB_WORKSPACE ?? process.cwd());
-  const cacheDir = path12.resolve(process.env.AGENTIX_CACHE_DIR ?? path12.join(os4.homedir(), ".cache", "agentix"));
-  await fs15.mkdir(cacheDir, { recursive: true });
+  const workspace = path13.resolve(process.env.AGENTIX_WORKSPACE ?? process.env.GITHUB_WORKSPACE ?? process.cwd());
+  const cacheDir = path13.resolve(process.env.AGENTIX_CACHE_DIR ?? path13.join(os4.homedir(), ".cache", "agentix"));
+  await fs16.mkdir(cacheDir, { recursive: true });
   const storeSpec = process.env.AGENTIX_STORE ?? "firestore";
   let repo;
   if (storeSpec.startsWith("file:")) {
-    repo = new Repo(new FileStore(path12.resolve(storeSpec.slice(5))), process.env.AGENTIX_UID ?? "local");
+    repo = new Repo(new FileStore(path13.resolve(storeSpec.slice(5))), process.env.AGENTIX_UID ?? "local");
   } else {
     const store = new FirestoreRestStore({ apiKey: process.env.AGENTIX_FIREBASE_API_KEY ?? "", projectId: process.env.AGENTIX_FIREBASE_PROJECT_ID ?? "", refreshToken: refresh, firestoreEmulatorHost: process.env.FIRESTORE_EMULATOR_HOST ?? null, authEmulatorHost: process.env.FIREBASE_AUTH_EMULATOR_HOST ?? null });
     if (!refresh || !process.env.AGENTIX_FIREBASE_PROJECT_ID) throw new Error("Firebase-Zugang fehlt: AGENTIX_REFRESH_TOKEN und AGENTIX_FIREBASE_PROJECT_ID im Setup-Assistenten hinterlegen.");
@@ -10420,8 +10527,8 @@ async function main() {
   log(`Agentix Runner ${RUNNER_VERSION} \xB7 Speicher: ${repo.store.kind} \xB7 Arbeitsbereich: ${workspace} \xB7 Werkzeuge: ${Object.entries(capabilities).filter(([, value]) => value).map(([key]) => key).join(", ")}`);
   const result = await host.loop();
   if (process.env.GITHUB_OUTPUT) {
-    const changed = await fs15.stat(path12.join(cacheDir, ".changed")).then(() => "true", () => "false");
-    await fs15.appendFile(process.env.GITHUB_OUTPUT, `cache_changed=${changed}
+    const changed = await fs16.stat(path13.join(cacheDir, ".changed")).then(() => "true", () => "false");
+    await fs16.appendFile(process.env.GITHUB_OUTPUT, `cache_changed=${changed}
 chained=${result.chained}
 `);
   }

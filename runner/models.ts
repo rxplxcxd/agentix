@@ -5,6 +5,8 @@ import { ResourceManager, type GuardPurpose, type ResourceEvent } from '../src/c
 import { routeModel, type RouteRequest } from '../src/core/router';
 import { DEFAULT_COST_POLICY, DEFAULT_RESOURCE_PROTECTION, type CostPolicy, type ModelRecord, type ProviderConfig, type ResourceProtection } from '../src/core/types';
 import type { Repo } from './repo';
+import { ensureModel } from './ollama';
+import { modelDocId } from '../src/core/types';
 
 export interface ModelCallInput { messages: ChatMsg[]; tools?: ToolSchema[]; maxTokens?: number; temperature?: number; reasoningEffort?: 'low' | 'medium' | 'high' | null; signal?: AbortSignal }
 
@@ -18,6 +20,10 @@ export class ModelHub {
   private protection: ResourceProtection = DEFAULT_RESOURCE_PROTECTION;
   providers: ProviderConfig[] = [];
   models: ModelRecord[] = [];
+
+  private prepared = new Set<string>();
+  cacheDir: string | null = null;
+  onStatus: (text: string) => void = () => undefined;
 
   constructor(private repo: Repo, private secrets: Record<string, string>, private environment: 'runner' | 'local', onResourceEvent: (event: ResourceEvent) => void) {
     this.resources = new ResourceManager({
@@ -96,6 +102,13 @@ export class ModelHub {
     const provider = this.providers.find((item) => item.id === model.providerId);
     if (!provider) throw new Error(`Provider ${model.providerId} ist in dieser Umgebung nicht verfügbar.`);
     const endpoint = this.endpoint(provider);
+    // Open-Weights im Runner: Gewichte erst bei Bedarf laden (Katalog → Download → Cache → Registrierung → Inferenz).
+    if (provider.templateId === 'ollama-runner' && !this.prepared.has(model.id)) {
+      if (!this.cacheDir) throw new Error('Kein Werkzeug-Cache für Ollama konfiguriert.');
+      const downloaded = await ensureModel(this.cacheDir, model.modelId, this.onStatus);
+      this.prepared.add(model.id);
+      if (downloaded) await this.repo.store.commit([{ type: 'update', path: this.repo.path('models', modelDocId(model.id)), data: { 'status.downloaded': 'runner-cache', updatedAt: new Date().toISOString() } }]).catch(() => undefined);
+    }
     return this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
       model: model.modelId, messages: input.messages, tools: input.tools, maxTokens: input.maxTokens, temperature: input.temperature, reasoningEffort: input.reasoningEffort ?? undefined, signal: input.signal,
     }));
