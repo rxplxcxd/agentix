@@ -545,13 +545,16 @@ export class RunSession implements AgentHost {
     return times.length ? new Date(Math.min(...times)).toISOString() : null;
   }
 
+  tokenBudget(model: ModelRecord) { return this.hub.tokenBudget(model); }
+  learnTokenBudget(model: ModelRecord, perMinute: number) { void this.hub.learnTokenBudget(model, perMinute, 'HTTP 413'); }
+
   documentedInputLimit(model: { providerId: string; rateLimitTier: string | null }) {
     const provider = this.hub.providers.find((item) => item.id === model.providerId);
     const template = providerTemplate(provider?.templateId ?? '');
     return template?.limits.find((limit) => limit.metric === 'input-tokens-per-request')?.value ?? null;
   }
 
-  async callModel(agent: AgentInstance, model: Parameters<AgentHost['callModel']>[1], messages: ChatMsg[], tools: ToolSpec[], purpose: 'agent-step' | 'subagent') {
+  async callModel(agent: AgentInstance, model: Parameters<AgentHost['callModel']>[1], messages: ChatMsg[], tools: ToolSpec[], purpose: 'agent-step' | 'subagent', options?: { maxTokens?: number }) {
     const schemas = tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
     const inputTokens = estimateTokens(messages) + estimateTokens(schemas);
     const provider = this.hub.providers.find((item) => item.id === model.providerId);
@@ -560,7 +563,7 @@ export class RunSession implements AgentHost {
     const started = Date.now();
     this.events.emit({ kind: 'model', agentId: agent.id, taskId: agent.taskId, status: 'started', title: `Modellaufruf: ${model.label}`, callId, data: { providerId: model.providerId, model: model.modelId, estimatedInputTokens: inputTokens } });
     try {
-      const response = await this.hub.chat(model, { messages, tools: schemas, maxTokens: Math.min(outputLimit, 8192), temperature: this.effects.temperature ?? 0.3, reasoningEffort: this.effects.reasoningEffort, signal: this.abort.signal }, { purpose, holder: agent.id, estimate: { inputTokens, outputTokens: Math.min(outputLimit, 2000) } });
+      const response = await this.hub.chat(model, { messages, tools: schemas, maxTokens: Math.min(outputLimit, 8192, options?.maxTokens ?? 8192), temperature: this.effects.temperature ?? 0.3, reasoningEffort: this.effects.reasoningEffort, signal: this.abort.signal }, { purpose, holder: agent.id, estimate: { inputTokens, outputTokens: Math.min(outputLimit, 2000, options?.maxTokens ?? 2000) } });
       this.events.emit({ kind: 'model', agentId: agent.id, taskId: agent.taskId, status: 'ok', title: `Modellantwort: ${model.label}`, callId, durationMs: Date.now() - started, data: { providerId: model.providerId, model: model.modelId, inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, reasoningTokens: response.usage.reasoningTokens, reported: response.usage.reported, toolCalls: response.toolCalls.length } });
       await this.repo.updateRun(this.runId, {}, { 'stats.modelCalls': 1, 'stats.inputTokens': response.usage.inputTokens, 'stats.outputTokens': response.usage.outputTokens });
       return response;

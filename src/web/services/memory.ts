@@ -40,7 +40,9 @@ export async function learnFromExchange(input: { chatId: string; history: ChatMe
   if (!store.enabled || !db.value) return;
   const count = input.history.filter((message) => message.role === 'user').length + 1;
   const hasSummary = Boolean(chats.value.find((item) => item.id === input.chatId)?.summary);
-  if (!worthExtracting(input.userText, count) && hasSummary) {
+  // Anbieter mit konto-weitem Tageslimit (OpenRouter: 50 Anfragen/Tag für alle :free-Modelle) nicht für Routine-Auszüge verbrauchen.
+  const scarce = Boolean(input.endpoint.template.accountWideDailyLimit);
+  if (!worthExtracting(input.userText, count) && (hasSummary || scarce)) {
     if (input.usedIds.length) await bumpUses(input.usedIds);
     return;
   }

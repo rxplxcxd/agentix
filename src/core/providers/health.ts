@@ -11,7 +11,7 @@ import { ProviderError } from './chat';
 
 export type FailureClass =
   | 'rate-limit' | 'quota-day' | 'quota-month' | 'payment-required' | 'auth' | 'model-gone' | 'outage' | 'timeout' | 'network'
-  | 'context' | 'tool-schema' | 'unsupported' | 'content-filter' | 'bad-request' | 'resource-guard' | 'aborted' | 'unknown';
+  | 'context' | 'tool-schema' | 'unsupported' | 'content-filter' | 'bad-request' | 'resource-guard' | 'aborted' | 'unknown' | 'too-large';
 
 export interface FailureAnalysis {
   cls: FailureClass;
@@ -69,7 +69,9 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
       return make('rate-limit', 'model', Math.max(15_000, retryMs ?? backoff(MIN, failures, 15 * MIN)), { summary: 'Minutenlimit erreicht – kurze Pause für dieses Modell.' });
     }
     case 'quota': {
-      if (error.status === 402 || /payment|billing|credit|insufficient.?balance|pay.as.you.go|prepaid/.test(lower)) {
+      // Nur echte Zahlungsaufforderungen. Google schreibt bei JEDEM Free-Tier-Limit „check your plan and billing details“ –
+      // das ist ein Kontingent, keine Zahlungspflicht (früher fälschlich als „Guthaben nötig“ 24 h für alle Gemini-Modelle gesperrt).
+      if (error.status === 402 || (/insufficient.?(balance|credits?|funds)|requires? (a )?(payment|credit card)|add (a )?payment method|purchase credits|top.?up|prepaid|pay.as.you.go only/.test(lower) && !/quota exceeded for metric|retry in|try again in|free.?tier/.test(lower))) {
         return make('payment-required', 'provider', DAY, { temporary: false, summary: 'Der Anbieter verlangt Guthaben oder eine Zahlungsmethode – kostenlos nicht nutzbar.', userAction: 'Konto beim Anbieter prüfen. Agentix aktiviert nie kostenpflichtige Nutzung.' });
       }
       if (/month|monat/.test(lower)) return make('quota-month', 'provider', retryMs ?? 7 * DAY, { summary: 'Monatskontingent erschöpft.' });
@@ -86,7 +88,12 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
     }
     case 'timeout': return make('timeout', 'model', backoff(5 * MIN, failures, 2 * HOUR), { summary: 'Keine Antwort innerhalb der Zeitgrenze.' });
     case 'network': return make('network', 'provider', backoff(2 * MIN, failures, HOUR), { summary: 'Anbieter nicht erreichbar (Netzwerk).' });
-    case 'unsupported': return make('unsupported', 'model', 7 * DAY, { temporary: false, summary: message });
+    case 'unsupported':
+      if (/limit: 0\b/.test(lower)) return make('unsupported', 'model', 7 * DAY, { temporary: false, summary: 'Im kostenlosen Kontingent nicht enthalten (Limit 0) – wird nicht genutzt.' });
+      return make('unsupported', 'model', 7 * DAY, { temporary: false, summary: message });
+    case 'too-large':
+      // Anfrage größer als das Gratis-Token-Limit dieses Modells: Anfrage verkleinern; nur kurz meiden, nicht stundenlang sperren.
+      return make('too-large', 'model', 10 * MIN, { summary: `Anfrage zu groß für das Gratis-Limit${error.tokenLimit ? ` (${error.tokenLimit.toLocaleString('de-DE')} Tokens/Min.)` : ''} – wird verkleinert.` });
     case 'bad-request': {
       // HTTP 400 nach Inhalt einordnen – nicht pauschal als Ausfall.
       if (/context|too long|maximum.*tokens|token limit|prompt is too long|reduce the length/.test(lower)) return make('context', 'none', null, { summary: 'Kontextfenster überschritten.' });
@@ -99,7 +106,10 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
   return make('unknown', 'none', null, { switchModel: false, summary: message });
 }
 
-export interface HealthEntry { until: string | null; cls: FailureClass; reason: string; failures: number; lastFailureAt: string; lastOkAt: string | null; userAction: string | null }
+export interface HealthEntry { until: string | null; cls: FailureClass; reason: string; failures: number; lastFailureAt: string; lastOkAt: string | null; userAction: string | null; v?: number }
+
+/** Einträge vor Version 2 konnten Gemini-Minutenlimits fälschlich als „Zahlung nötig“ (24 h, ganzer Anbieter) führen – ignorieren. */
+const live = (entry: HealthEntry | undefined, now: number): entry is HealthEntry => Boolean(entry?.until && Date.parse(entry.until) > now && !(entry.cls === 'payment-required' && !entry.v));
 export interface HealthDoc { entries: Record<string, HealthEntry>; updatedAt: string | null }
 
 export const healthKey = (scope: 'provider' | 'model', id: string) => `${scope === 'provider' ? 'p' : 'm'}_${id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 300)}`;
@@ -114,7 +124,7 @@ export class HealthBook {
   blocked(providerId: string, modelKey: string, now = Date.now()): string | null {
     for (const key of [healthKey('provider', providerId), healthKey('model', modelKey)]) {
       const entry = this.entries[key];
-      if (entry?.until && Date.parse(entry.until) > now) return `${entry.reason} (gesperrt bis ${new Date(entry.until).toLocaleString('de-DE', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })})`;
+      if (live(entry, now)) return `${entry.reason} (gesperrt bis ${new Date(entry.until!).toLocaleString('de-DE', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })})`;
     }
     return null;
   }
@@ -123,7 +133,7 @@ export class HealthBook {
   entry(providerId: string, modelKey: string, now = Date.now()): HealthEntry | null {
     for (const key of [healthKey('provider', providerId), healthKey('model', modelKey)]) {
       const entry = this.entries[key];
-      if (entry?.until && Date.parse(entry.until) > now) return entry;
+      if (live(entry, now)) return entry;
     }
     return null;
   }
@@ -136,7 +146,7 @@ export class HealthBook {
     if (analysis.scope === 'none' || !analysis.blockedUntil) return null;
     const key = healthKey(analysis.scope, analysis.scope === 'provider' ? providerId : modelKey);
     const previous = this.entries[key];
-    this.entries[key] = { until: analysis.blockedUntil, cls: analysis.cls, reason: analysis.summary.slice(0, 300), failures: (previous?.failures ?? 0) + 1, lastFailureAt: new Date(now).toISOString(), lastOkAt: previous?.lastOkAt ?? null, userAction: analysis.userAction };
+    this.entries[key] = { until: analysis.blockedUntil, cls: analysis.cls, reason: analysis.summary.slice(0, 300), failures: (previous?.failures ?? 0) + 1, lastFailureAt: new Date(now).toISOString(), lastOkAt: previous?.lastOkAt ?? null, userAction: analysis.userAction, v: 2 };
     this.dirty.add(key);
     return key;
   }
@@ -150,7 +160,7 @@ export class HealthBook {
   }
 
   /** Aktive Sperren, z. B. für die Anzeige im Model Hub. */
-  active(now = Date.now()) { return Object.entries(this.entries).filter(([, entry]) => entry.until && Date.parse(entry.until) > now); }
+  active(now = Date.now()) { return Object.entries(this.entries).filter(([, entry]) => live(entry, now)); }
 
   /** Geänderte Felder für einen Merge-Write (Punkt-Notation). */
   takeDirty(): Record<string, unknown> {

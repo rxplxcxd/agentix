@@ -124,6 +124,8 @@ export interface ProviderConfig {
 }
 
 export interface ModelRecord {
+  /** Gelernte Token-Grenze pro Minute (aus x-ratelimit-limit-tokens oder einer 413-Meldung) – Anfragen werden passend verkleinert. */
+  tokenBudget?: { perMinute: number; source: string; at: string } | null;
   id: string; // modelKey
   providerId: string;
   modelId: string;

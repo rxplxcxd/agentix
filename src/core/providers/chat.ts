@@ -29,8 +29,10 @@ export interface ChatUsage { inputTokens: number; outputTokens: number; cachedTo
 export interface ChatResponse { text: string; toolCalls: ToolCall[]; usage: ChatUsage; finishReason: string | null; rateLimit: RateLimitSnapshot | null; providerData?: unknown; latencyMs: number }
 export interface Endpoint { template: ProviderTemplate; baseUrl: string; apiKey: string | null; extraHeaders?: Record<string, string> }
 
-export type ProviderErrorKind = 'rate-limit' | 'quota' | 'auth' | 'bad-request' | 'not-found' | 'server' | 'network' | 'timeout' | 'blocked' | 'unsupported';
+export type ProviderErrorKind = 'rate-limit' | 'quota' | 'auth' | 'bad-request' | 'not-found' | 'server' | 'network' | 'timeout' | 'blocked' | 'unsupported' | 'too-large';
 export class ProviderError extends Error {
+  /** Vom Anbieter genannte Token-Grenze pro Minute bzw. Anfrage (z. B. Groq „TPM: Limit 8000“). */
+  tokenLimit: number | null = null;
   constructor(message: string, public kind: ProviderErrorKind, public status: number | null = null, public retryAfterMs: number | null = null, public rateLimit: RateLimitSnapshot | null = null) {
     super(message);
     this.name = 'ProviderError';
@@ -76,12 +78,35 @@ export function parseRateLimitHeaders(headers: Headers, nowMs = Date.now()): Rat
 
 function classify(status: number, text: string): ProviderErrorKind {
   const lower = text.toLowerCase();
-  if (status === 429) return /quota|exhausted|daily|per day|credits/.test(lower) ? 'quota' : 'rate-limit';
+  // Anfrage größer als das Token-Limit (Groq 413 „Request too large … TPM: Limit 8000, Requested 11598“).
+  if (status === 413 || /request too large|reduce your message size|requested \d+.*limit|tokens per minute.*requested/.test(lower) && !/please try again in/.test(lower)) return 'too-large';
+  if (status === 429) {
+    // Gemini: „limit: 0“ für ein Modell = im kostenlosen Kontingent gar nicht enthalten.
+    if (/free_tier[^\n]*limit: 0\b|limit: 0, model/.test(lower)) return 'unsupported';
+    if (/perday|per day|daily|rpd|requests per day/.test(lower)) return 'quota';
+    if (/perminute|per minute|rpm|tpm|itpm|retry in|try again in/.test(lower)) return 'rate-limit';
+    return /quota|exhausted|credits/.test(lower) ? 'quota' : 'rate-limit';
+  }
   if (status === 401 || status === 403) return /quota|rate.?limit|exhausted/.test(lower) ? 'quota' : 'auth';
   if (status === 402) return 'quota';
   if (status === 404) return 'not-found';
   if (status >= 500) return 'server';
   return 'bad-request';
+}
+
+/** „Please retry in 33.5s“ (Gemini), „Please try again in 1m2.5s“ (Groq) → Millisekunden. */
+export function retryHintMs(text: string): number | null {
+  const match = /(?:retry in|try again in)\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)/i.exec(text);
+  if (!match) return null;
+  let total = 0; const pattern = /(\d+(?:\.\d+)?)(ms|h|m|s)/g; let part: RegExpExecArray | null;
+  while ((part = pattern.exec(match[1]))) total += Number(part[1]) * ({ ms: 1, s: 1000, m: 60_000, h: 3_600_000 } as Record<string, number>)[part[2]];
+  return Math.round(total);
+}
+
+/** „Limit 8000, Requested 11598“ → 8000 (Token-Grenze pro Minute bzw. Anfrage). */
+export function tokenLimitHint(text: string): number | null {
+  const match = /(?:tokens? per minute|tpm|itpm|tokens)[^\n]{0,40}?limit[:\s]+(\d{3,8})/i.exec(text) ?? /limit[:\s]+(\d{3,8}),\s*requested/i.exec(text);
+  return match ? Number(match[1]) : null;
 }
 
 async function httpJson(url: string, init: RequestInit, timeoutMs: number, external?: AbortSignal): Promise<Response> {
@@ -102,13 +127,31 @@ async function httpJson(url: string, init: RequestInit, timeoutMs: number, exter
 }
 
 async function failFromResponse(response: Response, rateLimit: RateLimitSnapshot | null): Promise<never> {
-  const body = await response.text().catch(() => '');
+  throw providerErrorFrom(response.status, await response.text().catch(() => ''), response.headers, rateLimit);
+}
+
+/** Baut aus Status, Antworttext und Headern einen eingeordneten ProviderError (rein, testbar). */
+export function providerErrorFrom(status: number, body: string, headers: Headers, rateLimit: RateLimitSnapshot | null = null): ProviderError {
   let message = body;
-  try { const parsed = JSON.parse(body); message = parsed.error?.message ?? parsed.message ?? parsed.error ?? body; } catch { /* Rohtext behalten */ }
-  const retryAfter = response.headers.get('retry-after');
-  const retryMs = retryAfter ? (Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now())) : null;
-  const kind = classify(response.status, String(message));
-  throw new ProviderError(`HTTP ${response.status}: ${String(message).slice(0, 400)}`, kind, response.status, retryMs, rateLimit);
+  let details = '';
+  let detailRetryMs: number | null = null;
+  try {
+    const parsed = JSON.parse(body);
+    message = parsed.error?.message ?? parsed.message ?? parsed.error ?? body;
+    // Google: strukturierte Angaben (QuotaFailure.quotaId wie „…PerMinute…FreeTier“, RetryInfo.retryDelay „33s“).
+    for (const item of Array.isArray(parsed.error?.details) ? parsed.error.details : []) {
+      for (const violation of item?.violations ?? []) if (violation?.quotaId) details += ` [quota: ${violation.quotaId}${violation.quotaValue != null ? `, limit ${violation.quotaValue}` : ''}]`;
+      if (typeof item?.retryDelay === 'string') detailRetryMs = Math.round(parseFloat(item.retryDelay) * 1000) || null;
+    }
+  } catch { /* Rohtext behalten */ }
+  const text = `${typeof message === 'string' ? message : JSON.stringify(message)}${details}`;
+  const retryAfter = headers.get('retry-after');
+  const headerRetryMs = retryAfter ? (Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now())) : null;
+  const retryMs = headerRetryMs ?? detailRetryMs ?? retryHintMs(text);
+  const kind = classify(status, text);
+  const error = new ProviderError(`HTTP ${status}: ${text.slice(0, 500)}`, kind, status, retryMs, rateLimit);
+  error.tokenLimit = tokenLimitHint(text) ?? (kind === 'too-large' ? rateLimit?.limitTokens ?? null : null);
+  return error;
 }
 
 function parseArgs(value: unknown): Record<string, unknown> {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.1 – 02.12.2026
+### Behoben (aus deinem echten Auftrag „2D-Plattformer“)
+- **Gemini fälschlich 24 h gesperrt:** Google schreibt bei jedem Gratis-Limit „check your plan and billing details“. Agentix las „billing“ als „Zahlung nötig“ und sperrte *alle* Gemini-Modelle bis zum nächsten Abend. Jetzt werden Googles strukturierte Angaben ausgewertet (Minute/Tag, Wartezeit „retry in 33s“, „limit: 0“ = Modell nicht im Gratis-Kontingent). Bestehende falsche Sperren werden automatisch ignoriert.
+- **Groq HTTP 413 „Request too large“:** Agentenanfragen schickten alle 54 Werkzeuge (≈ 5 300 Tokens) und erlaubten 8 192 Antwort-Tokens – mehr als die 6–8 K Tokens/Minute des Gratisplans. Jetzt: Token-Limit pro Modell wird aus Headern bzw. der 413-Meldung gelernt und gespeichert; Antwortlänge, Werkzeugauswahl (Kurzfassungen der wichtigsten Werkzeuge) und Verlauf passen sich an; nach einem 413 wird verkleinert am selben Modell weitergearbeitet statt es 2 h zu sperren.
+- Gedächtnis-Auszüge verbrauchen keine OpenRouter-Anfragen mehr für Routinenachrichten (50/Tag gelten für alle :free-Modelle zusammen).
+### Agentenkarte
+- Während der Worker automatisch startet: nur ein ruhiges Statusbanner mit Lichtlauf („Cloud-Worker startet · 31 s“), kein „Worker starten“-Knopf, keine leere Timeline.
+- Eine Hauptaktion nur bei Bedarf (Fortsetzen / Neuen Worker starten); Pausieren, Verlauf kopieren, Abbrechen im „⋯“-Menü; runde Formen.
+- Automatische Wiederaufnahme sichtbar als „Geht in 52 min automatisch weiter“.
+
 ## 2.6.0 – 01.12.2026
 ### GitHub: Repository frei wählen
 - **Repository-Auswahl als eigene Oberfläche:** zeigt alle Repositories, auf die dein GitHub-Token Zugriff hat (privat/öffentlich, Standardbranch, zuletzt aktiv, „nur lesen“, Worker-Repository markiert), mit Suche.

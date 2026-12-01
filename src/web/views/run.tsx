@@ -12,7 +12,7 @@ import { db, effectiveSettings, models, toast, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { Thinker } from '../ui/thinker';
 import { copyText, DiffView, Markdown } from '../ui/markdown';
-import { Button, Card, Collapse, Empty, IconButton, Meter, Pill, QualityBadge, Sheet, StatusPill, Tabs, useConfirm } from '../ui/primitives';
+import { Button, Card, Collapse, Empty, IconButton, Menu, MenuItem, Meter, Pill, QualityBadge, Sheet, StatusPill, Tabs, useConfirm } from '../ui/primitives';
 
 export function useRunData(runId: string | null, live = true) {
   const events = useQuery<{ events: AgentEvent[]; seq: number }>(runId && live ? `runs/${runId}/events` : null, { orderBy: ['seq', 'asc'] });
@@ -126,17 +126,33 @@ export function Timeline({ events, agents, onOpenFile, limit = 40, agentId = nul
 
 function elapsed(run: Run, now: number) { return run.startedAt ? (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt) : null; }
 
-export function RunControls({ run, compact, now }: { run: Run; compact?: boolean; now?: number }) {
+export function RunControls({ run, now, onOpenWorkspace, data }: { run: Run; compact?: boolean; now?: number; onOpenWorkspace?: () => void; data?: ReturnType<typeof useRunData> }) {
   const { ask, dialog } = useConfirm();
+  const at = now ?? Date.now();
   const active = ['running', 'waiting', 'ready', 'pending'].includes(run.status);
   // Lease abgelaufen: der Worker hat sich ohne Abmeldung beendet (Absturz, Sitzungsende) – Recovery anbieten.
-  const stale = run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < (now ?? Date.now()));
-  if (stale) return <div class="run-controls"><Button size="sm" variant="primary" icon="play" onClick={() => void resumeRun(run)}>Neuen Worker starten</Button>{dialog}</div>;
+  const stale = run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < at);
+  const starting = workerStarting(run, at);
+  const failedDispatch = ['failed', 'not-found', 'error'].includes(dispatches.value[run.id]?.state ?? '');
+  const primary = stale ? 'Neuen Worker starten'
+    : run.pendingApproval || starting || failedDispatch ? null
+    : ['paused', 'failed', 'cancelled'].includes(run.status) || (run.status === 'waiting' && !run.nextWakeAt) ? 'Fortsetzen'
+    : run.status === 'ready' ? 'Worker starten' : null;
+  const canPause = !stale && (run.status === 'running' || (run.status === 'ready' && run.lease));
   return (
     <div class="run-controls">
-      {run.status === 'running' || (run.status === 'ready' && run.lease) ? <Button size="sm" icon="pause" onClick={() => void pauseRun(run)} disabled={run.control?.pauseRequested}>{run.control?.pauseRequested ? 'Pausiert gleich…' : compact ? '' : 'Pausieren'}</Button> : null}
-      {['paused', 'failed', 'waiting', 'ready', 'cancelled'].includes(run.status) && !run.pendingApproval ? <Button size="sm" variant="primary" icon="play" onClick={() => void resumeRun(run)}>{run.status === 'ready' ? 'Worker starten' : 'Fortsetzen'}</Button> : null}
-      {active ? <Button size="sm" variant="ghost" icon="stop" onClick={async () => { if (await ask('Auftrag abbrechen?', 'Der bisherige Stand (Dateien, Checkpoints, Ergebnisse) bleibt erhalten.', 'Abbrechen', true)) await cancelRun(run); }}>{compact ? '' : 'Abbrechen'}</Button> : null}
+      {primary ? <Button size="sm" variant="primary" icon="play" onClick={() => void resumeRun(run)}>{primary}</Button> : null}
+      {onOpenWorkspace ? <IconButton icon="panel" label="Arbeitsbereich öffnen" class="run-icon-btn" onClick={onOpenWorkspace} /> : null}
+      <Menu label="Weitere Aktionen" placement="bottom-end" trigger={({ toggle }) => <IconButton icon="more" label="Weitere Aktionen" class="run-icon-btn" onClick={toggle} />}>
+        {(close) => (
+          <>
+            {canPause ? <MenuItem icon="pause" disabled={run.control?.pauseRequested} onSelect={() => { close(); void pauseRun(run); }}>{run.control?.pauseRequested ? 'Pausiert gleich …' : 'Pausieren'}</MenuItem> : null}
+            {run.status === 'waiting' && run.nextWakeAt ? <MenuItem icon="play" onSelect={() => { close(); void resumeRun(run); }}>Jetzt erneut versuchen</MenuItem> : null}
+            {data ? <MenuItem icon="copy" onSelect={() => { close(); void copyRunTranscript(run, data); }}>Verlauf kopieren</MenuItem> : null}
+            {active ? <MenuItem icon="stop" danger onSelect={async () => { close(); if (await ask('Auftrag abbrechen?', 'Der bisherige Stand (Dateien, Checkpoints, Ergebnisse) bleibt erhalten.', 'Abbrechen', true)) await cancelRun(run); }}>Auftrag abbrechen</MenuItem> : null}
+          </>
+        )}
+      </Menu>
       {dialog}
     </div>
   );
@@ -150,24 +166,43 @@ export function WorkerNotice({ run, now }: { run: Run; now: number }) {
   const link = dispatch?.url ?? run.workerError?.runUrl ?? null;
   const open = link ? <a href={link} target="_blank" rel="noopener noreferrer">Log bei GitHub öffnen</a> : null;
   if (dispatch && !['picked-up', 'finished'].includes(dispatch.state)) {
-    const waited = formatDuration(now - dispatch.since);
-    const text = {
-      requested: 'Worker wird bei GitHub angefordert …',
-      queued: `Worker wartet bei GitHub Actions auf einen freien Runner (${waited}) …`,
-      in_progress: `Worker startet bei GitHub Actions (${waited}) – er übernimmt den Auftrag in Kürze.`,
-      'picked-up': '', finished: '',
-      failed: dispatch.detail ?? 'Worker ist fehlgeschlagen.',
-      'not-found': dispatch.detail ?? 'Kein Worker-Lauf gefunden.',
-      error: `Worker konnte nicht angefordert werden: ${dispatch.detail ?? ''}`,
-    }[dispatch.state];
+    const span = Math.max(0, now - dispatch.since);
+    const waited = span < 2000 ? 'gerade eben' : formatDuration(span);
     const bad = ['failed', 'not-found', 'error'].includes(dispatch.state);
-    return <div class={`run-note worker-note ${bad ? 'error' : ''}`} role="status"><Icon name={bad ? 'alert' : 'cloud'} size={15} /> <span>{text}{dispatch.detail && !bad ? ` ${dispatch.detail}` : ''} {open}</span>{bad ? <Button size="sm" variant="ghost" icon="play" onClick={() => void resumeRun(run)}>Erneut versuchen</Button> : null}</div>;
+    if (!bad) {
+      const title = { requested: 'Cloud-Worker wird angefordert', queued: 'Wartet auf einen freien GitHub-Runner', in_progress: 'Cloud-Worker startet' }[dispatch.state as 'requested' | 'queued' | 'in_progress'] ?? 'Cloud-Worker startet';
+      const sub = dispatch.state === 'in_progress' ? 'übernimmt den Auftrag gleich' : 'der Auftrag ist gesichert';
+      return <LiveBanner icon="cloud" title={title} sub={`${waited} · ${sub}${dispatch.detail ? ` · ${dispatch.detail}` : ''}`} link={link} />;
+    }
+    const text = { failed: dispatch.detail ?? 'Worker ist fehlgeschlagen.', 'not-found': dispatch.detail ?? 'Kein Worker-Lauf gefunden.', error: `Worker konnte nicht angefordert werden: ${dispatch.detail ?? ''}` }[dispatch.state as 'failed' | 'not-found' | 'error'];
+    return <div class="run-note worker-note error" role="status"><Icon name="alert" size={15} /> <span>{text} {open}</span><Button size="sm" variant="ghost" icon="play" onClick={() => void resumeRun(run)}>Erneut versuchen</Button></div>;
   }
+  // Ohne Dispatch-Info (z. B. nach Neuladen): frisch angelegter oder fortgesetzter Auftrag wird automatisch übernommen.
+  if (workerStarting(run, now)) return <LiveBanner icon="cloud" title="Cloud-Worker wird gestartet" sub="der Auftrag ist gesichert und wird automatisch übernommen" link={null} />;
   if (run.workerError && !leased && !isTerminalStatus(run.status)) return <div class="run-note worker-note error" role="status"><Icon name="alert" size={15} /> <span>Letzter Worker-Start ist fehlgeschlagen ({relTime(run.workerError.at, now)}): {run.workerError.message} {open}</span></div>;
   if (dispatch?.state === 'finished' && run.status === 'ready' && !leased) return <div class="run-note worker-note error" role="status"><Icon name="alert" size={15} /> <span>Der Worker-Lauf ist beendet, hat den Auftrag aber nicht übernommen. {open}</span></div>;
   return null;
 }
 const isTerminalStatus = (status: Run['status']) => ['completed', 'cancelled'].includes(status);
+
+/** Läuft gerade ein automatischer Worker-Start? Dann braucht es keinen „Worker starten“-Knopf. */
+export function workerStarting(run: Run, now: number) {
+  const dispatch = dispatches.value[run.id];
+  if (dispatch) return ['requested', 'queued', 'in_progress'].includes(dispatch.state);
+  const leased = Boolean(run.lease && Date.parse(run.lease.expiresAt) > now);
+  return run.status === 'ready' && !leased && !run.workerError && now - Date.parse(run.updatedAt) < 4 * 60_000;
+}
+
+/** Hervorgehobene, laufende Statusmeldung mit dezentem Lichtlauf (zeigt: hier passiert gerade etwas). */
+export function LiveBanner({ icon, title, sub, link }: { icon: string; title: string; sub?: string | null; link?: string | null }) {
+  return (
+    <div class="live-banner shimmer" role="status">
+      <span class="live-banner-icon" aria-hidden="true"><Icon name={icon} size={16} /></span>
+      <span class="live-banner-text"><strong>{title}</strong>{sub ? <small>{sub}</small> : null}</span>
+      {link ? <a class="live-banner-link" href={link} target="_blank" rel="noopener noreferrer" aria-label="Log bei GitHub öffnen" title="Log bei GitHub öffnen">Log</a> : null}
+    </div>
+  );
+}
 
 /** Was der Worker gerade tatsächlich tut: laufende Werkzeuge und Aktivitäten der Agenten (keine erfundenen Texte). */
 function liveStatuses(run: Run, events: AgentEvent[], agents: AgentInstance[]): string[] {
@@ -189,15 +224,17 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
   const subagents = data.agents.filter((agent) => agent.parentId);
   const images = data.artifacts.filter((artifact) => artifact.kind === 'image').slice(-4);
   const time = elapsed(run, now);
+  const starting = workerStarting(run, now);
+  const started = Boolean(run.startedAt) || data.events.length > 0;
   return (
     <article class={`run-card run-${run.status}`} aria-live="polite">
       <header class="run-head">
         <button type="button" class="run-head-main" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
           <span class={`run-orb ${run.status}`} aria-hidden="true" />
-          <span class="run-title"><strong>{run.currentActivity || run.title}</strong><small><StatusPill status={run.status} />{progress.total ? <span>{progress.done}/{progress.total} Aufgaben</span> : null}{subagents.length ? <span>{subagents.length} Subagents</span> : null}{time != null ? <span>{formatDuration(time)}</span> : null}{run.checkpointSeq ? <span>Checkpoint #{run.checkpointSeq}</span> : null}</small></span>
+          <span class="run-title"><strong>{starting ? run.title : run.currentActivity || run.title}</strong><small>{starting ? <span>Agentenauftrag</span> : <StatusPill status={run.status} />}{progress.total ? <span>{progress.done}/{progress.total} Aufgaben</span> : null}{subagents.length ? <span>{subagents.length} Subagents</span> : null}{time != null ? <span>{formatDuration(time)}</span> : null}{run.checkpointSeq ? <span>Checkpoint #{run.checkpointSeq}</span> : null}</small></span>
           <Icon name="down" size={16} class={`ev-chev ${expanded ? 'open' : ''}`} />
         </button>
-        <div class="run-head-actions"><RunControls run={run} compact now={now} /><CopyRunButton run={run} data={data} /><Button size="sm" variant="ghost" icon="panel" onClick={onOpenWorkspace} aria-label="Arbeitsbereich öffnen">Details</Button></div>
+        <div class="run-head-actions"><RunControls run={run} compact now={now} onOpenWorkspace={onOpenWorkspace} data={data} /></div>
       </header>
       {progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}
       {run.status === 'running' && run.lease && Date.parse(run.lease.expiresAt) > now ? <Thinker size="sm" class="run-thinker" statuses={liveStatuses(run, data.events, data.agents)} meta={time != null ? formatDuration(time) : null} /> : null}
@@ -211,12 +248,14 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
       <ModelSwitchCard run={run} />
       {run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < now) ? <div class="run-note error"><Icon name="alert" size={15} /> Der Worker meldet sich nicht mehr (Lease seit {relTime(run.lease?.expiresAt ?? run.updatedAt, now)} abgelaufen). Der Stand ist bis zum letzten Checkpoint gesichert – ein neuer Worker setzt dort fort.</div> : null}
       <WorkerNotice run={run} now={now} />
-      {run.waitingReason && !run.pendingApproval && ['waiting', 'paused', 'ready'].includes(run.status) ? <div class="run-note"><Icon name="info" size={15} /> {run.waitingReason}{run.nextWakeAt ? ` · nächster Versuch ${relTime(run.nextWakeAt, now)}` : ''}</div> : null}
+      {run.waitingReason && !run.pendingApproval && !starting && ['waiting', 'paused', 'ready'].includes(run.status) ? (run.status === 'waiting' && run.nextWakeAt ? <LiveBanner icon="clock" title={`Geht ${relTime(run.nextWakeAt, now)} automatisch weiter`} sub={run.waitingReason} /> : <div class="run-note"><Icon name="info" size={15} /> {run.waitingReason}</div>) : null}
       {run.error && run.status === 'failed' ? <div class="run-note error"><Icon name="alert" size={15} /> {run.error}</div> : null}
-      <Collapse open={expanded}>
-        {run.status !== 'failed' || run.repo ? <SteerBox run={run} /> : null}
-        <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={onOpenFile} limit={6} />
-      </Collapse>
+      {started ? (
+        <Collapse open={expanded}>
+          {run.status !== 'failed' || run.repo ? <SteerBox run={run} /> : null}
+          <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={onOpenFile} limit={6} />
+        </Collapse>
+      ) : null}
       {!expanded && images.length ? <div class="run-thumbs">{images.map((artifact) => <ArtifactThumb key={artifact.id} artifact={artifact} onOpen={onOpenWorkspace} />)}</div> : null}
     </article>
   );
@@ -461,6 +500,13 @@ const RATING_TONE = { full: 'green', mostly: 'blue', limited: 'amber', unsuitabl
 const SWITCH_MODE = { auto: 'Automatic Smart Switch', ask: 'Ask Before Switching', lock: 'Manual Model Lock' } as const;
 
 /** Gesamten Agentenverlauf (Nachrichten, Werkzeuge mit Ein-/Ausgaben, Diffs, Ergebnis) in die Zwischenablage. */
+/** Verlauf in die Zwischenablage – eingeklappte Karten laden die Daten dafür einmalig nach. */
+export async function copyRunTranscript(run: Run, data: ReturnType<typeof useRunData>) {
+  let events = data.events; let agents = data.agents;
+  if (!events.length && db.value) { events = (await db.value.query<{ events: AgentEvent[] }>(`runs/${run.id}/events`, { orderBy: ['seq', 'asc'] })).flatMap((batch) => batch.events); agents = await db.value.query<AgentInstance>(`runs/${run.id}/agents`); }
+  if (await copyText(buildRunTranscript(run, events, agents))) toast('Agentenverlauf kopiert.', 'success');
+}
+
 export function CopyRunButton({ run, data }: { run: Run; data: ReturnType<typeof useRunData> }) {
   const [done, setDone] = useState(false);
   return <IconButton icon={done ? 'check' : 'copy'} label="Verlauf kopieren" onClick={async () => {

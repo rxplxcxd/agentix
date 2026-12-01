@@ -293,6 +293,11 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.getByLabel('Nachricht').fill('Schreibe eine Notiz, führe eine Python-Auswertung aus und packe die Ergebnisse in ein Archiv.');
     await page.getByRole('button', { name: 'Senden' }).click();
     await page.locator('.run-card').waitFor({ timeout: 15_000 });
+    // Während der Worker automatisch startet: nur Statusbanner, kein „Worker starten“-Knopf
+    if (await page.locator('.run-card .live-banner').count()) {
+      await shot('06d-worker-startet');
+      expect(await page.locator('.run-card').getByRole('button', { name: 'Worker starten' }).count()).toBe(0);
+    }
     await page.getByText('Aufgabenplan erstellt').waitFor({ timeout: 45_000 });
     await shot('07-live-timeline');
     // Worker hart beenden, sobald die erste Aufgabe gesichert ist

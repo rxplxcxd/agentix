@@ -16,7 +16,7 @@ export class Interrupt extends Error {
 export interface AgentHost {
   checkControl(agentId: string): Promise<void>;
   selectModel(agent: AgentInstance, request: Omit<RouteRequest, 'environment'>, exclude: string[]): Promise<ModelRecord>;
-  callModel(agent: AgentInstance, model: ModelRecord, messages: ChatMsg[], tools: ToolSpec[], purpose: 'agent-step' | 'subagent'): Promise<import('../src/core/providers/chat').ChatResponse>;
+  callModel(agent: AgentInstance, model: ModelRecord, messages: ChatMsg[], tools: ToolSpec[], purpose: 'agent-step' | 'subagent', options?: { maxTokens?: number }): Promise<import('../src/core/providers/chat').ChatResponse>;
   executeTool(agent: AgentInstance, call: ToolCall): Promise<string>;
   onAssistantText(agent: AgentInstance, text: string, final: boolean): void;
   progressMarker(): number;
@@ -24,6 +24,9 @@ export interface AgentHost {
   /** Liefert eine Nachfass-Nachricht, wenn der Agent zu früh aufhört (offene Aufgaben, Validierung, Übergabe, QA). */
   followUp(agent: AgentInstance, finalText: string, round: number): Promise<string | null>;
   documentedInputLimit(model: ModelRecord): number | null;
+  /** Gelernte Token-Grenze pro Minute (Gratis-Tarife wie Groq: 6–8 K) – null = unbekannt/großzügig. */
+  tokenBudget?(model: ModelRecord): number | null;
+  learnTokenBudget?(model: ModelRecord, perMinute: number): void;
   /** Supervisor: kontrollierter Übergabepunkt vor jedem Modellaufruf (Nutzerwunsch, proaktiver Wechsel, abgelehnte Validierung). */
   beforeTurn?(agent: AgentInstance, loop: AgentLoop): Promise<SwitchOutcome | null>;
   /** Supervisor: Modellwechsel nach einem Fehler. null = kein Wechsel möglich/sinnvoll. Kann Interrupt werfen (Pause, Rückfrage). */
@@ -50,6 +53,16 @@ export interface AgentOptions {
 
 /** Rangfolge für die Werkzeugauswahl bei kleinen Kontextfenstern. */
 const TOOL_PRIORITY = ['plan_tasks', 'start_task', 'complete_task', 'fail_task', 'report_status', 'discover_tools', 'list_files', 'read_file', 'write_file', 'edit_file', 'search_files', 'run_command', 'git_status', 'git_diff', 'git_commit', 'spawn_subagent', 'web_search', 'fetch_url', 'run_python', 'download_file', 'archive_list', 'archive_extract', 'preview_web', 'browser_open', 'publish_artifact', 'save_note', 'blender_run', 'blender_render', 'git_push'];
+
+/** Kurzfassung eines Werkzeugs für knappe Token-Budgets: erster Satz der Beschreibung, gekürzte Parametertexte. */
+export function compactToolSpec(spec: ToolSpec): ToolSpec {
+  const shorten = (schema: unknown): unknown => {
+    if (Array.isArray(schema)) return schema.map(shorten);
+    if (!schema || typeof schema !== 'object') return schema;
+    return Object.fromEntries(Object.entries(schema as Record<string, unknown>).map(([key, value]) => [key, key === 'description' && typeof value === 'string' ? value.split(/(?<=[.!?])\s/)[0].slice(0, 40) : key === 'properties' && value && typeof value === 'object' ? Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, child]) => [name, shorten(child)])) : shorten(value)]));
+  };
+  return { ...spec, description: spec.description.split(/(?<=[.!?])\s/)[0].slice(0, 160), parameters: shorten(spec.parameters) as ToolSpec['parameters'] };
+}
 
 export function selectToolsForBudget(tools: ToolSpec[], budgetTokens: number, required: string[] = []): ToolSpec[] {
   const ordered = [...tools].sort((a, b) => {
@@ -107,6 +120,7 @@ export class AgentLoop {
   toolCallsDone = 0;
   private contextRetried = false;
   private transientRetries = 0;
+  private shrunk = new Set<string>();
 
   constructor(private host: AgentHost, public agent: AgentInstance, public options: AgentOptions) {
     this.history = options.initialMessages?.length ? [{ role: 'system', content: options.systemPrompt }, ...options.initialMessages] : [{ role: 'system', content: options.systemPrompt }];
@@ -151,16 +165,30 @@ export class AgentLoop {
       if (planned) this.apply(planned);
       const model = this.model!;
       const limit = this.host.documentedInputLimit(model);
-      const contextBudget = Math.floor(Math.min(model.contextWindow ?? 32_000, limit ?? Number.POSITIVE_INFINITY) * 0.82);
-      const budgeted = selectToolsForBudget(this.options.tools, Math.floor(contextBudget * 0.35));
+      // Gratis-Tarife mit kleinem Token-Limit pro Minute (z. B. Groq 6–8 K): Antwortlänge, Werkzeuge und Verlauf passend
+      // verkleinern, statt mit HTTP 413 abzubrechen.
+      const perMinute = this.host.tokenBudget?.(model) ?? null;
+      const maxOutput = perMinute ? Math.max(700, Math.min(4096, Math.floor(perMinute * 0.22))) : undefined;
+      let contextBudget = Math.floor(Math.min(model.contextWindow ?? 32_000, limit ?? Number.POSITIVE_INFINITY) * 0.82);
+      if (perMinute) contextBudget = Math.max(1800, Math.min(contextBudget, Math.floor(perMinute * 0.9) - (maxOutput ?? 0)));
+      const tight = perMinute != null && perMinute < 40_000;
+      const budgeted = selectToolsForBudget(tight ? this.options.tools.map(compactToolSpec) : this.options.tools, Math.floor(contextBudget * (tight ? 0.4 : 0.35)));
       const tools = this.host.toolsForTurn ? this.host.toolsForTurn(this.agent, budgeted) : budgeted;
       const toolTokens = estimateTokens(toolSchemas(tools));
       const messages = compactHistory(this.history, Math.max(1500, contextBudget - toolTokens - 600), limit && limit < 16_000 ? 2500 : 12_000);
       if (messages !== this.history && messages.length < this.history.length) this.history = messages;
       let response;
       try {
-        response = await this.host.callModel(this.agent, model, messages, tools, this.agent.parentId ? 'subagent' : 'agent-step');
+        response = await this.host.callModel(this.agent, model, messages, tools, this.agent.parentId ? 'subagent' : 'agent-step', maxOutput ? { maxTokens: maxOutput } : undefined);
       } catch (error) {
+        // Anfrage zu groß für das Gratis-Limit: Grenze merken und einmal verkleinert am selben Modell wiederholen.
+        if (error instanceof ProviderError && error.kind === 'too-large' && !this.shrunk.has(model.id)) {
+          this.shrunk.add(model.id);
+          const learned = error.tokenLimit ?? Math.floor((estimateTokens(messages) + toolTokens) * 0.6);
+          this.host.learnTokenBudget?.(model, learned);
+          this.history = compactHistory(this.history, Math.max(1200, Math.floor(learned * 0.45)), 1500);
+          turns -= 1; continue;
+        }
         const isContext = error instanceof ProviderError && error.kind === 'bad-request' && /context|token|too long|maximum/i.test(error.message);
         // Erst verdichten; erst wenn das nicht reicht, übernimmt der Supervisor (Modell mit größerem Kontext oder frischer Kontext aus dem Übergabepaket).
         if (isContext && !this.contextRetried && this.history.length > 4) {

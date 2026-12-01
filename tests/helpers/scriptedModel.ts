@@ -7,10 +7,10 @@ import { createServer, type Server } from 'node:http';
 
 type Msg = { role: string; content: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>; tool_call_id?: string };
 export interface ScriptedCall { name: string; args: Record<string, unknown> }
-export type Script = (messages: Msg[], meta: { system: string; model: string; tools: string[] }) => { text?: string; calls?: ScriptedCall[]; httpStatus?: number; retryAfterSec?: number };
+export type Script = (messages: Msg[], meta: { system: string; model: string; tools: string[] }) => { text?: string; calls?: ScriptedCall[]; httpStatus?: number; retryAfterSec?: number; errorMessage?: string };
 
 export async function startScriptedModel(script: Script, options: { delayMs?: number | ((meta: { model: string; tools: string[] }) => number); models?: string[]; rateHeaders?: boolean } = {}) {
-  const requests: Array<{ at: number; messages: Msg[]; model: string; tools: string[] }> = [];
+  const requests: Array<{ at: number; messages: Msg[]; model: string; tools: string[]; maxTokens: number | null; chars: number }> = [];
   let counter = 0;
   const server: Server = createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', '*'); res.setHeader('Access-Control-Allow-Methods', '*'); res.setHeader('Access-Control-Expose-Headers', '*');
@@ -20,7 +20,7 @@ export async function startScriptedModel(script: Script, options: { delayMs?: nu
     if (req.url?.endsWith('/models')) { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: (options.models ?? ['scripted-1']).map((id) => ({ id, name: id === 'scripted-1' ? 'Scripted Test Model' : id, context_length: 64000, supported_parameters: ['tools'] })) })); return; }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
     const messages: Msg[] = body.messages ?? [];
-    requests.push({ at: Date.now(), messages, model: String(body.model ?? ''), tools: (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name) });
+    requests.push({ at: Date.now(), messages, model: String(body.model ?? ''), tools: (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name), maxTokens: Number(body.max_tokens ?? body.max_completion_tokens ?? 0) || null, chars: JSON.stringify({ m: body.messages, t: body.tools }).length });
     const toolNames: string[] = (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
     const delay = typeof options.delayMs === 'function' ? options.delayMs({ model: String(body.model ?? ''), tools: toolNames }) : options.delayMs;
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -28,7 +28,7 @@ export async function startScriptedModel(script: Script, options: { delayMs?: nu
     try { decision = script(messages, { system: String(messages.find((message) => message.role === 'system')?.content ?? ''), model: String(body.model ?? ''), tools: toolNames }); }
     catch (error) { res.writeHead(500).end(JSON.stringify({ error: { message: String(error) } })); return; }
     counter += 1;
-    if (decision.httpStatus) { res.writeHead(decision.httpStatus, { 'Content-Type': 'application/json', ...(decision.retryAfterSec ? { 'retry-after': String(decision.retryAfterSec) } : {}) }).end(JSON.stringify({ error: { message: decision.httpStatus === 429 ? 'Rate limit exceeded' : 'error' } })); return; }
+    if (decision.httpStatus) { res.writeHead(decision.httpStatus, { 'Content-Type': 'application/json', ...(decision.retryAfterSec ? { 'retry-after': String(decision.retryAfterSec) } : {}) }).end(JSON.stringify({ error: { message: decision.errorMessage ?? (decision.httpStatus === 429 ? 'Rate limit exceeded' : 'error') } })); return; }
     const toolCalls = (decision.calls ?? []).map((call, index) => ({ id: `call_${counter}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     if (body.stream) {
       // Server-Sent Events wie bei OpenAI-kompatiblen Anbietern: Text in Stücken, danach Abschluss mit Nutzung.

@@ -410,7 +410,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
         </div>
         {away ? <button type="button" class="jump-btn" onClick={jump} aria-label="Zum Ende springen"><Icon name="down" size={16} /></button> : null}
         <form class="composer-wrap" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          {!desktop && activeRun ? <button type="button" class="workspace-bar" onClick={() => setMobileWorkspace(true)}><span class={`run-orb ${activeRun.status}`} /><span class="clamp1">{activeRun.currentActivity || activeRun.title}</span><strong>Arbeitsbereich</strong><Icon name="chevron" size={14} /></button> : null}
+          {!desktop && activeRun ? <button type="button" class={`workspace-bar ${['ready', 'running'].includes(activeRun.status) ? 'shimmer' : ''}`} onClick={() => setMobileWorkspace(true)}><span class={`run-orb ${activeRun.status}`} /><span class="clamp1">{activeRun.currentActivity || activeRun.title}</span><strong>Arbeitsbereich</strong><Icon name="chevron" size={14} /></button> : null}
           {modeIssues.length ? <div class="mode-issues">{modeIssues.map((issue) => <div key={issue.mode + issue.message} class={`run-note ${issue.severity === 'blocking' ? 'error' : ''}`}><Icon name="alert" size={14} /> {MODES.find((mode) => mode.id === issue.mode)?.label}: {issue.message}</div>)}</div> : null}
           <div class={`composer ${agent ? 'agent' : ''} ${dictation.active ? 'dictating' : ''}`}>
             {modes.length ? <div class="composer-chips">{modes.map((id) => <button type="button" key={id} class="chip active" onClick={() => setModes(modes.filter((mode) => mode !== id))}>{MODES.find((mode) => mode.id === id)?.label} <Icon name="close" size={11} /></button>)}</div> : null}

@@ -1,7 +1,7 @@
 {
-  "version": "2.6.0",
-  "runnerVersion": "1.6.0",
-  "sha256": "33fa31d18df6bd5ab884389639b63fb7b6bcc547cb517bc11d87c1c50dad17ca",
-  "bytes": 1023946,
-  "builtAt": "2026-12-01T22:47:11.547Z"
+  "version": "2.6.1",
+  "runnerVersion": "1.6.1",
+  "sha256": "0399e4358a9eee97d920515365ca6e5c1183e9a6e4941bdc83edc6fd394d9b76",
+  "bytes": 1027639,
+  "builtAt": "2026-12-01T23:29:15.090Z"
 }

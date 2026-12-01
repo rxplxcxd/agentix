@@ -179,8 +179,11 @@ export class ModelHub {
       }));
       this.health.success(model.providerId, model.id);
       void this.saveHealth();
+      // Groq & Co. melden die Token-Grenze pro Minute im Header – merken, damit Anfragen von vornherein passen.
+      if (response.rateLimit?.limitTokens && response.rateLimit.limitTokens < 200_000) void this.learnTokenBudget(model, response.rateLimit.limitTokens, 'x-ratelimit-limit-tokens');
       return response;
     } catch (error) {
+      if (error instanceof ProviderError && error.kind === 'too-large' && error.tokenLimit) void this.learnTokenBudget(model, error.tokenLimit, `HTTP ${error.status ?? 413}`);
       const template = providerTemplate(provider.templateId);
       const analysis = analyzeFailure(error, { dailyResetTimeZone: template?.dailyResetTimeZone ?? null, accountWideDaily: template?.accountWideDailyLimit ?? false, failures: this.health.failures(model.providerId, model.id) + 1 });
       this.health.record(analysis, model.providerId, model.id);
@@ -192,6 +195,22 @@ export class ModelHub {
       void this.saveHealth();
       throw error;
     }
+  }
+
+  /** Token-Grenze pro Minute eines Modells (null = unbekannt bzw. großzügig). */
+  tokenBudget(model: ModelRecord): number | null {
+    const provider = this.providers.find((item) => item.id === model.providerId);
+    // Groq-Gratisplan: 6–12 K Tokens/Minute je Modell (konsole.groq.com/settings/limits) – bis zur ersten Messung vorsichtig 6 K.
+    const fallback = provider?.templateId === 'groq' ? 6000 : null;
+    const known = this.budgets.get(model.id) ?? model.tokenBudget?.perMinute ?? fallback;
+    return known && known < 200_000 ? known : null;
+  }
+  private budgets = new Map<string, number>();
+  async learnTokenBudget(model: ModelRecord, perMinute: number, source: string) {
+    if (this.budgets.get(model.id) === perMinute || (!this.budgets.has(model.id) && model.tokenBudget?.perMinute === perMinute)) return;
+    this.budgets.set(model.id, perMinute);
+    model.tokenBudget = { perMinute, source, at: new Date().toISOString() };
+    await this.repo.store.commit([{ type: 'update', path: this.repo.path('models', modelDocId(model.id)), data: { tokenBudget: model.tokenBudget } }]).catch(() => undefined);
   }
 
   /** Geänderte Sperren gebündelt speichern (Merge – mehrere Worker überschreiben sich nicht gegenseitig). */
