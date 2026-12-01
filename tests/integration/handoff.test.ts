@@ -288,7 +288,8 @@ describe('Master Supervisor – Unterbrechungen', () => {
     for (let i = 0; i < 300; i += 1) {
       const list = await records(env, run.id).catch(() => []);
       const tasks = await env.repo.tasks(run.id).catch(() => []);
-      if (list[0]?.status === 'completed' && tasks.some((task) => task.title === 'Datei B' && task.status === 'completed')) break;
+      // Erst abbrechen, wenn auch das Schreib-Ereignis gespeichert ist (Ereignisse werden gebündelt alle 200 ms gesichert).
+      if (list[0]?.status === 'completed' && tasks.some((task) => task.title === 'Datei B' && task.status === 'completed') && writes(await allEvents(env.repo, run.id).catch(() => []), 'out/b.txt') >= 1) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     child.kill('SIGKILL');
