@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.1 – 01.12.2026
+### Behoben (aus dem Protokoll eines echten Auftrags)
+- Ein einzelner vorübergehender Fehler (5xx, Zeitüberschreitung, Netzwerk, kurzes Minutenlimit) löst keine Übergabe mehr aus: zwei Wiederholungen am selben Modell mit Wartezeit, sichtbar im Verlauf.
+- Ältere Modelleinträge ohne Fähigkeitsnachweis erhalten beim Laden die Tool-Calling-Schätzung nach Modellfamilie – Agenten finden Ersatzmodelle sofort, ohne vorherige Katalog-Synchronisierung.
+
 ## 2.5.0 – 01.12.2026 – Master Development Phase
 
 ### Neu

@@ -565,6 +565,9 @@ export class RunSession implements AgentHost {
     await this.repo.updateRun(this.runId, Object.fromEntries(pending.map(([id]) => [`control.instructionsHandled.${id}`, now])));
   }
   onModelFailure(agent: AgentInstance, model: ModelRecord, error: unknown, loop: AgentLoop) { return this.supervisor.onModelFailure(agent, model, error, loop); }
+  onTransientRetry(agent: AgentInstance, model: ModelRecord, error: unknown, waitMs: number, attempt: number) {
+    this.events.emit({ kind: 'model', agentId: agent.id, taskId: agent.taskId, status: 'info', title: `${model.label}: vorübergehender Fehler (${errorMessage(error).slice(0, 120)}) – neuer Versuch ${attempt}/2 in ${Math.round(waitMs / 1000)} s.` });
+  }
   toolsForTurn(agent: AgentInstance, tools: ToolSpec[]) { return this.supervisor.toolsForTurn(agent, tools); }
 
   async followUp(agent: AgentInstance, _finalText: string, round: number): Promise<string | null> {

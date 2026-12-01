@@ -28,6 +28,7 @@ export interface AgentHost {
   beforeTurn?(agent: AgentInstance, loop: AgentLoop): Promise<SwitchOutcome | null>;
   /** Supervisor: Modellwechsel nach einem Fehler. null = kein Wechsel möglich/sinnvoll. Kann Interrupt werfen (Pause, Rückfrage). */
   onModelFailure?(agent: AgentInstance, model: ModelRecord, error: unknown, loop: AgentLoop): Promise<SwitchOutcome | null>;
+  onTransientRetry?(agent: AgentInstance, model: ModelRecord, error: unknown, waitMs: number, attempt: number): void;
   /** Supervisor: Werkzeugauswahl je Phase (Validierung/Analyse nach Übergabe). */
   toolsForTurn?(agent: AgentInstance, tools: ToolSpec[]): ToolSpec[];
 }
@@ -105,6 +106,7 @@ export class AgentLoop {
   /** Anzahl erfolgreicher Werkzeugaufrufe dieser Schleife (Fortschritt seit Start). */
   toolCallsDone = 0;
   private contextRetried = false;
+  private transientRetries = 0;
 
   constructor(private host: AgentHost, public agent: AgentInstance, public options: AgentOptions) {
     this.history = options.initialMessages?.length ? [{ role: 'system', content: options.systemPrompt }, ...options.initialMessages] : [{ role: 'system', content: options.systemPrompt }];
@@ -165,6 +167,17 @@ export class AgentLoop {
           this.contextRetried = true;
           this.history = compactHistory(this.history, Math.floor(contextBudget * 0.5), 1500); turns -= 1; continue;
         }
+        // Vorübergehende Fehler (Serverfehler, Zeitüberschreitung, Netzwerk, kurzes Minutenlimit): am selben Modell
+        // zweimal mit Wartezeit wiederholen, bevor gewechselt wird – ein einzelner 503 soll keine Übergabe auslösen.
+        const transient = error instanceof ProviderError && (['server', 'timeout', 'network'].includes(error.kind) || (error.kind === 'rate-limit' && (error.retryAfterMs ?? 30_000) <= 60_000));
+        if (transient && this.transientRetries < 2) {
+          this.transientRetries += 1;
+          const wait = error.kind === 'rate-limit' ? Math.min(60_000, (error.retryAfterMs ?? 20_000) + 1000) : this.transientRetries * 15_000;
+          this.host.onTransientRetry?.(this.agent, model, error, wait, this.transientRetries);
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          turns -= 1; continue;
+        }
+        this.transientRetries = 0;
         if (this.host.onModelFailure) {
           const outcome = await this.host.onModelFailure(this.agent, model, error, this);
           if (outcome) { this.apply(outcome); turns -= 1; continue; }
@@ -181,6 +194,7 @@ export class AgentLoop {
         }
         throw error;
       }
+      this.transientRetries = 0;
       const text = response.text?.trim() ?? '';
       const calls = response.toolCalls ?? [];
       // Abgeschnittene Antworten sind kein vollständiges Arbeitsergebnis.

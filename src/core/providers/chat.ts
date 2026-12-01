@@ -315,6 +315,9 @@ export interface ListedModel { id: string; label: string; contextWindow: number 
 /** Modellfamilien mit dokumentiertem Tool Calling – nur Schätzung, wird durch den Tool-Test bestätigt oder widerlegt. */
 const TOOL_FAMILIES = /gpt-oss|llama-3\.[13]|llama-4|qwen-?3|qwen2\.5|kimi|glm-4\.[5-9]|mistral|mixtral|magistral|codestral|devstral|command-[ar]|deepseek-(v3|chat)|hermes|granite-3|nemotron|gemma-?3|gemma-?4/i;
 
+/** Gehört die Modell-ID zu einer Familie mit dokumentiertem Tool Calling? (Schätzung) */
+export function likelyToolModel(id: string) { return TOOL_FAMILIES.test(id) && !/embed|tts|whisper|image|vision-only|guard/i.test(id); }
+
 /** Fähigkeiten aus OpenRouter-artigen Metadaten (supported_parameters, Modalitäten). */
 export function capsFromOpenRouterStyle(item: any): { caps: string[]; heuristic: string[] } {
   const params: string[] = item.supported_parameters ?? [];

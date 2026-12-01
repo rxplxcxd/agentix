@@ -35,9 +35,16 @@ Details: PLATFORM_AUDIT.md.
 - Worker-Logs zeigen Modellwahl, Modellaufrufe (mit Dauer), Werkzeuge und Status.
 
 ## 4. Welche Provider tatsächlich funktionieren
-Bestätigt im echten Betrieb des Nutzers: **Gemini** (Worker erreichte das Modell; der 400-Fehler lag am
-Schema-Bug, jetzt behoben). Alle Adapter sind gegen einen Testserver geprüft. Für die neuen Anbieter liegen hier keine
-Schlüssel vor – ihre Funktion wird beim Nutzer per „Schnelltest“ bzw. Worker-Test belegt.
+Belegt durch das Worker-Protokoll deines echten Auftrags vom 01.12.2026, 19:46 Uhr (Runner 1.4.2):
+- **Gemini 3.5 Flash** (Google AI Studio, Free-Tier): Antwort in 3,8 s mit korrektem Werkzeugaufruf (`git_status`) – funktioniert.
+- **OpenRouter `:free`**: HTTP 429 – konto-weites Tageslimit (50/Tag) erschöpft; korrekt bis 00:00 UTC gesperrt.
+- **Gemini 2.5 Pro** und **Gemini Pro Latest**: im Free-Tier nicht verfügbar (sofortiges 429/„nicht verfügbar“) – korrekt übersprungen.
+- Danach galt keines der 26 übrigen registrierten Modelle als geeignet, weil ältere Einträge (vor 2.5) Tool Calling bei
+  OpenAI-kompatiblen Anbietern nicht kannten. **2.5.1** ergänzt die Schätzung beim Laden sofort, und ein einzelner
+  vorübergehender Serverfehler (der Gemini-3.5-Flash-Ausfall nach 43 s) wird erst zweimal am selben Modell wiederholt,
+  bevor gewechselt wird.
+Alle Adapter sind zusätzlich gegen einen Testserver geprüft. Für die neuen Anbieter liegen hier keine Schlüssel vor – ihre
+Funktion wird beim Nutzer per „Schnelltest“ bzw. Worker-Test belegt.
 
 ## 5. Erfolgreich getestete Modelle
 In dieser Umgebung: keines gegen echte Anbieter (keine Schlüssel). Testergebnisse werden ausschließlich aus echten

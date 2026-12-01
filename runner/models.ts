@@ -1,4 +1,4 @@
-import { chat, listModels, type ChatMsg, type ChatResponse, type Endpoint, type ToolSchema } from '../src/core/providers/chat';
+import { chat, likelyToolModel, listModels, type ChatMsg, type ChatResponse, type Endpoint, type ToolSchema } from '../src/core/providers/chat';
 import { providerTemplate } from '../src/core/providers/registry';
 import { modelRecordFromListing } from '../src/core/providers/tiers';
 import { ResourceManager, type GuardPurpose, type ResourceEvent } from '../src/core/resources/manager';
@@ -50,7 +50,10 @@ export class ModelHub {
     if (this.policy.zeroCostMode) Object.assign(this.policy, { policy: 'FREE_ONLY', paidServicesAllowed: false, automaticPaidFallback: false });
     this.protection = { ...DEFAULT_RESOURCE_PROTECTION, ...(settings?.resourceProtection ?? {}), thresholds: { ...DEFAULT_RESOURCE_PROTECTION.thresholds, ...(settings?.resourceProtection?.thresholds ?? {}) } };
     this.providers = providers.filter((provider) => this.endpointReason(provider) === null);
-    this.models = models.filter((model) => model.enabled);
+    // Ältere Einträge (vor 2.5, ohne Fähigkeitsnachweis) kennen Tool Calling bei Groq/Mistral/NVIDIA usw. nicht –
+    // Schätzung nach Modellfamilie ergänzen, damit Agenten Ersatzmodelle finden. Ein späterer Test bestätigt oder widerlegt.
+    this.models = models.filter((model) => model.enabled && !model.stale).map((model) => (!model.capEvidence && !model.capabilities.includes('tools') && model.runtimes.includes('hosted') && likelyToolModel(model.modelId)
+      ? { ...model, capabilities: [...model.capabilities, 'tools'], capEvidence: { tools: { state: 'yes', source: 'heuristic', note: 'Modellfamilie' } } } : model));
     const healthDoc = await this.repo.store.get<{ entries?: Record<string, never> }>(this.repo.path('meta', 'providerHealth')).catch(() => null);
     this.health = new HealthBook(healthDoc?.data ?? null);
     this.collections = (await this.repo.store.get<CollectionsDoc>(this.repo.path('meta', 'collections')).catch(() => null))?.data ?? null;
