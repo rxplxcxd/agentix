@@ -1545,8 +1545,13 @@ var FirestoreRestStore = class {
     return `${this.dbName}/documents/${path13}`;
   }
   async get(path13, transaction) {
-    const data = await this.request("GET", `${this.root}/${path13}${transaction ? `?transaction=${encodeURIComponent(transaction)}` : ""}`);
     this.counters.reads += 1;
+    if (transaction) {
+      const rows = await this.request("POST", `${this.root}:batchGet`, { documents: [this.name(path13)], transaction });
+      const found = rows.find((row) => row.found)?.found;
+      return found ? { id: path13.split("/").at(-1), path: path13, data: decodeFields(found.fields ?? {}), updateTime: found.updateTime } : null;
+    }
+    const data = await this.request("GET", `${this.root}/${path13}`);
     if (!data) return null;
     return { id: path13.split("/").at(-1), path: path13, data: decodeFields(data.fields ?? {}), updateTime: data.updateTime };
   }

@@ -7,3 +7,6 @@ dist/
 *.log
 *.tsbuildinfo
 .DS_Store
+dist-e2e/
+public/firestore.rules.txt
+test-results/

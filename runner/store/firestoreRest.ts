@@ -131,8 +131,14 @@ export class FirestoreRestStore implements DocStore {
   private name(path: string) { return `${this.dbName}/documents/${path}`; }
 
   async get<T>(path: string, transaction?: string): Promise<StoredDoc<T> | null> {
-    const data = await this.request('GET', `${this.root}/${path}${transaction ? `?transaction=${encodeURIComponent(transaction)}` : ''}`);
     this.counters.reads += 1;
+    if (transaction) {
+      // Lesen innerhalb einer Transaktion über batchGet (dokumentierter Weg; sperrt das Dokument bis zum Commit).
+      const rows = await this.request('POST', `${this.root}:batchGet`, { documents: [this.name(path)], transaction });
+      const found = (rows as Array<{ found?: { fields?: Record<string, unknown>; updateTime: string } }>).find((row) => row.found)?.found;
+      return found ? { id: path.split('/').at(-1)!, path, data: decodeFields(found.fields ?? {}) as T, updateTime: found.updateTime } : null;
+    }
+    const data = await this.request('GET', `${this.root}/${path}`);
     if (!data) return null;
     return { id: path.split('/').at(-1)!, path, data: decodeFields(data.fields ?? {}) as T, updateTime: data.updateTime };
   }
