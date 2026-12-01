@@ -1,3 +1,4 @@
+import { IntegrationLogo } from '../ui/integrationLogo';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { CATALOG_BY_ID, CATEGORY_LABEL, INTEGRATION_CATALOG, SUPPORT_LABEL, VERIFICATION_LABEL } from '../../core/integrations/catalog';
 import { DECISION_LABEL, evaluateIntegrationCost, importMcpConfig, LEVEL_LABEL, requiredSecrets } from '../../core/integrations/policy';
@@ -30,7 +31,7 @@ function IntegrationCard({ manifest, installed, onOpen }: { manifest: Integratio
   const cost = costLabel(manifest);
   return (
     <button type="button" class="int-card" onClick={onOpen}>
-      <div class="int-card-top"><span class="int-icon" aria-hidden="true">{manifest.name.slice(0, 1)}</span><div class="int-card-title"><strong class="clamp1">{manifest.name}</strong><small class="muted clamp1">{manifest.publisher}</small></div>{installed ? <Pill tone={STATUS_TONE[installed.status]} dot>{STATUS_LABEL[installed.status]}</Pill> : null}</div>
+      <div class="int-card-top"><IntegrationLogo manifest={manifest} /><div class="int-card-title"><strong class="clamp1">{manifest.name}</strong><small class="muted clamp1">{manifest.publisher}</small></div>{installed ? <Pill tone={STATUS_TONE[installed.status]} dot>{STATUS_LABEL[installed.status]}</Pill> : null}</div>
       <p class="clamp2 small">{manifest.description}</p>
       <div class="tag-row"><VerificationPill manifest={manifest} /><Pill>{KIND_LABEL[manifest.kind]}</Pill><Pill tone={cost.tone}>{cost.text}</Pill>{manifest.support !== 'ready' ? <Pill tone="amber">{SUPPORT_LABEL[manifest.support]}</Pill> : null}</div>
       {installed ? (() => { const steps = setupSteps(installed, evaluateIntegrationCost(effectiveSettings.value.costPolicy, manifest, installed.freeConfirmed).allowed, null, Boolean(effectiveSettings.value.github?.installedAt)); const done = steps.filter((step) => step.state === 'ok' || step.state === 'skip').length; return <div class="int-progress"><i><b style={{ width: `${(done / steps.length) * 100}%` }} /></i>{done}/{steps.length} eingerichtet</div>; })() : null}
@@ -176,6 +177,7 @@ function Detail({ manifest, onClose }: { manifest: IntegrationManifest; onClose:
   return (
     <Sheet open title={shown.name} onClose={onClose} wide>
       <div class="int-detail">
+        <div class="int-detail-head"><IntegrationLogo manifest={shown} size={30} /><div><strong>{shown.name}</strong><small class="muted">{shown.publisher}</small></div></div>
         <div class="tag-row"><VerificationPill manifest={shown} /><Pill>{KIND_LABEL[shown.kind]}</Pill><Pill tone={cost.tone}>{cost.text}</Pill><Pill tone={shown.support === 'ready' ? 'green' : 'amber'}>{SUPPORT_LABEL[shown.support]}</Pill></div>
         <p>{shown.description}</p>
         {shown.supportNote ? <div class="run-note"><Icon name="info" size={14} /> {shown.supportNote}</div> : null}
@@ -220,6 +222,7 @@ function RegistrySearch() {
       {results && !results.length ? <p class="muted">Keine Treffer.</p> : null}
       <div class="registry-list">{(results ?? []).map((entry) => (
         <article class="registry-row" key={`${entry.name}@${entry.version}`}>
+          <IntegrationLogo manifest={{ id: entry.name, name: entry.title, publisher: entry.name.split('/')[0] ?? '', registryName: entry.name, docsUrl: entry.websiteUrl, category: 'automation', verification: 'custom' } as unknown as IntegrationManifest} />
           <div class="grow"><strong>{entry.title}</strong> <small class="muted">{entry.name} · {entry.version}</small><p class="small clamp2">{entry.description}</p>
             <div class="tag-row">{entry.remotes.map((remote, index) => <Pill key={`${remote.url}-${index}`}>Remote {remote.type}</Pill>)}{entry.packages.map((pkg, index) => <Pill key={`${pkg.identifier}-${index}`}>{pkg.registryType} {pkg.identifier}</Pill>)}<Pill>Community – ungeprüft</Pill></div></div>
           <Button size="sm" icon="plus" disabled={!cloud.value} onClick={async () => { try { const item = await addFromRegistry(entry); toast(`${entry.title} hinzugefügt (ungeprüft).`, 'success'); navigate('integrations', item.id); } catch (err) { toast(errorMessage(err), 'error'); } }}>Hinzufügen</Button>

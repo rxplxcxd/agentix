@@ -43,3 +43,14 @@ arbeiten lässt – ohne PC, ohne Kosten? Status: `[x]` umgesetzt und getestet �
 | **Startanimation** | Logo-Strahlen schießen aus der Mitte, Schriftzug steigt auf – nur solange die App ohnehin lädt | [x] |
 | **Aufgeräumte Seitenleiste** | Aufträge, Projekte, Dateien oben; Modelle, Integrationen, Tools, Automatisierungen, Agenten, Ressourcen in der „Werkstatt“ | [x] |
 | **Bewegung** | Seiten-/Chatwechsel, Schalter mit Federung, Tabs, Chips, Karten, Toasts, Freigaben – „Reduzierte Bewegung“ wird respektiert | [x] |
+
+## 5. Paket 2.3 – Für alle bereit
+| Funktion | Warum | Status |
+|---|---|---|
+| **Gedächtnis über Chats** | Erinnerungen und Chat-Zusammenfassungen, relevant ausgewählt, transparent und löschbar | [x] |
+| **Passphrasen-Safe** | Tresor-Passphrase nie mehr verlieren – mit zweitem Passwort gesichert | [x] |
+| **Integrations-Logos** | Einfarbig, transparent, im App-Design | [x] |
+| **Live-Deck (Desktop)** | Terminal, Aufgaben, Vorschau und Kennzahlen gleichzeitig | [x] |
+| **Onboarding** | Intro und geführte Einrichtung für neue Nutzer | [x] |
+| **Worker-Umgebungen** | Dauerbetrieb auf PC, Server, Docker, Hugging Face | [x] |
+| **Native Apps** | Android-APK, Desktop-Installer, itch.io-Paket per Workflow | [x] (Store-Veröffentlichung: Kontoentscheidung des Nutzers) |

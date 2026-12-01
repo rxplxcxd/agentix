@@ -118,3 +118,16 @@ Chat → Symbol „Arbeitsmodus“ → **Agentenmodus** einschalten → Auftrag 
 | Auftrag „Wartet“ mit „keine geeignete kostenlose Ressource“ | Alle kostenlosen Kontingente erschöpft. Der Auftrag ist gesichert und setzt nach dem Reset fort (Zeitplan-Wächter oder App öffnen). |
 | „Der Worker meldet sich nicht mehr“ | Worker beendet (Sitzungsende, Absturz). „Neuen Worker starten“ setzt am letzten Checkpoint fort. |
 | Worker-Lauf in GitHub schlägt sofort fehl | Actions im Repository aktivieren (Schritt 6.3); Secrets mit „Neu installieren“ erneuern. |
+
+## 9. Worker-Umgebungen (optional, für längere Läufe)
+Standard sind GitHub-Actions-Worker. Zusätzlich kann ein eigener Worker im **Dauerbetrieb** laufen und Aufträge selbst abholen:
+1. In Agentix: Einstellungen → Worker-Umgebungen → „Konfiguration herunterladen“ (enthält Anmelde-Token, GitHub-Token und Provider-Schlüssel – wie ein Passwort behandeln).
+2. Eine Umgebung wählen:
+   - **PC/Mac**: Repository als ZIP laden, Datei daneben legen; Windows `start-local-worker.bat`, macOS/Linux `./start-worker.sh`.
+   - **Docker/Server**: `docker build -t agentix-worker -f worker/Dockerfile .` und `docker run -d --restart unless-stopped --env-file agentix-local.env agentix-worker`.
+   - **Hugging Face Space** (Docker, privat): Dockerfile und Runner hochladen, Zeilen der Datei als Secrets eintragen, zusätzlich `PORT=7860`.
+3. Unter „Wer übernimmt neue Aufträge?“ „Nur eigener Worker“ oder „beide“ wählen.
+Der Dauerbetrieb prüft alle 90 s (`AGENTIX_POLL_MS`) mit drei schlanken Abfragen auf Arbeit.
+
+## 10. Native Apps und Veröffentlichung
+Siehe [DISTRIBUTION.md](DISTRIBUTION.md).

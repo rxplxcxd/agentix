@@ -28,6 +28,7 @@ export function CommandPalette({ open, onClose, onVault }: { open: boolean; onCl
   const items = useMemo<Item[]>(() => {
     const list: Item[] = [];
     list.push({ id: 'new-agent', group: 'Aktionen', icon: 'agent', title: 'Neuer Agentenauftrag', hint: 'Cloud-Worker', keywords: 'agent auftrag task autonom', run: go(() => { navigate('chat'); composerPreset.value = { text: '', agent: true, modes: ['autonomous'] }; }) });
+    list.push({ id: 'welcome', group: 'Aktionen', icon: 'sparkle', title: 'Einführung ansehen', keywords: 'tutorial intro onboarding hilfe', run: go(() => navigate('welcome')) });
     list.push({ id: 'personal', group: 'Aktionen', icon: 'user', title: 'Eigene Anweisungen bearbeiten', keywords: 'personalisierung name anrede stil persönlichkeit prompt', run: go(() => navigate('settings')) });
     list.push({ id: 'new-chat', group: 'Aktionen', icon: 'chat', title: 'Neuer Chat', keywords: 'chat frage gespräch', run: go(() => { navigate('chat'); composerPreset.value = { text: '', agent: false, modes: [] }; }) });
     list.push({ id: 'vault', group: 'Aktionen', icon: secrets.value ? 'unlock' : 'lock', title: secrets.value ? 'Tresor sperren/verwalten' : 'Tresor entsperren', keywords: 'schlüssel passphrase vault', run: go(onVault) });

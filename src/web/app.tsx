@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { navigate, relTime, route, useMedia } from './hooks';
 import { authErrorMessage, completeGoogleRedirect, firebaseConfigured, googleRedirectUri, resetPassword, signInEmail, signInGoogle, signInGoogleRedirect, signOutUser } from './services/firebase';
 import { resumeStalledRuns } from './services/runs';
-import { chats, cloud, dataError, db, integrations, online, runs, secrets, toast, toasts, user, vaultBlob } from './state';
+import { chatLimit, loadMoreChats, chats, cloud, dataError, db, integrations, online, runs, secrets, toast, toasts, user, vaultBlob } from './state';
 import { Icon } from './ui/icons';
 import { BootScreen } from './ui/boot';
 import { Button, Field, Sheet } from './ui/primitives';
@@ -23,6 +23,7 @@ const HubView = lazy(() => import('./views/hub').then((module) => module.HubView
 const ResourcesView = lazy(() => import('./views/resources').then((module) => module.ResourcesView));
 const SetupView = lazy(() => import('./views/setup').then((module) => module.SetupView));
 const CommandPalette = lazy(() => import('./views/palette').then((module) => module.CommandPalette));
+const WelcomeView = lazy(() => import('./views/welcome').then((module) => module.WelcomeView));
 const IntegrationsView = lazy(() => import('./views/integrations').then((module) => module.IntegrationsView));
 
 // Hauptnavigation bewusst kurz: was man täglich braucht oben, Ausstattung und System in der „Werkstatt“.
@@ -55,6 +56,7 @@ export function AuthSheet({ open, onClose }: { open: boolean; onClose: () => voi
       <p class="muted">Mit Anmeldung werden Chats, Aufträge und Checkpoints dauerhaft in deinem Firebase-Projekt gespeichert – getrennt pro Konto. Cloud-Worker arbeiten weiter, wenn die App geschlossen ist.</p>
       <Button variant="primary" icon="user" loading={busy} onClick={() => void run(standalone ? signInGoogleRedirect : signInGoogle)} class="block">Mit Google anmelden</Button>
       {standalone || googleSetupHint.value ? <details class="run-note" open={googleSetupHint.value}><summary>Google zeigt „redirect_uri_mismatch“?</summary><span>Einmalig nötig: In der <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud Console → Anmeldedaten</a> (Projekt deiner Firebase-App) den OAuth-Client „Web client (auto created by Google Service)“ öffnen und unter „Autorisierte Weiterleitungs-URIs“ <code>{googleRedirectUri()}</code> hinzufügen, speichern, 1–5 Minuten warten.</span></details> : null}
+      {typeof navigator !== 'undefined' && /AgentixApp/.test(navigator.userAgent) ? <p class="run-note"><Icon name="info" size={15} /> In der installierten App blockiert Google die Anmeldung teilweise. Falls das passiert: mit E-Mail anmelden oder einmal im Browser „Passwort vergessen“ nutzen, um für dein Google-Konto ein Passwort zu setzen.</p> : null}
       <div class="divider"><span>oder mit E-Mail</span></div>
       <form class="stack" onSubmit={(event) => { event.preventDefault(); void run(() => signInEmail(email.trim(), password, mode === 'create')); }}>
         <Field label="E-Mail"><input type="email" autoComplete="email" inputMode="email" value={email} onInput={(event) => setEmail((event.target as HTMLInputElement).value)} required /></Field>
@@ -76,7 +78,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate: () => void; onSearch: (
   const [workshop, setWorkshop] = useState(() => readFlag(WORKSHOP_KEY) || inWorkshop);
   useEffect(() => { if (inWorkshop) setWorkshop(true); }, [inWorkshop]);
   const [query, setQuery] = useState('');
-  const list = chats.value.filter((chat) => !chat.archived && chat.title.toLowerCase().includes(query.toLowerCase())).slice(0, 60);
+  const list = chats.value.filter((chat) => !chat.archived && String(chat.title ?? '').toLowerCase().includes(query.toLowerCase()));
   const go = (page: string, id?: string) => { navigate(page, id); onNavigate(); };
   const item = (entry: { page: string; label: string; icon: string }) => (
     <button type="button" key={entry.page} class={`nav-item ${current.page === entry.page ? 'active' : ''}`} onClick={() => go(entry.page)} aria-current={current.page === entry.page ? 'page' : undefined}>
@@ -106,6 +108,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate: () => void; onSearch: (
             const live = runs.value.some((run) => run.chatId === chat.id && run.status === 'running');
             return <button type="button" key={chat.id} class={`chat-item ${current.page === 'chat' && current.id === chat.id ? 'active' : ''}`} onClick={() => go('chat', chat.id)}>{live ? <span class="run-orb running" aria-label="Agent arbeitet" /> : null}<span class="clamp1">{chat.title}</span><time>{relTime(chat.lastMessageAt)}</time></button>;
           }) : <p class="muted small pad">Noch keine Chats.</p>}
+          {chats.value.length >= chatLimit.value && !query ? <button type="button" class="link small pad" onClick={loadMoreChats}>Ältere Chats laden</button> : null}
         </div>
       </div>
       <div class="sidebar-foot">
@@ -115,7 +118,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate: () => void; onSearch: (
   );
 }
 
-const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufträge', hub: 'Modelle', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung' };
+const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Aufträge', hub: 'Modelle', tools: 'Tools', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung', welcome: 'Willkommen' };
 
 export function App() {
   const [drawer, setDrawer] = useState(false);
@@ -130,6 +133,8 @@ export function App() {
   useEffect(() => { if (cloud.value && secrets.value && new URLSearchParams(location.search).has('code')) void import('./services/integrations').then((module) => module.completeOAuthRedirect()); }, [cloud.value, secrets.value, integrations.value.length > 0]);
   const desktop = useMedia('(min-width: 900px)');
   const current = route.value;
+  // Erster Start auf diesem Gerät ohne Konto und ohne Chats: Einführung zeigen.
+  useEffect(() => { if (user.value === null && !chats.value.length && (current.page === 'chat' && !current.id)) void import('./views/welcome').then((module) => { if (module.needsOnboarding()) navigate('welcome'); }); }, [user.value === null]);
   const chat = current.page === 'chat' && current.id ? chats.value.find((item) => item.id === current.id) : null;
   useEffect(() => { if (cloud.value && secrets.value && runs.value.length) void resumeStalledRuns(); }, [cloud.value, secrets.value, runs.value.length]);
   useEffect(() => { document.title = chat ? `${chat.title} · Agentix` : `${TITLES[current.page] ?? 'Agentix'} · Agentix`; }, [current.page, chat?.title]);
@@ -147,6 +152,7 @@ export function App() {
       case 'automations': return <AutomationsView />;
       case 'settings': return <SettingsView onLogin={() => setAuth(true)} />;
       case 'setup': return <SetupView onLogin={() => setAuth(true)} />;
+      case 'welcome': return <WelcomeView onLogin={() => setAuth(true)} />;
       default: return <ChatView chatId={current.id} />;
     }
   })();

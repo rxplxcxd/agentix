@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.rxplxcxd.agentix",
+  "appName": "Agentix",
+  "webDir": "www",
+  "server": { "url": "https://rxplxcxd.github.io/agentix/", "cleartext": false },
+  "android": { "appendUserAgent": "AgentixApp" },
+  "ios": { "appendUserAgent": "AgentixApp", "contentInset": "never" }
+}

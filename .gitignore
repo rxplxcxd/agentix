@@ -10,3 +10,15 @@ dist/
 dist-e2e/
 public/firestore.rules.txt
 test-results/
+# Native Builds (werden im Workflow erzeugt)
+native/mobile/node_modules/
+native/mobile/package*.json
+native/mobile/www/
+native/mobile/assets/
+native/mobile/android/
+native/mobile/ios/
+native/desktop/src-tauri/target/
+native/desktop/src-tauri/icons/
+native/desktop/src-tauri/gen/
+dist-web/
+agentix-web.zip

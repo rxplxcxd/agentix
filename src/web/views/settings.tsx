@@ -1,21 +1,102 @@
+import { EMPTY_MEMORY, MEMORY_KIND_LABEL } from '../../core/memory';
+import { addMemory, editMemory, forgetAll, forgetMemory, setMemoryEnabled, togglePin } from '../services/memory';
 import { EMPTY_PERSONALIZATION, PERSONALIZATION_MAX, type Personalization } from '../../core/personalization';
 import { useEffect, useState } from 'preact/hooks';
 import { DEFAULT_RESOURCE_PROTECTION } from '../../core/types';
 import { navigate } from '../hooks';
 import { currentRefreshToken, firebaseConfig, signOutUser } from '../services/firebase';
 import { maskSecret } from '../services/vault';
-import { cloud, db, effectiveSettings, lockVault, saveSettings, secrets, setSecret, toast, unlockVault, user, vaultBlob } from '../state';
+import { chats, createPassphraseSafe, memory, openPassphraseSafe, recoveryBlob, removePassphraseSafe, resetVault, vaultPassphraseKnown, cloud, db, effectiveSettings, lockVault, saveSettings, secrets, setSecret, toast, unlockVault, user, vaultBlob } from '../state';
 import { Icon } from '../ui/icons';
-import { Button, Card, Field, PageHeader, Pill, Toggle, useConfirm } from '../ui/primitives';
+import { copyText } from '../ui/markdown';
+import { Button, Card, Field, IconButton, PageHeader, Pill, Toggle, useConfirm } from '../ui/primitives';
+
+/** Passphrasen-Safe anlegen (nur bei entsperrtem Tresor) oder ändern. */
+function SafeSetup() {
+  const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(!recoveryBlob.value);
+  const { ask, dialog } = useConfirm();
+  if (!open) return (
+    <div class="safe-state">
+      <span class="safe-badge"><Icon name="shield" size={16} /></span>
+      <div><strong>Passphrasen-Safe aktiv</strong><small class="muted">Passphrase vergessen? Beim Entsperren „Passphrase vergessen?“ wählen und das Safe-Passwort eingeben.</small></div>
+      <div class="safe-actions"><Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Neu sichern</Button><Button size="sm" variant="ghost" icon="trash" onClick={async () => { if (await ask('Safe entfernen?', 'Dann gibt es keine Wiederherstellung mehr, falls du die Passphrase vergisst.', 'Entfernen', true)) await removePassphraseSafe(); }}>Entfernen</Button></div>
+      {dialog}
+    </div>
+  );
+  return (
+    <form class="safe-setup" onSubmit={async (event) => {
+      event.preventDefault(); setError(null);
+      if (password !== confirm) { setError('Die Passwörter stimmen nicht überein.'); return; }
+      setBusy(true);
+      try { await createPassphraseSafe(password); setPassword(''); setConfirm(''); setOpen(false); toast('Passphrase sicher im Safe abgelegt.', 'success'); }
+      catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+      finally { setBusy(false); }
+    }}>
+      <div class="safe-head"><span class="safe-badge"><Icon name="shield" size={16} /></span><div><strong>Passphrasen-Safe</strong><small class="muted">Sichert deine Tresor-Passphrase mit einem zweiten Passwort, damit du sie nie verlierst. Wähle ein anderes Passwort, das du dir sicher merkst.</small></div></div>
+      <input type="text" autoComplete="username" value="Agentix Safe" readOnly hidden aria-hidden="true" />
+      <Field label="Safe-Passwort (mind. 10 Zeichen)"><input type="password" autoComplete="new-password" minLength={10} required value={password} onInput={(event) => setPassword((event.target as HTMLInputElement).value)} /></Field>
+      <Field label="Safe-Passwort wiederholen"><input type="password" autoComplete="new-password" minLength={10} required value={confirm} onInput={(event) => setConfirm((event.target as HTMLInputElement).value)} /></Field>
+      {error ? <p class="run-note error">{error}</p> : null}
+      <div class="sheet-actions">{recoveryBlob.value ? <Button variant="ghost" onClick={() => setOpen(false)}>Abbrechen</Button> : null}<Button type="submit" variant="primary" icon="shield" loading={busy}>Im Safe sichern</Button></div>
+    </form>
+  );
+}
+
+/** Passphrase mit dem Safe-Passwort wiederherstellen, anzeigen, kopieren und direkt entsperren. */
+function SafeRecover({ onUnlocked }: { onUnlocked: () => void }) {
+  const [password, setPassword] = useState('');
+  const [phrase, setPhrase] = useState<string | null>(null);
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
+  if (phrase) return (
+    <div class="safe-reveal">
+      <p class="muted small">Deine Tresor-Passphrase:</p>
+      <div class="safe-phrase"><code>{shown ? phrase : '•'.repeat(Math.min(24, phrase.length))}</code>
+        <IconButton icon={shown ? 'lock' : 'unlock'} label={shown ? 'Verbergen' : 'Anzeigen'} onClick={() => setShown(!shown)} />
+        <IconButton icon="copy" label="Kopieren" onClick={() => void copyText(phrase).then(() => toast('Passphrase kopiert – Zwischenablage nach dem Einfügen leeren.', 'success'))} />
+      </div>
+      <Button variant="primary" icon="unlock" loading={busy} onClick={async () => { setBusy(true); try { await unlockVault(phrase); toast('Tresor entsperrt.', 'success'); onUnlocked(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } }}>Damit entsperren</Button>
+      {error ? <p class="run-note error">{error}</p> : null}
+    </div>
+  );
+  return (
+    <form class="stack" onSubmit={async (event) => { event.preventDefault(); setError(null); setBusy(true); try { setPhrase(await openPassphraseSafe(password)); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } }}>
+      <input type="text" autoComplete="username" value="Agentix Safe" readOnly hidden aria-hidden="true" />
+      <Field label="Safe-Passwort"><input type="password" autoComplete="current-password" required value={password} onInput={(event) => setPassword((event.target as HTMLInputElement).value)} /></Field>
+      {error ? <p class="run-note error">{error}</p> : null}
+      <Button type="submit" icon="shield" loading={busy}>Safe öffnen</Button>
+    </form>
+  );
+}
 
 export function VaultUnlock({ onDone }: { onDone?: () => void }) {
   const [passphrase, setPassphrase] = useState(''); const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
+  const [recover, setRecover] = useState(false);
+  const { ask: askReset, dialog: resetDialog } = useConfirm();
   const exists = Boolean(vaultBlob.value);
   if (secrets.value) return (
     <div class="stack">
-      <p class="run-note"><Icon name="unlock" size={15} /> Der Tresor ist entsperrt. Schlüssel bleiben nur im Arbeitsspeicher dieses Tabs, bis du ihn sperrst oder die Seite schließt.</p>
+      <p class="run-note"><Icon name="unlock" size={15} /> Tresor entsperrt – Schlüssel bleiben nur in diesem Tab, bis du sperrst.</p>
+      {vaultPassphraseKnown() ? <SafeSetup /> : null}
       <Button icon="lock" onClick={() => { lockVault(); onDone?.(); }}>Jetzt sperren</Button>
+    </div>
+  );
+  if (recover && !recoveryBlob.value) return (
+    <div class="stack">
+      <p class="run-note"><Icon name="info" size={15} /> Für diesen Tresor wurde kein Passphrasen-Safe angelegt, und die Passphrase selbst ist nirgends gespeichert – das schützt deine Schlüssel. Du kannst den Tresor zurücksetzen und die Schlüssel neu eintragen. Bereits an GitHub übertragene Worker-Secrets bleiben dort erhalten.</p>
+      <Button variant="danger" icon="trash" onClick={async () => { if (await askReset('Tresor zurücksetzen?', 'Alle im Tresor gespeicherten Schlüssel werden gelöscht. Danach legst du eine neue Passphrase an.', 'Zurücksetzen', true)) { await resetVault(); setRecover(false); } }}>Tresor zurücksetzen</Button>
+      <button type="button" class="link small" onClick={() => setRecover(false)}>Zurück zur Passphrase</button>
+      {resetDialog}
+    </div>
+  );
+  if (recover) return (
+    <div class="stack">
+      <p class="muted">Gib dein Safe-Passwort ein, um die Tresor-Passphrase wiederherzustellen.</p>
+      <SafeRecover onUnlocked={() => onDone?.()} />
+      <button type="button" class="link small" onClick={() => setRecover(false)}>Zurück zur Passphrase</button>
     </div>
   );
   return (
@@ -23,15 +104,17 @@ export function VaultUnlock({ onDone }: { onDone?: () => void }) {
       event.preventDefault(); setError(null);
       if (!exists && passphrase !== confirm) { setError('Die Passphrasen stimmen nicht überein.'); return; }
       setBusy(true);
-      try { await unlockVault(passphrase); toast(exists ? 'Tresor entsperrt.' : 'Tresor angelegt.', 'success'); onDone?.(); }
+      try { await unlockVault(passphrase); toast(exists ? 'Tresor entsperrt.' : 'Tresor angelegt – sichere die Passphrase jetzt im Safe.', 'success'); if (exists) onDone?.(); }
       catch (err) { setError(err instanceof Error ? err.message : String(err)); }
       finally { setBusy(false); }
     }}>
-      <p class="muted">{exists ? 'Gib deine Tresor-Passphrase ein. Sie verlässt dieses Gerät nie.' : 'Lege eine Passphrase für deinen Schlüsseltresor fest. API-Schlüssel und GitHub-Token werden damit im Browser verschlüsselt (AES-256-GCM); gespeichert wird nur der Chiffretext. Die Passphrase ist nicht wiederherstellbar.'}</p>
+      <p class="muted">{exists ? 'Gib deine Tresor-Passphrase ein. Sie verlässt dieses Gerät nie.' : 'Lege eine Passphrase für deinen Schlüsseltresor fest. Schlüssel werden damit im Browser verschlüsselt (AES-256-GCM). Danach kannst du sie im Passphrasen-Safe sichern.'}</p>
+      <input type="text" autoComplete="username" value="Agentix Tresor" readOnly hidden aria-hidden="true" />
       <Field label="Passphrase"><input type="password" autoComplete={exists ? 'current-password' : 'new-password'} value={passphrase} minLength={10} required onInput={(event) => setPassphrase((event.target as HTMLInputElement).value)} /></Field>
       {!exists ? <Field label="Passphrase wiederholen"><input type="password" autoComplete="new-password" value={confirm} minLength={10} required onInput={(event) => setConfirm((event.target as HTMLInputElement).value)} /></Field> : null}
       {error ? <p class="run-note error">{error}</p> : null}
       <Button type="submit" variant="primary" icon="unlock" loading={busy}>{exists ? 'Entsperren' : 'Tresor anlegen'}</Button>
+      {exists ? <button type="button" class="link small" onClick={() => setRecover(true)}>{recoveryBlob.value ? 'Passphrase vergessen? Mit Safe-Passwort wiederherstellen' : 'Passphrase vergessen?'}</button> : null}
     </form>
   );
 }
@@ -62,6 +145,53 @@ function PersonalizationCard() {
   );
 }
 
+/** Gedächtnis: was Agentix aus Gesprächen behalten hat – sichtbar, bearbeitbar, löschbar. */
+function MemoryCard() {
+  const store = memory.value ?? EMPTY_MEMORY;
+  const [query, setQuery] = useState('');
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const { ask, dialog } = useConfirm();
+  const list = [...store.items].filter((item) => !query || item.text.toLowerCase().includes(query.toLowerCase())).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+  const summaries = chats.value.filter((chat) => chat.summary).length;
+  return (
+    <Card title={<span>Gedächtnis <Pill tone={store.enabled ? 'green' : undefined}>{store.items.length} Erinnerungen</Pill></span>} class="memory-card">
+      <p class="muted small">Agentix merkt sich Wichtiges aus deinen Chats (Vorlieben, Projekte, Ziele) und nutzt passende Erinnerungen und Zusammenfassungen anderer Chats ({summaries}) – im Chat und in Agentenaufträgen. Geheimnisse wie Passwörter werden nie gespeichert.</p>
+      <Toggle checked={store.enabled} onChange={(value) => void setMemoryEnabled(value)} label="Gedächtnis verwenden" description="Aus: nichts wird gemerkt oder abgerufen." />
+      <form class="memory-add" onSubmit={(event) => { event.preventDefault(); if (draft.trim().length < 4) return; void addMemory(draft).then(() => { setDraft(''); toast('Gemerkt.', 'success'); }); }}>
+        <input value={draft} maxLength={400} placeholder="Etwas selbst hinzufügen, z. B. „Ich nutze am liebsten TypeScript.“" onInput={(event) => setDraft((event.target as HTMLInputElement).value)} aria-label="Erinnerung hinzufügen" />
+        <Button type="submit" icon="plus" disabled={draft.trim().length < 4}>Merken</Button>
+      </form>
+      {store.items.length > 6 ? <input type="search" value={query} placeholder="Erinnerungen durchsuchen" onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Erinnerungen durchsuchen" /> : null}
+      {list.length ? <ul class="memory-list">{list.map((item) => (
+        <li key={item.id} class={`memory-item ${item.pinned ? 'pinned' : ''}`}>
+          {editing === item.id ? (
+            <form class="memory-edit" onSubmit={(event) => { event.preventDefault(); void editMemory(item.id, editText).then(() => setEditing(null)); }}>
+              <input value={editText} maxLength={400} onInput={(event) => setEditText((event.target as HTMLInputElement).value)} aria-label="Erinnerung bearbeiten" />
+              <Button size="sm" type="submit" icon="check">Sichern</Button>
+            </form>
+          ) : <div class="memory-text"><span>{item.text}</span><small class="muted">{MEMORY_KIND_LABEL[item.kind]}{item.uses ? ` · ${item.uses}× genutzt` : ''}{item.source?.chatId ? ' · aus einem Chat' : ' · selbst hinzugefügt'}</small></div>}
+          <div class="memory-actions">
+            <IconButton icon={item.pinned ? 'unlock' : 'lock'} label={item.pinned ? 'Nicht mehr immer verwenden' : 'Immer verwenden (anheften)'} class={item.pinned ? 'active' : ''} onClick={() => void togglePin(item.id)} />
+            <IconButton icon="tool" label="Bearbeiten" onClick={() => { setEditing(item.id); setEditText(item.text); }} />
+            <IconButton icon="trash" label="Vergessen" onClick={() => void forgetMemory(item.id)} />
+          </div>
+        </li>
+      ))}</ul> : <p class="muted small">{store.items.length ? 'Keine Treffer.' : 'Noch nichts gemerkt. Erzähl im Chat etwas über dich oder schreib „Merk dir …“.'}</p>}
+      {store.items.length ? <div class="sheet-actions"><Button variant="ghost" icon="trash" onClick={async () => { if (await ask('Alles vergessen?', 'Alle Erinnerungen werden gelöscht. Chats bleiben erhalten.', 'Alles vergessen', true)) await forgetAll(); }}>Alles vergessen</Button></div> : null}
+      {dialog}
+    </Card>
+  );
+}
+
+const WORKER_ENVIRONMENTS: Array<{ id: string; icon: string; title: string; tagline: string; cost: string; steps: string[]; command?: string; note?: string }> = [
+  { id: 'github', icon: 'git', title: 'GitHub Actions', tagline: 'Standard, ohne eigenen Rechner', cost: 'kostenlos', steps: ['In der Einrichtung „Cloud-Worker installieren“ tippen – fertig.', 'Mehrere Aufträge laufen parallel in eigenen Workern.'], note: 'Öffentliche Repositories haben unbegrenzte Minuten; bei privaten gelten 2 000 Minuten im Monat.' },
+  { id: 'pc', icon: 'cube', title: 'Eigener PC oder Mac', tagline: 'Nutzt deine CPU/GPU, läuft solange er an ist', cost: 'kostenlos', steps: ['Konfiguration unten herunterladen.', 'Repository als ZIP von GitHub laden und entpacken, Datei daneben legen.', 'Windows: start-local-worker.bat doppelklicken. macOS/Linux: ./start-worker.sh im Terminal.'], note: 'Ideal für lokale Ollama-Modelle, Blender mit GPU oder Unreal-Builds.' },
+  { id: 'docker', icon: 'layers', title: 'Docker / eigener Server', tagline: 'Rund um die Uhr, z. B. auf einem kostenlosen VPS', cost: 'kostenlos', steps: ['Konfiguration herunterladen und auf den Server kopieren.', 'Im entpackten Repository das Image bauen und starten:'], command: 'docker build -t agentix-worker -f worker/Dockerfile .\ndocker run -d --restart unless-stopped --env-file agentix-local.env agentix-worker', note: 'Kostenlose Dauer-Server gibt es z. B. bei Oracle Cloud (Always Free) – dort wird zur Identitätsprüfung eine Karte verlangt, abgebucht wird nichts. Entscheide selbst, ob du das möchtest.' },
+  { id: 'hf', icon: 'cloud', title: 'Hugging Face Space', tagline: 'Kostenloser Docker-Space (2 vCPU, 16 GB RAM)', cost: 'kostenlos', steps: ['Auf huggingface.co einen neuen Space vom Typ „Docker“ anlegen (Sichtbarkeit: Private).', 'worker/Dockerfile und public/runner/agentix-runner.mjs hochladen.', 'Unter Settings → Variables and secrets jede Zeile der Konfiguration als Secret eintragen, dazu PORT=7860.'], note: 'Kostenlose Spaces schlafen nach längerer Inaktivität ein; nach dem Aufwecken arbeitet der Worker weiter.' },
+];
+
 export function SettingsView({ onLogin }: { onLogin: () => void }) {
   const settings = effectiveSettings.value;
   const protection = settings.resourceProtection;
@@ -74,6 +204,7 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
       <PageHeader title="Einstellungen" />
 
       <PersonalizationCard />
+      <MemoryCard />
 
       <Card title="Konto">
         {user.value ? (
@@ -135,12 +266,28 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
       </Card>
 
       {cloud.value ? (
-        <Card title="Optionaler lokaler Worker">
-          <p class="muted small">Nicht nötig für den Cloud-Betrieb. Nützlich für lokale Ollama-Modelle, eine eigene GPU oder Unreal-Builds auf deinem PC. Der lokale Worker nutzt denselben Runner, dieselbe Warteschlange und dieselben Checkpoints wie die Cloud-Worker und läuft nur, solange du ihn startest.</p>
-          <ol class="steps-list small"><li>Konfiguration herunterladen (enthält deinen Anmelde-Token – wie ein Passwort behandeln).</li><li>Repository als ZIP von GitHub laden und entpacken, Datei daneben oder in „Downloads“ ablegen.</li><li>Unter Windows <code>start-local-worker.bat</code> doppelklicken (Node.js 22+ erforderlich).</li></ol>
+        <Card title="Worker-Umgebungen">
+          <p class="muted small">Standard sind kostenlose GitHub-Actions-Worker (öffentliche Repos: unbegrenzte Minuten, private: 2 000 Min./Monat; je Sitzung bis 6 h, danach übernimmt automatisch ein Nachfolger). Für noch längere Läufe kannst du zusätzlich einen eigenen Worker im Dauerbetrieb starten – er holt Aufträge selbst ab.</p>
+          <label class="field"><span class="field-label">Wer übernimmt neue Aufträge?</span>
+            <select value={settings.workerTarget ?? 'github'} onChange={(event) => void saveSettings({ workerTarget: (event.target as HTMLSelectElement).value as 'github' | 'own' | 'both' })} aria-label="Worker-Ziel">
+              <option value="github">GitHub Actions (Standard)</option>
+              <option value="both">GitHub Actions und eigener Worker – wer zuerst kommt</option>
+              <option value="own">Nur eigener Worker im Dauerbetrieb</option>
+            </select>
+          </label>
+          <div class="env-grid">
+            {WORKER_ENVIRONMENTS.map((env) => (
+              <details key={env.id} class="env-card">
+                <summary><span class="env-icon"><Icon name={env.icon} size={17} /></span><span><strong>{env.title}</strong><small class="muted">{env.tagline}</small></span><Pill tone={env.cost === 'kostenlos' ? 'green' : 'amber'}>{env.cost}</Pill></summary>
+                <ol class="steps-list small">{env.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+                {env.command ? <pre class="env-cmd"><code>{env.command}</code></pre> : null}
+                {env.note ? <p class="muted small">{env.note}</p> : null}
+              </details>
+            ))}
+          </div>
           <Button icon="download" onClick={async () => {
-            if (!(await ask('Konfiguration herunterladen?', 'Die Datei enthält einen langlebigen Anmelde-Token für dein Konto. Gib sie nicht weiter und lösche sie, wenn du den lokalen Worker nicht mehr brauchst.', 'Herunterladen'))) return;
-            const lines = [`AGENTIX_FIREBASE_API_KEY=${firebaseConfig.apiKey ?? ''}`, `AGENTIX_FIREBASE_PROJECT_ID=${firebaseConfig.projectId ?? ''}`, `AGENTIX_REFRESH_TOKEN=${currentRefreshToken() ?? ''}`, 'AGENTIX_WORKER_KIND=local', ...Object.entries(secrets.value ?? {}).filter(([name]) => /_API_KEY$|^HF_TOKEN$|^SEARXNG_URL$/.test(name)).map(([name, value]) => `${name}=${value}`)];
+            if (!(await ask('Konfiguration herunterladen?', 'Die Datei enthält einen langlebigen Anmelde-Token für dein Konto, deinen GitHub-Token und Provider-Schlüssel. Gib sie nicht weiter und lösche sie, wenn du den lokalen Worker nicht mehr brauchst.', 'Herunterladen'))) return;
+            const lines = [`AGENTIX_FIREBASE_API_KEY=${firebaseConfig.apiKey ?? ''}`, `AGENTIX_FIREBASE_PROJECT_ID=${firebaseConfig.projectId ?? ''}`, `AGENTIX_REFRESH_TOKEN=${currentRefreshToken() ?? ''}`, 'AGENTIX_WORKER_KIND=self-hosted', 'AGENTIX_DAEMON=1', ...(settings.github ? [`GITHUB_REPOSITORY=${settings.github.owner}/${settings.github.repo}`, `AGENTIX_BASE_BRANCH=${settings.github.defaultBranch}`] : []), ...(secrets.value?.GITHUB_PAT ? [`GITHUB_TOKEN=${secrets.value.GITHUB_PAT}`] : []), ...Object.entries(secrets.value ?? {}).filter(([name]) => /_API_KEY$|^HF_TOKEN$|^SEARXNG_URL$/.test(name)).map(([name, value]) => `${name}=${value}`)];
             const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([`${lines.join('\n')}\n`], { type: 'text/plain' })); link.download = 'agentix-local.env'; link.click();
           }}>Konfiguration herunterladen</Button>
           {!secrets.value ? <p class="muted small">Tresor entsperren, damit Provider-Schlüssel mit in die Datei übernommen werden.</p> : null}

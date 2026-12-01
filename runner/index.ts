@@ -26,7 +26,7 @@ import type { GitHubContext } from './tools/context';
 import { WorkerHost } from './worker';
 import type { WorkerKind } from '../src/core/types';
 
-export const RUNNER_VERSION = '1.3.0';
+export const RUNNER_VERSION = '1.4.0';
 const SANDBOX_USER = 'agentix-tool';
 
 const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY'];
@@ -98,8 +98,8 @@ export async function main() {
     return runProcess('sudo', ['-n', '-u', sandboxUser, '--', 'env', '-i', ...envPairs, command, ...args], { ...options, env: {} });
   };
   const kind: WorkerKind = process.env.GITHUB_ACTIONS === 'true' ? 'github-actions' : (process.env.AGENTIX_WORKER_KIND as WorkerKind) || 'local';
-  const host = new WorkerHost({
-    repo, kind, label: kind === 'github-actions' ? `GitHub Actions · ${repoSlug} · Lauf ${process.env.GITHUB_RUN_ID ?? ''}` : `Lokaler Worker · ${os.hostname()}`,
+  const makeHost = () => new WorkerHost({
+    repo, kind, label: kind === 'github-actions' ? `GitHub Actions · ${repoSlug} · Lauf ${process.env.GITHUB_RUN_ID ?? ''}` : process.env.AGENTIX_WORKER_LABEL || `${kind === 'self-hosted' ? 'Eigener Server' : 'Lokaler Worker'} · ${os.hostname()}`,
     workspace, cacheDir, capabilities, github, secrets, targetRunId: process.env.AGENTIX_RUN_ID || null, chain: Number(process.env.AGENTIX_CHAIN ?? 0) || 0, jobStartedAt, runAs,
     workflowFile: process.env.AGENTIX_WORKFLOW_FILE ?? (kind === 'github-actions' ? 'agentix-worker.yml' : null), workflowRef: process.env.GITHUB_REF_NAME ?? null,
     runUrl: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${repoSlug}/actions/runs/${process.env.GITHUB_RUN_ID}` : null,
@@ -108,9 +108,12 @@ export async function main() {
     maxRunsPerSession: Number(process.env.AGENTIX_MAX_RUNS) || undefined,
     log,
   });
+  const host = makeHost();
   log(`Agentix Runner ${RUNNER_VERSION} · Speicher: ${repo.store.kind} · Arbeitsbereich: ${workspace} · Werkzeuge: ${Object.entries(capabilities).filter(([, value]) => value).map(([key]) => key).join(', ')}`);
   const task = process.env.AGENTIX_TASK ?? '';
   if (task.startsWith('integration-test:')) return runIntegrationTest(repo, task.slice('integration-test:'.length), { secrets, workspace, cacheDir });
+  // Dauerbetrieb (eigener Server, Docker, Hugging Face Space, PC): wartet auf Aufträge, statt sich zu beenden.
+  if (process.env.AGENTIX_DAEMON === '1' && kind !== 'github-actions') return daemon(makeHost, host, log);
   let result: Awaited<ReturnType<WorkerHost['loop']>>;
   try { result = await host.loop(); }
   catch (error) {
@@ -129,6 +132,42 @@ export async function main() {
   }
   log(`Beendet: ${result.outcomes.length} Auftrag/Aufträge bearbeitet${result.chained ? ', Nachfolger angefordert' : ''}.`);
   return result;
+}
+
+/**
+ * Dauerbetrieb: prüft alle AGENTIX_POLL_MS (Standard 90 s) mit drei schlanken Abfragen, ob Arbeit da ist, und
+ * startet dann eine Worker-Sitzung. Alle 15 Minuten läuft eine Sitzung auch ohne Auftrag, damit fällige
+ * Automatisierungen angelegt werden. Fehler beenden den Dienst nicht, sondern werden mit Pause protokolliert.
+ */
+async function daemon(makeHost: () => WorkerHost, first: WorkerHost, log: (line: string) => void): Promise<{ outcomes: Array<{ runId: string }>; chained: boolean }> {
+  const pollMs = Math.max(15_000, Number(process.env.AGENTIX_POLL_MS) || 90_000);
+  let host = first; let lastSession = 0; let stop = false;
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stop = true; log('Beende nach der laufenden Sitzung …'); });
+  log(`Dauerbetrieb aktiv · prüft alle ${Math.round(pollMs / 1000)} s auf neue Aufträge.`);
+  // Plattformen wie Hugging Face Spaces erwarten einen offenen Port – einfacher Statusendpunkt ohne Daten.
+  if (process.env.PORT) {
+    const { createServer } = await import('node:http');
+    createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Agentix Worker läuft.\n'); }).listen(Number(process.env.PORT), '0.0.0.0');
+    log(`Statusendpunkt auf Port ${process.env.PORT}.`);
+  }
+  while (!stop) {
+    try {
+      const due = Date.now() - lastSession > 15 * 60_000;
+      if (due || (await host.pickNextRun())) {
+        lastSession = Date.now();
+        const result = await host.loop();
+        if (result.outcomes.length) log(`Sitzung beendet: ${result.outcomes.length} Auftrag/Aufträge bearbeitet.`);
+        host = makeHost();
+        continue;
+      }
+    } catch (error) {
+      log(`Fehler im Dauerbetrieb: ${error instanceof Error ? error.message : String(error)} – neuer Versuch in 2 Minuten.`);
+      await new Promise((resolve) => setTimeout(resolve, 120_000));
+      host = makeHost();
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  return { outcomes: [], chained: false };
 }
 
 /** Sonderaufgabe aus der App: Integration im Worker verbinden, Werkzeuge erkennen, Ergebnis speichern. */

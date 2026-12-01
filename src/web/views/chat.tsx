@@ -8,14 +8,14 @@ import { formatDuration, formatNumber, makeId } from '../../core/util';
 import { navigate, relTime, useMedia, useNow, useQuery } from '../hooks';
 import { chooseChatModel, sendDirectMessage, type StreamState } from '../services/chat';
 import { startAgentRun } from '../services/runs';
-import { chats, cloud, composerPreset, db, effectiveSettings, models, projects, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
+import { chats, cloud, composerPreset, db, memory, effectiveSettings, models, projects, resources, runs, saveSettings, secrets, toast, usage, workers } from '../state';
 import { Icon } from '../ui/icons';
 import { TypedMarkdown } from '../ui/typewriter';
 import { Thinker, useElapsed } from '../ui/thinker';
 import { useDictation } from '../services/speech';
 import { copyText } from '../ui/markdown';
 import { Button, IconButton, Meter, Pill, QualityBadge, Sheet, Toggle } from '../ui/primitives';
-import { RunCard, WorkspacePanel, type WorkspaceTab } from './run';
+import { LiveDeck, RunCard, WorkspacePanel, type WorkspaceTab } from './run';
 
 function TemplateRow({ onUse }: { onUse: (template: WorkflowTemplate) => void }) {
   const templates = effectiveSettings.value.templates ?? [];
@@ -70,14 +70,14 @@ function useStickToBottom(dep: unknown, enabled: boolean) {
   return { ref, away: enabled && away, jump: () => { const el = ref.current; if (el) { stick.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); } } };
 }
 
-function MessageView({ message, run, onWorkspace, onFile, fresh }: { message: ChatMessage; run: Run | null; onWorkspace: (run: Run) => void; onFile: (run: Run, path: string) => void; fresh: boolean }) {
+function MessageView({ message, run, onWorkspace, onFile, fresh, runsLoaded }: { message: ChatMessage; run: Run | null; onWorkspace: (run: Run) => void; onFile: (run: Run, path: string) => void; fresh: boolean; runsLoaded: boolean }) {
   const [copied, setCopied] = useState(false);
   if (message.role === 'user') {
     return (
       <div class="msg msg-user">
         <div class="bubble">{message.text}</div>
         <button type="button" class="msg-copy" aria-label="Nachricht kopieren" onClick={() => void copyText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Kopiert' : 'Kopieren'}</button>
-        {run ? <RunCard run={run} onOpenWorkspace={() => onWorkspace(run)} onOpenFile={(path) => onFile(run, path)} /> : message.runId ? <div class="run-note"><Icon name="info" size={14} /> Auftrag wird geladen…</div> : null}
+        {run ? <RunCard run={run} onOpenWorkspace={() => onWorkspace(run)} onOpenFile={(path) => onFile(run, path)} /> : message.runId ? <div class="run-note"><Icon name="info" size={14} /> {runsLoaded ? 'Dieser Auftrag wurde gelöscht oder ist nicht mehr verfügbar.' : 'Auftrag wird geladen…'}</div> : null}
       </div>
     );
   }
@@ -91,6 +91,7 @@ function MessageView({ message, run, onWorkspace, onFile, fresh }: { message: Ch
           {message.model ? <span>{message.model}</span> : null}
           {message.usage ? <span>{formatNumber(message.usage.inputTokens)} → {formatNumber(message.usage.outputTokens)} Tokens</span> : null}
           {message.runId ? <span>Agentenergebnis</span> : null}
+          {message.memoryIds?.length ? <button type="button" class="memory-chip" title={(memory.value?.items ?? []).filter((item) => message.memoryIds!.includes(item.id)).map((item) => `• ${item.text}`).join('\n') || 'Erinnerungen wurden inzwischen gelöscht'} onClick={() => navigate('settings')}><Icon name="brain" size={12} />{message.memoryIds.length} {message.memoryIds.length === 1 ? 'Erinnerung' : 'Erinnerungen'}</button> : null}
           {message.text ? <button type="button" class="msg-copy" aria-label="Antwort kopieren" onClick={() => void copyText(message.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Kopiert' : 'Kopieren'}</button> : null}
         </div>
       </div>
@@ -182,8 +183,35 @@ function ModesSheet({ open, onClose, modes, setModes, agent, setAgent, policy, s
 
 export function ChatView({ chatId }: { chatId: string | null }) {
   const chat = chats.value.find((item) => item.id === chatId) ?? null;
-  const messages = useQuery<ChatMessage>(chatId ? `chats/${chatId}/messages` : null, { orderBy: ['createdAt', 'asc'], limit: 400 });
-  const chatRuns = useMemo(() => runs.value.filter((run) => run.chatId === chatId), [runs.value, chatId]);
+  // Neueste Nachrichten zuerst laden (lange Chats), ältere auf Wunsch nachladen.
+  const [msgLimit, setMsgLimit] = useState(200);
+  useEffect(() => setMsgLimit(200), [chatId]);
+  const latest = useQuery<ChatMessage>(chatId ? `chats/${chatId}/messages` : null, { orderBy: ['createdAt', 'desc'], limit: msgLimit });
+  const [repaired, setRepaired] = useState<ChatMessage[] | null>(null);
+  useEffect(() => { setRepaired(null); }, [chatId]);
+  // Nachrichten ohne createdAt fehlen in sortierten Abfragen: einmal ungefiltert prüfen und Feld nachtragen.
+  useEffect(() => {
+    if (!chatId || !db.value || latest === undefined || latest.length) return;
+    let alive = true;
+    void db.value.query<ChatMessage>(`chats/${chatId}/messages`, { limit: 500 }).then(async (rows) => {
+      if (!alive || !rows.length) return;
+      const fallback = chat?.createdAt ?? new Date(0).toISOString();
+      const fixed = rows.map((row, index) => ({ ...row, createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date(Date.parse(fallback) + index).toISOString() }));
+      setRepaired(fixed);
+      await db.value?.batch(fixed.filter((_row, index) => typeof rows[index].createdAt !== 'string').map((row) => ({ type: 'update' as const, path: `chats/${chatId}/messages/${row.id}`, data: { createdAt: row.createdAt } }))).catch(() => undefined);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [chatId, latest?.length]);
+  const messages = useMemo(() => (latest === undefined ? undefined : latest.length ? [...latest].reverse() : repaired ? [...repaired].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : latest), [latest, repaired]);
+  const hasOlder = (latest?.length ?? 0) >= msgLimit;
+  // Aufträge dieses Chats direkt abfragen – die globale Liste enthält nur die zuletzt geänderten.
+  const ownRuns = useQuery<Run>(chatId && cloud.value ? 'runs' : null, { where: [['chatId', '==', chatId]] });
+  const chatRuns = useMemo(() => {
+    const map = new Map<string, Run>();
+    for (const run of ownRuns ?? []) map.set(run.id, run);
+    for (const run of runs.value) if (run.chatId === chatId) map.set(run.id, run);
+    return [...map.values()];
+  }, [runs.value, ownRuns, chatId]);
   const [text, setText] = useState('');
   const [agent, setAgent] = useState(false);
   const [modes, setModes] = useState<ModeId[]>([]);
@@ -195,7 +223,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const [preferred, setPreferred] = useState<string | null>(effectiveSettings.value.defaultChatModel);
   const [chatModel, setChatModel] = useState<string | null>(null);
   const [workspaceRun, setWorkspaceRun] = useState<string | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('activity');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1100px)').matches ? 'live' : 'activity'));
   const [mobileWorkspace, setMobileWorkspace] = useState(false);
   const abort = useRef<AbortController | null>(null);
   // Nur Antworten, die während dieser Ansicht eintreffen, werden getippt – ältere erscheinen sofort.
@@ -204,6 +232,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const textRef = useRef(text); textRef.current = text;
   const dictation = useDictation({ getText: () => textRef.current, setText, onError: (message) => toast(message, 'error') });
   const desktop = useMedia('(min-width: 1100px)');
+  const wide = useMedia('(min-width: 1640px)');
   const touch = useMedia('(pointer: coarse)');
 
 
@@ -226,7 +255,8 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   useEffect(() => { void chooseChatModel(preferred).then((route) => setChatModel(route.chosen?.id ?? null)); }, [preferred, models.value, secrets.value]);
   useLayoutEffect(() => { const el = input.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 220)}px`; } }, [text]);
   const activeRun = chatRuns.find((run) => run.id === workspaceRun) ?? [...chatRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
-  const visibleMessages = (messages ?? []).filter((message) => !(message.runId && message.role === 'assistant' && chatRuns.find((run) => run.id === message.runId)?.status !== 'completed'));
+  // Agentenergebnis erst nach Abschluss zeigen – aber nur ausblenden, wenn der Auftrag bekannt und noch offen ist.
+  const visibleMessages = (messages ?? []).filter((message) => { if (!(message.runId && message.role === 'assistant')) return true; const run = chatRuns.find((item) => item.id === message.runId); return !run || run.status === 'completed'; });
 
   const agentModel = useMemo(() => models.value.filter((model) => model.enabled && model.capabilities.includes('tools')).sort((a, b) => b.qualityTier - a.qualityTier)[0] ?? null, [models.value]);
   const modeIssues = agent && modes.length ? checkModeSupport(modes, agentModel, TOOL_SPECS.map((tool) => tool.name), { reasoningSupported: Boolean(agentModel?.capabilities.includes('reasoning')) }) : [];
@@ -256,7 +286,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const { ref: scrollRef, jump, away } = useStickToBottom(`${chatId}:${messages?.length}:${stream?.text.length}:${chatRuns.map((run) => run.updatedAt).join()}`, !empty);
 
   return (
-    <div class={`chat-layout ${desktop && activeRun ? 'with-workspace' : ''}`}>
+    <div class={`chat-layout ${desktop && activeRun ? 'with-workspace' : ''} ${wide && activeRun ? 'with-deck' : ''}`}>
       <section class="chat-main">
         <div class="chat-scroll" ref={scrollRef}>
           {empty ? (
@@ -276,7 +306,8 @@ export function ChatView({ chatId }: { chatId: string | null }) {
           ) : (
             <div class="messages" key={chatId ?? 'new'}>
               {messages === undefined ? <p class="muted center">Lädt…</p> : null}
-              {visibleMessages.map((message) => <MessageView key={message.id} fresh={message.role === 'assistant' && Date.parse(message.createdAt) > mountedAt.current - 1500} message={message} run={message.role === 'user' && message.runId ? chatRuns.find((run) => run.id === message.runId) ?? null : null} onWorkspace={openWorkspace} onFile={(run) => openWorkspace(run)} />)}
+              {hasOlder ? <button type="button" class="link small center older-btn" onClick={() => setMsgLimit(msgLimit + 200)}>Ältere Nachrichten laden</button> : null}
+              {visibleMessages.map((message) => <MessageView key={message.id} runsLoaded={!cloud.value || ownRuns !== undefined} fresh={message.role === 'assistant' && Date.parse(message.createdAt) > mountedAt.current - 1500} message={message} run={message.role === 'user' && message.runId ? chatRuns.find((run) => run.id === message.runId) ?? null : null} onWorkspace={openWorkspace} onFile={(run) => openWorkspace(run)} />)}
               {stream ? (
                 <div class="msg msg-assistant streaming">
                   <div class="msg-avatar" aria-hidden="true"><Icon name="sparkle" size={16} /></div>
@@ -318,7 +349,8 @@ export function ChatView({ chatId }: { chatId: string | null }) {
           <p class="composer-foot">{dictation.active ? 'Diktat läuft – erneut tippen zum Beenden.' : agent ? 'Läuft in der Cloud weiter, auch wenn du die App schließt.' : 'Nur kostenlose Modelle. KI kann Fehler machen.'}</p>
         </form>
       </section>
-      {desktop && activeRun ? <aside class="workspace-pane"><WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /></aside> : null}
+      {desktop && activeRun ? <aside class="workspace-pane"><WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} deckColumn={wide} /></aside> : null}
+      {wide && activeRun ? <aside class="deck-pane" aria-label="Live-Ansicht"><LiveDeck run={activeRun} column /></aside> : null}
       <Sheet open={!desktop && mobileWorkspace && Boolean(activeRun)} title="Arbeitsbereich" onClose={() => setMobileWorkspace(false)} wide>{activeRun ? <WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /> : null}</Sheet>
       <ModesSheet open={modesOpen} onClose={() => setModesOpen(false)} modes={modes} setModes={setModes} policy={policy} setPolicy={setPolicy} agent={agent} setAgent={(value) => { if (value && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(value); }} />
     </div>

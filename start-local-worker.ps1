@@ -8,6 +8,7 @@ $envFile = Join-Path $PSScriptRoot 'agentix-local.env'
 if (-not (Test-Path $envFile)) { $envFile = Join-Path $env:USERPROFILE 'Downloads\agentix-local.env' }
 if (-not (Test-Path $envFile)) { Write-Host 'agentix-local.env nicht gefunden. In Agentix: Einstellungen -> Optionaler lokaler Worker -> Konfiguration herunterladen.'; Read-Host 'Enter zum Beenden'; exit 1 }
 Get-Content $envFile | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object { $name, $value = $_ -split '=', 2; [Environment]::SetEnvironmentVariable($name, $value, 'Process') }
+if (-not $env:AGENTIX_DAEMON) { $env:AGENTIX_DAEMON = '1' }
 $workspace = Join-Path $env:USERPROFILE 'AgentixWorkspace'
 New-Item -ItemType Directory -Force -Path $workspace | Out-Null
 $env:AGENTIX_WORKSPACE = $workspace

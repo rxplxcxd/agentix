@@ -20,6 +20,8 @@ const claimed = new Set<number>();
 
 /** Startet einen Cloud-Worker im Projekt-Repository (workflow_dispatch) und verfolgt den Lauf sichtbar. */
 export async function dispatchWorker(runId: string | null): Promise<DispatchResult> {
+  // Eigener Worker im Dauerbetrieb holt Aufträge selbst ab – kein GitHub-Lauf nötig.
+  if (effectiveSettings.value.workerTarget === 'own') return { ok: true };
   const setup = effectiveSettings.value.github;
   if (!setup?.installedAt) return { ok: false, reason: 'Kein Cloud-Worker eingerichtet. Öffne die Einrichtung.' };
   const client = githubClient();

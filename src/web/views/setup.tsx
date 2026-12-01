@@ -14,13 +14,13 @@ import { Icon } from '../ui/icons';
 import { Button, Card, Field, PageHeader, Pill, Toggle } from '../ui/primitives';
 import { VaultUnlock } from './settings';
 
-function Step({ n, title, done, children, open }: { n: number; title: string; done: boolean | null; children: preact.ComponentChildren; open?: boolean }) {
+function Step({ n, title, done, children, open, time, why }: { n: number; title: string; done: boolean | null; children: preact.ComponentChildren; open?: boolean; time?: string; why?: string }) {
   const [expanded, setExpanded] = useState(Boolean(open));
   useEffect(() => { if (open) setExpanded(true); }, [open]);
   return (
-    <section class={`step ${done ? 'done' : ''}`}>
+    <section class={`step ${done ? 'done' : ''} ${open ? 'current' : ''}`}>
       <button type="button" class="step-head" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-        <span class="step-n">{done ? <Icon name="check" size={15} /> : n}</span><strong>{title}</strong>
+        <span class="step-n">{done ? <Icon name="check" size={15} /> : n}</span><span class="step-title"><strong>{title}</strong>{why ? <small class="muted">{why}{time ? ` · ${time}` : ''}</small> : null}</span>
         <span class="step-state">{done === null ? <Pill>optional</Pill> : done ? <Pill tone="green">erledigt</Pill> : <Pill tone="amber">offen</Pill>}</span>
         <Icon name="down" size={15} class={`ev-chev ${expanded ? 'open' : ''}`} />
       </button>
@@ -62,6 +62,7 @@ function GitHubStep() {
   return (
     <div class="stack">
       <p>Agentix steuert den Cloud-Worker über die GitHub-API. Erstelle dafür einen <strong>fein granularen Token</strong>, der nur Zugriff auf das Projekt-Repository hat:</p>
+      <TokenTutorial />
       <ul class="perm-list">{REQUIRED_PAT_PERMISSIONS.map((perm) => <li key={perm.key}><code>{perm.key}</code> <Pill>{perm.level}</Pill> <span class="muted small">{perm.why}</span></li>)}</ul>
       <a class="btn btn-secondary btn-md" href={patCreationUrl()} target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} /><span>Token auf GitHub erstellen</span></a>
       {login ? <p class="run-note"><Icon name="check" size={15} /> Verbunden als <strong>{login}</strong></p> : null}
@@ -279,6 +280,47 @@ function SearchStep() {
   );
 }
 
+/** Animierte Übersicht: welche Bausteine schon stehen, und wie sie zusammenspielen. */
+function SetupHero({ steps }: { steps: boolean[] }) {
+  const done = steps.filter(Boolean).length;
+  const ratio = done / steps.length;
+  const nodes: Array<[string, string, boolean]> = [['user', 'Konto', steps[0]], ['lock', 'Tresor', steps[1]], ['git', 'GitHub', steps[2] && steps[3]], ['cloud', 'Worker', steps[4]], ['brain', 'Modelle', steps[5]]];
+  return (
+    <div class="setup-hero">
+      <div class="setup-ring" style={{ '--p': ratio } as Record<string, number>} aria-label={`${done} von ${steps.length} Schritten erledigt`}><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" /><circle class="ring-fill" cx="22" cy="22" r="19" pathLength={1} /></svg><strong>{done}/{steps.length}</strong></div>
+      <div class="setup-pipe">{nodes.map(([icon, label, ok], index) => (
+        <div key={label} class={`pipe-node ${ok ? 'ok' : ''}`} style={{ '--i': index } as Record<string, number>}>
+          <span class="pipe-icon"><Icon name={ok ? 'check' : icon} size={16} /></span><small>{label}</small>
+          {index < nodes.length - 1 ? <span class={`pipe-link ${ok ? 'ok' : ''}`}><b /></span> : null}
+        </div>
+      ))}</div>
+      <p class="muted small">{done === steps.length ? 'Fertig – deine Agenten können loslegen.' : 'Jeder Schritt prüft sich selbst. Du kannst jederzeit unterbrechen und später weitermachen.'}</p>
+    </div>
+  );
+}
+
+/** Animierte Kurzanleitung: so entsteht der GitHub-Token (Klickfolge auf github.com). */
+function TokenTutorial() {
+  const steps = ['Token auf GitHub erstellen öffnen', 'Name eingeben, Ablauf wählen', 'Repository auswählen: nur dein Projekt', 'Berechtigungen wie unten setzen', '„Generate token“ tippen und kopieren', 'Hier einfügen und prüfen'];
+  const [active, setActive] = useState(0);
+  useEffect(() => { const timer = setInterval(() => setActive((value) => (value + 1) % steps.length), 2200); return () => clearInterval(timer); }, []);
+  return (
+    <div class="tutorial" aria-label="So erstellst du den Zugangsschlüssel">
+      <div class="tut-screen" aria-hidden="true">
+        <div class="tut-bar"><i /><i /><i /><span>github.com/settings/personal-access-tokens</span></div>
+        <div class="tut-body">
+          <span class={`tut-field ${active >= 1 ? 'filled' : ''}`}>{active >= 1 ? 'agentix-worker · 90 Tage' : ''}</span>
+          <span class={`tut-field ${active >= 2 ? 'filled' : ''}`}>{active >= 2 ? 'Only select repositories → agentix-workspace' : ''}</span>
+          <span class={`tut-field ${active >= 3 ? 'filled' : ''}`}>{active >= 3 ? 'Actions · Contents · Secrets · Workflows' : ''}</span>
+          <span class={`tut-button ${active === 4 ? 'press' : ''} ${active >= 5 ? 'done' : ''}`}>{active >= 5 ? 'github_pat_••••••' : 'Generate token'}</span>
+          <span class="tut-pointer" style={{ '--row': Math.min(active, 4) } as Record<string, number>} />
+        </div>
+      </div>
+      <ol class="tut-steps">{steps.map((label, index) => <li key={label} class={index === active ? 'active' : index < active ? 'past' : ''}><span>{index + 1}</span>{label}</li>)}</ol>
+    </div>
+  );
+}
+
 export function SetupView({ onLogin }: { onLogin: () => void }) {
   const setup = effectiveSettings.value.github;
   const usable = providers.value.filter((provider) => provider.enabled && (provider.freeConfirmed || provider.templateId === 'openrouter') && providerTemplate(provider.templateId)?.defaultCostClass !== 'paid');
@@ -288,15 +330,16 @@ export function SetupView({ onLogin }: { onLogin: () => void }) {
   return (
     <div class="content narrow">
       <PageHeader eyebrow={`${done}/${steps.length} erledigt`} title="Einrichtung">Einmal einrichten, alles im Browser.</PageHeader>
-      <Step n={1} title="Konto & Cloud-Datenbank" done={steps[0]} open={firstOpen === 0}>
+      <SetupHero steps={steps} />
+      <Step n={1} title="Konto & Cloud-Datenbank" why="Speichert Chats und Aufträge geräteübergreifend" time="1 Min." done={steps[0]} open={firstOpen === 0}>
         {user.value ? <><p class="run-note"><Icon name="check" size={15} /> Angemeldet als {user.value.email ?? user.value.uid}</p><DatabaseStep /></> : <div class="stack"><p>Firebase (Spark-Tarif, kostenlos, ohne Karte) speichert Aufträge, Ereignisse und Checkpoints dauerhaft.</p><Button variant="primary" onClick={onLogin}>Anmelden</Button></div>}
       </Step>
-      <Step n={2} title="Schlüsseltresor" done={steps[1]} open={firstOpen === 1}><VaultUnlock /></Step>
-      <Step n={3} title="GitHub verbinden" done={steps[2]} open={firstOpen === 2}><GitHubStep /></Step>
-      <Step n={4} title="Projekt-Repository" done={steps[3]} open={firstOpen === 3}><RepoStep /></Step>
-      <Step n={5} title="Cloud-Worker installieren & testen" done={steps[4]} open={firstOpen === 4}><WorkerStep /></Step>
-      <Step n={6} title="KI-Provider (kostenlos)" done={steps[5]} open={firstOpen === 5}><ProvidersStep /></Step>
-      <Step n={7} title="Websuche für Deep Research" done={null}><SearchStep /></Step>
+      <Step n={2} title="Schlüsseltresor" why="Verschlüsselt deine Schlüssel auf diesem Gerät" time="1 Min." done={steps[1]} open={firstOpen === 1}><VaultUnlock /></Step>
+      <Step n={3} title="GitHub verbinden" why="Dort laufen deine kostenlosen Worker" time="3 Min." done={steps[2]} open={firstOpen === 2}><GitHubStep /></Step>
+      <Step n={4} title="Projekt-Repository" why="Arbeitsplatz der Agenten" time="1 Min." done={steps[3]} open={firstOpen === 3}><RepoStep /></Step>
+      <Step n={5} title="Cloud-Worker installieren & testen" why="Ein Tipp – Agentix richtet alles ein" time="2 Min." done={steps[4]} open={firstOpen === 4}><WorkerStep /></Step>
+      <Step n={6} title="KI-Provider (kostenlos)" why="Kostenlose Modelle für Chat und Agenten" time="2 Min." done={steps[5]} open={firstOpen === 5}><ProvidersStep /></Step>
+      <Step n={7} title="Websuche für Deep Research" why="Optional: bessere Recherche" done={null}><SearchStep /></Step>
       <Card title="Bereit">
         <p class="muted">{done === steps.length ? 'Alles eingerichtet. Starte im Chat einen Agentenauftrag – der Worker arbeitet in GitHub Actions und meldet jede Aktion live.' : 'Noch nicht alle Schritte erledigt. Direkter Chat funktioniert bereits mit einem kostenlosen Provider und entsperrtem Tresor.'}</p>
         <Button variant="primary" icon="chat" onClick={() => navigate('chat')}>Zum Chat</Button>

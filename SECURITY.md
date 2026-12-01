@@ -22,3 +22,4 @@
 
 ## Drittanbieter-Assets
 - Icons `mic`, `wave`, `sparkles`, `compass`, `blocks`, `grid` in `src/web/ui/icons.tsx` stammen aus [Lucide](https://lucide.dev) (ISC-Lizenz, © Lucide Icons and Contributors). Schriftart Playfair Display: SIL Open Font License.
+- Markenzeichen in `src/web/ui/brandIcons.ts` stammen aus [Simple Icons](https://simpleicons.org) (CC0-1.0); die Marken gehören ihren Inhabern und dienen nur der Wiedererkennung der Integrationen.

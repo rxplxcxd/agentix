@@ -22,6 +22,8 @@ export const settings = signal<Settings>(DEFAULT_SETTINGS);
 export const providers = signal<ProviderConfig[]>([]);
 export const models = signal<ModelRecord[]>([]);
 export const chats = signal<Chat[]>([]);
+/** Gedächtnis über Chats hinweg (meta/memory). */
+export const memory = signal<import('../core/memory').MemoryStore | null>(null);
 export const projects = signal<Project[]>([]);
 export const runs = signal<Run[]>([]);
 export const workers = signal<WorkerRecord[]>([]);
@@ -32,6 +34,8 @@ export const composerPreset = signal<{ text: string; agent: boolean; modes: impo
 export const quota = signal<{ reads: number; writes: number; day: string } | null>(null);
 export const workerRuntimeToday = signal<number | null>(null);
 export const vaultBlob = signal<VaultBlob | null>(null);
+/** Passphrasen-Safe: die Tresor-Passphrase, verschlüsselt mit einem eigenen Safe-Passwort (vault/recovery). */
+export const recoveryBlob = signal<VaultBlob | null>(null);
 export const secrets = signal<VaultSecrets | null>(null);
 export const online = signal(typeof navigator === 'undefined' ? true : navigator.onLine);
 export const cloud = computed(() => db.value?.kind === 'firestore');
@@ -81,6 +85,16 @@ function watch<T>(path: string, opts: Parameters<DocDB['watchQuery']>[1], target
   unsubs.push(db.value!.watchQuery<T>(path, opts, (rows) => { target.value = rows; }, (error) => { dataError.value = error.message; }));
 }
 
+/** Anzahl der live beobachteten Chats; „Ältere Chats laden“ erhöht sie. */
+export const chatLimit = signal(100);
+let chatUnsub: Unsub | null = null;
+function watchChats() {
+  chatUnsub?.();
+  const store = db.value; if (!store) return;
+  chatUnsub = store.watchQuery<Chat>('chats', { orderBy: ['lastMessageAt', 'desc'], limit: chatLimit.value }, (rows) => { chats.value = rows; }, (error) => { dataError.value = error.message; });
+}
+export function loadMoreChats() { chatLimit.value += 100; watchChats(); }
+
 async function attach(store: DocDB) {
   for (const unsub of unsubs) unsub();
   unsubs = [];
@@ -88,9 +102,11 @@ async function attach(store: DocDB) {
   dataError.value = null;
   unsubs.push(store.watchDoc<Settings>('settings/main', (value) => { settings.value = value ? { ...DEFAULT_SETTINGS, ...value } : DEFAULT_SETTINGS; }, (error) => { dataError.value = error.message; }));
   unsubs.push(store.watchDoc<VaultBlob>('vault/main', (value) => { vaultBlob.value = value; }));
+  unsubs.push(store.watchDoc<VaultBlob>('vault/recovery', (value) => { recoveryBlob.value = value; }));
+  unsubs.push(store.watchDoc<import('../core/memory').MemoryStore>('meta/memory', (value) => { memory.value = value; }));
   watch<ProviderConfig>('providers', {}, providers);
   watch<ModelRecord>('models', {}, models);
-  watch<Chat>('chats', { orderBy: ['lastMessageAt', 'desc'], limit: 100 }, chats);
+  chatLimit.value = 100; watchChats();
   watch<Project>('projects', {}, projects);
   if (store.kind === 'firestore') {
     void migrateLegacy(store);
@@ -112,7 +128,8 @@ async function attach(store: DocDB) {
 async function migrateLegacy(store: DocDB) {
   try {
     const marker = await store.get<{ version: number }>('meta/migration');
-    if (marker?.version === 1) return;
+    if (marker?.version === 2) return;
+    if (marker?.version === 1) { await repairChats(store); return; }
     const legacy = (await store.query<Record<string, unknown>>('chats')).filter((chat) => Array.isArray(chat.messages) && !chat.lastMessageAt);
     for (const chat of legacy) {
       const messages = chat.messages as Array<{ id?: string; role?: string; text?: string; createdAt?: string }>;
@@ -122,9 +139,24 @@ async function migrateLegacy(store: DocDB) {
       writes.push({ type: 'set', path: `chats/${id}`, data: { id, title: String(chat.title ?? 'Gespräch').slice(0, 200), projectId: (chat.projectId as string | null) ?? null, archived: Boolean(chat.archived), lastMessageAt: last, createdAt: String(chat.createdAt ?? last), updatedAt: new Date().toISOString(), legacyMessageCount: messages.length } });
       await store.batch(writes);
     }
-    await store.set('meta/migration', { version: 1, migratedChats: legacy.length, at: new Date().toISOString() });
     if (legacy.length) toast(`${legacy.length} Gespräche aus der Vorgängerversion übernommen.`, 'success');
+    await repairChats(store);
   } catch { /* Regeln noch nicht veröffentlicht – Migration beim nächsten Start */ }
+}
+
+/**
+ * Chats ohne lastMessageAt fallen aus der sortierten Abfrage heraus und waren unsichtbar.
+ * Einmalig nachtragen (aus updatedAt/createdAt), danach Marker Version 2.
+ */
+async function repairChats(store: DocDB) {
+  const all = await store.query<Record<string, unknown>>('chats');
+  const broken = all.filter((chat) => typeof chat.lastMessageAt !== 'string' || typeof chat.title !== 'string');
+  const writes: Parameters<DocDB['batch']>[0] = broken.map((chat) => {
+    const at = String(chat.lastMessageAt ?? chat.updatedAt ?? chat.createdAt ?? new Date().toISOString());
+    return { type: 'update' as const, path: `chats/${String(chat.id)}`, data: { lastMessageAt: at, title: typeof chat.title === 'string' ? chat.title : 'Gespräch', archived: Boolean(chat.archived), createdAt: String(chat.createdAt ?? at) } };
+  });
+  if (writes.length) await store.batch(writes);
+  await store.set('meta/migration', { version: 2, repairedChats: writes.length, at: new Date().toISOString() });
 }
 
 export async function startSession() {
@@ -153,6 +185,27 @@ export async function unlockVault(passphrase: string) {
   secrets.value = await openVault(vaultBlob.value, passphrase);
   passphraseCache = passphrase;
 }
+/**
+ * Legt den Passphrasen-Safe an: Die aktuelle Tresor-Passphrase wird mit dem Safe-Passwort verschlüsselt
+ * (PBKDF2 600 000 Iterationen, AES-256-GCM) gespeichert. Ohne Safe-Passwort ist sie nicht lesbar.
+ */
+export async function createPassphraseSafe(safePassword: string) {
+  if (!passphraseCache) throw new Error('Zuerst den Tresor entsperren.');
+  if (safePassword === passphraseCache) throw new Error('Das Safe-Passwort muss sich von der Tresor-Passphrase unterscheiden.');
+  const blob = await sealVault({ passphrase: passphraseCache, savedAt: new Date().toISOString() }, safePassword);
+  recoveryBlob.value = blob;
+  await db.value?.set('vault/recovery', blob as unknown as Record<string, unknown>);
+}
+export async function openPassphraseSafe(safePassword: string): Promise<string> {
+  if (!recoveryBlob.value) throw new Error('Es ist kein Passphrasen-Safe angelegt.');
+  try { return (await openVault(recoveryBlob.value, safePassword)).passphrase; }
+  catch { throw new Error('Safe-Passwort falsch.'); }
+}
+export async function removePassphraseSafe() { recoveryBlob.value = null; await db.value?.delete('vault/recovery'); }
+/** Tresor ohne Passphrase verwerfen (Schlüssel gehen verloren, Safe wird mit entfernt). */
+export async function resetVault() { secrets.value = null; passphraseCache = null; vaultBlob.value = null; recoveryBlob.value = null; await db.value?.delete('vault/main'); await db.value?.delete('vault/recovery'); }
+export const vaultPassphraseKnown = () => passphraseCache !== null;
+
 export function lockVault() { secrets.value = null; passphraseCache = null; }
 async function persistVault(next: VaultSecrets) {
   if (!passphraseCache) throw new Error('Tresor ist gesperrt.');

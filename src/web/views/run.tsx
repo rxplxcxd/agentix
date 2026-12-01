@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileActivity, groupEvents, isVisualEvent, toolLabel, type ActivityGroup } from '../../core/events';
 import { workerSnapshots } from '../../core/resources/worker';
 import { buildTree, progressOf, type TaskTreeNode } from '../../core/tasks';
@@ -453,7 +453,7 @@ export function RunResources({ run }: { run: Run }) {
   );
 }
 
-export type WorkspaceTab = 'activity' | 'tasks' | 'agents' | 'models' | 'files' | 'results' | 'checkpoints' | 'resources';
+export type WorkspaceTab = 'live' | 'activity' | 'tasks' | 'agents' | 'models' | 'files' | 'results' | 'checkpoints' | 'resources';
 
 const RATING_TONE = { full: 'green', mostly: 'blue', limited: 'amber', unsuitable: 'red' } as const;
 const SWITCH_MODE = { auto: 'Automatic Smart Switch', ask: 'Ask Before Switching', lock: 'Manual Model Lock' } as const;
@@ -562,7 +562,84 @@ function ModelsPanel({ run, agents }: { run: Run; agents: AgentInstance[] }) {
   );
 }
 /** Einheitlicher Agent Workspace (Desktop: Seitenleiste, Mobil: Sheet mit Tabs). */
-export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTab; onTab: (tab: WorkspaceTab) => void }) {
+// ───────────── Live-Deck: Terminal, Aufgaben, Vorschau ─────────────
+
+const TERMINAL_TOOLS = new Set(['run_command', 'run_python', 'run_node', 'blender_run', 'blender_render', 'ffmpeg', 'unreal_build', 'git_commit', 'git_push', 'git_pull', 'git_status', 'git_diff', 'preview_web', 'archive_extract', 'download_file']);
+
+function commandLine(event: AgentEvent): string {
+  const args = (event.data?.args ?? {}) as Record<string, unknown>;
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(String).join(' ') : '');
+  switch (event.tool) {
+    case 'run_command': return `${String(args.command ?? '')} ${list(args.args)}`.trim();
+    case 'run_python': return `python3 · ${String(args.code ?? '').split('\n').find((line) => line.trim()) ?? ''}`;
+    case 'run_node': return `node · ${String(args.code ?? '').split('\n').find((line) => line.trim()) ?? ''}`;
+    case 'ffmpeg': return `ffmpeg ${list(args.args)}`;
+    case 'git_commit': return `git commit -m "${String(args.message ?? '')}"`;
+    default: return `${event.tool?.replace(/_/g, ' ')} ${Object.values(args).filter((value) => typeof value === 'string').join(' ')}`.trim();
+  }
+}
+
+/** Terminal aus echten Werkzeugereignissen: Befehl, Status, letzte Ausgabezeilen. */
+export function TerminalView({ events, max = 30 }: { events: AgentEvent[]; max?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const finished = new Set(events.filter((event) => event.callId && event.status !== 'started').map((event) => event.callId));
+  const rows = events.filter((event) => event.kind === 'tool' && event.tool && TERMINAL_TOOLS.has(event.tool) && !(event.status === 'started' && event.callId && finished.has(event.callId))).slice(-max);
+  useEffect(() => { const el = ref.current; if (el) el.scrollTop = el.scrollHeight; }, [rows.length, rows.at(-1)?.status]);
+  return (
+    <div class="terminal" ref={ref} role="log" aria-label="Terminal">
+      {rows.length ? rows.map((event) => {
+        const output = (event.detail ?? '').split('\n').filter((line) => line.trim()).slice(-14).join('\n');
+        return (
+          <div key={event.id} class={`term-entry term-${event.status}`}>
+            <div class="term-cmd"><span class="term-prompt">$</span><span class="term-text">{commandLine(event).slice(0, 400)}</span>{event.durationMs != null ? <span class="term-dur">{formatDuration(event.durationMs)}</span> : null}</div>
+            {event.status === 'started' ? <div class="term-out"><span class="term-cursor" /></div> : output ? <pre class="term-out">{output}</pre> : null}
+          </div>
+        );
+      }) : <p class="term-empty">Noch keine Befehle. Sobald der Agent etwas ausführt, erscheint es hier live.</p>}
+    </div>
+  );
+}
+
+function TaskChecklist({ tasks }: { tasks: TaskNode[] }) {
+  const root = tasks.find((task) => task.parentId === null);
+  const items = tasks.filter((task) => task.parentId !== null).sort((a, b) => a.order - b.order).slice(0, 30);
+  if (!items.length) return <p class="muted small">{root ? 'Der Agent plant noch.' : 'Noch kein Aufgabenplan.'}</p>;
+  return (
+    <ol class="checklist">{items.map((task) => (
+      <li key={task.id} class={`check-${task.status}`}>
+        <span class="check-dot" aria-hidden="true">{task.status === 'completed' ? <Icon name="check" size={11} /> : task.status === 'failed' ? <Icon name="close" size={11} /> : task.status === 'running' ? <span class="pulse" /> : null}</span>
+        <span class="clamp1">{task.title}</span>
+      </li>
+    ))}</ol>
+  );
+}
+
+/** Mehrere Live-Ansichten zugleich – auf großen Bildschirmen als eigene Spalte. */
+export function LiveDeck({ run, column = false }: { run: Run; column?: boolean }) {
+  const data = useRunData(run.id);
+  const now = useNow(1000);
+  const latest = [...data.artifacts].filter((artifact) => artifact.kind === 'image' || artifact.kind === 'video').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  const [preview, setPreview] = useState(false);
+  const progress = progressOf(data.tasks, data.tasks.find((task) => task.parentId === null)?.id ?? null);
+  const tools = data.events.filter((event) => (event.kind === 'tool' || event.kind === 'integration') && event.status !== 'started').length;
+  const files = fileActivity(data.events).filter((entry) => entry.ops.some((op) => op !== 'read')).length;
+  const time = elapsed(run, now);
+  return (
+    <div class={`live-deck ${column ? 'column' : ''}`}>
+      <div class="deck-stats">
+        <div><small>Laufzeit</small><strong>{time != null ? formatDuration(time) : '–'}</strong></div>
+        <div><small>Aufgaben</small><strong>{progress.total ? `${progress.done}/${progress.total}` : '–'}</strong></div>
+        <div><small>Aktionen</small><strong>{tools}</strong></div>
+        <div><small>Dateien</small><strong>{files}</strong></div>
+      </div>
+      <section class="deck-card deck-terminal"><header><Icon name="code" size={14} /> Terminal{run.status === 'running' ? <span class="live-dot" aria-label="live" /> : null}</header><TerminalView events={data.events} /></section>
+      <section class="deck-card"><header><Icon name="tasks" size={14} /> Aufgaben</header>{progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}<TaskChecklist tasks={data.tasks} /></section>
+      {latest ? <section class="deck-card"><header><Icon name="image" size={14} /> Letzte Vorschau</header><VisualPreview artifact={latest} onOpen={() => setPreview(true)} /><small class="muted clamp1">{latest.name}</small><Sheet open={preview} title={latest.name} onClose={() => setPreview(false)} wide><ArtifactViewer artifact={latest} /></Sheet></section> : null}
+    </div>
+  );
+}
+
+export function WorkspacePanel({ run, tab, onTab, deckColumn = false }: { run: Run; tab: WorkspaceTab; onTab: (tab: WorkspaceTab) => void; deckColumn?: boolean }) {
   const data = useRunData(run.id);
   const now = useNow(2000);
   const [file, setFile] = useState<string | null>(null);
@@ -572,7 +649,8 @@ export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTa
       <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact now={now} /><CopyRunButton run={run} data={data} /><IconButtonExport run={run} data={data} /></div>
       <ModelSwitchCard run={run} />
       <SteerBox run={run} />
-      <Tabs compact value={tab} onChange={onTab} tabs={[
+      <Tabs compact value={deckColumn && tab === 'live' ? 'activity' : tab} onChange={onTab} tabs={[
+        ...(deckColumn ? [] : [{ id: 'live' as const, label: 'Live', icon: 'code' }]),
         { id: 'activity', label: 'Aktivität', icon: 'sparkle', count: errors || null },
         { id: 'tasks', label: 'Aufgaben', icon: 'tasks', count: data.tasks.length - 1 > 0 ? data.tasks.length - 1 : null },
         { id: 'agents', label: 'Agenten', icon: 'agent', count: data.agents.length || null },
@@ -583,7 +661,8 @@ export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTa
         { id: 'resources', label: 'Ressourcen', icon: 'gauge' },
       ]} />
       <div class="workspace-body">
-        {tab === 'activity' ? <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={setFile} limit={120} /> : null}
+        {tab === 'live' && !deckColumn ? <LiveDeck run={run} /> : null}
+        {tab === 'activity' || (deckColumn && tab === 'live') ? <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={setFile} limit={120} /> : null}
         {tab === 'tasks' ? <TasksPanel tasks={data.tasks} agents={data.agents} /> : null}
         {tab === 'models' ? <ModelsPanel run={run} agents={data.agents} /> : null}
         {tab === 'agents' ? <AgentsPanel agents={data.agents} events={data.events} tasks={data.tasks} onOpenFile={setFile} /> : null}

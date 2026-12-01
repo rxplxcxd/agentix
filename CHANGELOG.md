@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.3.0 – 01.12.2026
+
+### Neu
+- **Gedächtnis über Chats hinweg**: Erinnerungen (Vorlieben, Projekte, Ziele, Personen) werden nach Gesprächen von einem kostenlosen Modell vorgeschlagen, mit vorhandenen abgeglichen (keine Dubletten, Veraltetes wird ersetzt, keine Geheimnisse) und nach Relevanz abgerufen; dazu Kurz-Zusammenfassungen je Chat, damit Wissen aus anderen Chats einfließt. Gilt im Chat und in Agentenaufträgen. Verwaltung in den Einstellungen (anheften, bearbeiten, vergessen, selbst hinzufügen); Antworten zeigen, wie viele Erinnerungen genutzt wurden.
+- **Passphrasen-Safe**: Die Tresor-Passphrase lässt sich mit einem zweiten Passwort verschlüsselt sichern und bei Bedarf anzeigen, kopieren und direkt zum Entsperren nutzen; ohne Safe gibt es einen sauberen „Tresor zurücksetzen“-Weg.
+- **Integrations-Logos**: einfarbige Markenzeichen (Simple Icons, CC0) in der Akzentfarbe, auch für Registry- und eigene Server; sonst passende App-Symbole.
+- **Live-Deck**: Terminal aus echten Befehlen, Aufgaben-Checkliste, letzte Vorschau und Kennzahlen – auf breiten Bildschirmen als eigene Spalte, sonst als Reiter „Live“.
+- **Einführung und Einrichtung**: animiertes Intro (3 Folien), Einrichtung mit Fortschrittsring, Pipeline-Grafik, Zeitangaben je Schritt und animiertem GitHub-Token-Tutorial.
+- **Worker-Umgebungen**: Dauerbetrieb des Runners (`AGENTIX_DAEMON=1`) für eigenen PC, Docker/Server oder Hugging Face Space, Dockerfile, `start-worker.sh`, Auswahl „Wer übernimmt neue Aufträge?“.
+- **Native Apps**: Workflow baut Android-APK (Capacitor), Desktop-Installer (Tauri) und ein Web-ZIP für itch.io – siehe DISTRIBUTION.md.
+
+### Behoben
+- Alte Chats luden teils nicht: Aufträge werden je Chat nachgeladen (nicht nur die letzten 60), lange Chats zeigen die neuesten Nachrichten mit „Ältere laden“, fehlende Felder werden repariert, die Chatliste lädt auf Wunsch weiter.
+
 ## 2.2.0 – 01.12.2026
 
 ### Neu

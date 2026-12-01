@@ -91,6 +91,8 @@ export interface Settings {
   templates?: WorkflowTemplate[];
   notifications?: { enabled: boolean; system: boolean };
   personalization?: import('./personalization').Personalization;
+  /** Wer neue Aufträge übernimmt: GitHub Actions (Standard), ein eigener Worker im Dauerbetrieb oder beide. */
+  workerTarget?: 'github' | 'own' | 'both';
   search?: SearchSetup | null;
   costPolicy: CostPolicy;
   resourceProtection: ResourceProtection;
@@ -150,11 +152,13 @@ export interface Project {
   createdAt: string; updatedAt: string;
 }
 
-export interface Chat { id: string; title: string; projectId: string | null; archived: boolean; lastMessageAt: string; createdAt: string; updatedAt: string }
+export interface Chat { id: string; title: string; projectId: string | null; archived: boolean; lastMessageAt: string; createdAt: string; updatedAt: string; summary?: string | null }
 export interface ChatMessage {
   id: string; chatId: string; role: 'user' | 'assistant' | 'system'; text: string; createdAt: string;
   providerId?: string; model?: string; runId?: string;
   usage?: { inputTokens: number; outputTokens: number };
+  /** IDs der Erinnerungen, die in diese Antwort eingeflossen sind (Transparenz). */
+  memoryIds?: string[];
   status?: 'streaming' | 'done' | 'error' | 'blocked';
   error?: string;
 }

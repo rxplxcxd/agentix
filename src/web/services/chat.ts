@@ -1,4 +1,5 @@
 import { personalizationPrompt } from '../../core/personalization';
+import { learnFromExchange, memoryContext } from './memory';
 import { chat, type ChatMsg, ProviderError } from '../../core/providers/chat';
 import { providerTemplate } from '../../core/providers/registry';
 import { ResourceBlockedError } from '../../core/resources/manager';
@@ -46,10 +47,12 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
   }
   const model = route.chosen;
   const provider = providers.value.find((item) => item.id === model.providerId)!;
+  const recall = memoryContext(chatId, [text, ...history.slice(-2).map((message) => message.text.slice(0, 400))].join('\n'));
   const messages: ChatMsg[] = [
     { role: 'system', content: [
       'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
       personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
+      recall.prompt,
     ].filter(Boolean).join('\n\n') },
     ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
     { role: 'user', content: text },
@@ -64,11 +67,12 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
     if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge nutzen – im Chatmodus gibt es keine. Für Arbeit mit Werkzeugen den Agentenmodus wählen.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
     state.done = true;
     onUpdate({ ...state });
-    const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, status: 'done' };
+    const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, ...(recall.ids.length ? { memoryIds: recall.ids } : {}), status: 'done' };
     await store.batch([
       { type: 'set', path: `chats/${chatId}/messages/${assistant.id}`, data: assistant as unknown as Record<string, unknown> },
       { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: assistant.createdAt, updatedAt: assistant.createdAt } },
     ]);
+    void learnFromExchange({ chatId, history, userText: text, answer: state.text, usedIds: recall.ids, model, endpoint: browserEndpoint(provider) });
     return state;
   } catch (error) {
     let message = error instanceof Error ? error.message : String(error);

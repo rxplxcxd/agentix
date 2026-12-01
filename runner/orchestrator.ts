@@ -1,4 +1,5 @@
 import { personalizationPrompt, type Personalization } from '../src/core/personalization';
+import { memoryPrompt, selectMemories, selectSummaries, type MemoryStore } from '../src/core/memory';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -395,6 +396,16 @@ export class RunSession implements AgentHost {
   private async loadPersonalization() {
     const settings = await this.repo.store.get<{ personalization?: Personalization }>(this.repo.path('settings', 'main')).catch(() => null);
     this.personalText = personalizationPrompt(settings?.data.personalization, 'agent');
+    // Gedächtnis: passende Erinnerungen und Zusammenfassungen verwandter Chats zum Auftrag.
+    const stored = await this.repo.store.get<MemoryStore>(this.repo.path('meta', 'memory')).catch(() => null);
+    if (stored?.data.enabled !== false && stored?.data.items?.length) {
+      const query = `${this.run.title}\n${this.run.prompt}`;
+      const memories = selectMemories(stored.data.items, query, { limit: 10 }).map((entry) => entry.item);
+      const chats = await this.repo.store.query<{ id: string; title: string; summary?: string; lastMessageAt: string; archived?: boolean }>(this.repo.path('chats'), { orderBy: [['lastMessageAt', 'desc']], limit: 80 }).catch(() => []);
+      const summaries = selectSummaries(chats.filter((doc) => doc.data.summary && !doc.data.archived).map((doc) => ({ chatId: doc.data.id, title: doc.data.title, summary: doc.data.summary ?? '', lastMessageAt: doc.data.lastMessageAt })), query, this.run.chatId ?? null, 3);
+      const block = memoryPrompt(memories, summaries);
+      if (block) this.personalText = [this.personalText, block].filter(Boolean).join('\n\n');
+    }
   }
 
   private async runMainAgent(): Promise<string> {

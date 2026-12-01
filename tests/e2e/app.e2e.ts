@@ -177,7 +177,12 @@ describe('Agentix im Browser (iPhone)', () => {
     await vault.getByLabel('Passphrase', { exact: true }).fill('meine-tresor-passphrase');
     await vault.getByLabel('Passphrase wiederholen').fill('meine-tresor-passphrase');
     await vault.getByRole('button', { name: 'Tresor anlegen' }).click();
-    await page.getByText('Tresor angelegt.').waitFor();
+    await page.getByText(/Tresor angelegt/).first().waitFor();
+    // Passphrasen-Safe: Passphrase mit zweitem Passwort sichern
+    await vault.getByLabel('Safe-Passwort (mind. 10 Zeichen)').fill('mein-safe-passwort');
+    await vault.getByLabel('Safe-Passwort wiederholen').fill('mein-safe-passwort');
+    await vault.getByRole('button', { name: 'Im Safe sichern' }).click();
+    await vault.getByText('Passphrasen-Safe aktiv').waitFor();
     const gh = await openStep('GitHub verbinden');
     await gh.getByLabel('GitHub-Token').fill('github_pat_TESTDOUBLE');
     await gh.getByRole('button', { name: 'Prüfen & speichern' }).click();
@@ -316,6 +321,28 @@ describe('Agentix im Browser (iPhone)', () => {
     await card.getByText(/Worker ist fehlgeschlagen/).waitFor({ state: 'detached', timeout: 30_000 });
   }, 120_000);
 
+  it('Einführung, eigene Anweisungen und Gedächtnis: anlegen, nutzen, vergessen', async () => {
+    await page.goto(`${BASE}#/welcome`);
+    await page.getByRole('heading', { name: /Beschreib es/ }).waitFor();
+    await page.getByRole('button', { name: 'Weiter' }).click();
+    await page.getByRole('heading', { name: /kostenlos/ }).waitFor();
+    await page.getByRole('button', { name: 'Weiter' }).click();
+    await page.getByRole('button', { name: 'Kostenlos einrichten' }).waitFor();
+    await shot('welcome-3');
+    await page.goto(`${BASE}#/settings`);
+    await page.getByLabel('Name der KI').fill('Nova');
+    await page.getByLabel('Eigene Anweisungen').fill('Antworte immer in Stichpunkten.');
+    await page.getByRole('button', { name: 'Speichern' }).first().click();
+    await page.getByText('Gespeichert – gilt ab der nächsten Nachricht.').waitFor();
+    await page.getByLabel('Erinnerung hinzufügen').fill('Ich entwickle ein Spiel namens Skyforge mit Unreal.');
+    await page.getByRole('button', { name: 'Merken' }).click();
+    await page.locator('.memory-item', { hasText: 'Skyforge' }).waitFor();
+    await shot('settings-gedaechtnis');
+    await page.locator('.memory-item', { hasText: 'Skyforge' }).getByRole('button', { name: 'Vergessen' }).click();
+    await page.locator('.memory-item', { hasText: 'Skyforge' }).waitFor({ state: 'detached' });
+    expect(errors.join('\n')).toBe('');
+  }, 60_000);
+
   it('Ressourcen-Dashboard zeigt gemessene und vom Anbieter bestätigte Werte korrekt gekennzeichnet', async () => {
     await page.goto(`${BASE}#/resources`);
     await page.getByText('E2E-Testmodell').first().waitFor();
@@ -417,7 +444,7 @@ describe('Agentix im Browser (iPhone)', () => {
   }, 120_000);
 
   it('Layout: keine horizontalen Überläufe und jede Seite vollständig scrollbar (iPhone und Desktop)', async () => {
-    const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings'];
+    const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings', 'welcome'];
     const audit = () => page.evaluate(() => {
       const width = window.innerWidth;
       const offenders: string[] = [];
