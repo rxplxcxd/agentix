@@ -1,0 +1,280 @@
+/**
+ * Browser-End-to-End-Test der kompletten Anwendung (iPhone-Viewport, Chromium-Engine).
+ *
+ * Echt: Web-App-Build, Firebase Auth + Firestore (Emulator mit Regeln), Tresor-Kryptografie, Sealed-Box-Secrets,
+ *       Runner-Bundle als eigener Prozess, alle Werkzeuge, Git, Checkpoints, Recovery, Live-Listener der UI.
+ * Test-Doppelgänger (klar gekennzeichnet): GitHub-REST-API (page.route) und das Sprachmodell (scriptedModel),
+ *       weil in dieser Testumgebung weder ein GitHub-Token des Nutzers noch Internetzugang zu Modellanbietern besteht.
+ */
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { API_KEY, AUTH_HOST, FS_HOST, PROJECT, adminGet, adminQuery, adminSet, resetEmulators } from '../helpers/emulator';
+import { ROOT, RUNNER } from '../helpers/harness';
+import { mainScript, startScriptedModel } from '../helpers/scriptedModel';
+
+const require = createRequire(import.meta.url);
+// CJS-Variante: das ESM-Paket von libsodium-wrappers 0.7.x ist fehlerhaft gebündelt.
+const sodium = require('libsodium-wrappers') as typeof import('libsodium-wrappers');
+// Playwright ist global vorinstalliert und wird zur Laufzeit geladen (keine Typen im Projekt).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const { chromium, devices } = require('playwright') as any;
+const SHOTS = path.join(ROOT, 'test-results', 'e2e');
+const PORT = 4174;
+const BASE = `http://127.0.0.1:${PORT}/`;
+
+let tmp: string; let preview: ChildProcess; let model: Awaited<ReturnType<typeof startScriptedModel>>;
+let browser: any; let page: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const errors: string[] = [];
+const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>> };
+const runners: ChildProcess[] = [];
+let keypair: { publicKey: Uint8Array; privateKey: Uint8Array };
+let cloneCount = 0;
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+const step = (title: string) => page.locator('.step').filter({ has: page.locator('.step-head', { hasText: title }) });
+async function openStep(title: string) { const el = step(title); if ((await el.locator('.step-head').getAttribute('aria-expanded')) !== 'true') await el.locator('.step-head').click(); return el; }
+const shot = (name: string) => page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+async function until<T>(fn: () => Promise<T | null | undefined | false>, ms: number, label: string): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) { const value = await fn(); if (value) return value; if (Date.now() > end) throw new Error(`Zeitüberschreitung: ${label}`); await new Promise((r) => setTimeout(r, 250)); }
+}
+
+/** Startet den Runner so, wie es der GitHub-Actions-Workflow täte – mit den Secrets, die die Web-App hochgeladen hat. */
+function startWorker(inputs: Record<string, string>) {
+  cloneCount += 1;
+  const workspace = path.join(tmp, `ws${cloneCount}`);
+  git(tmp, 'clone', '-q', path.join(tmp, 'origin.git'), workspace);
+  const env: Record<string, string> = {
+    PATH: process.env.PATH!, HOME: process.env.HOME!, GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'testuser/agentix-workspace', GITHUB_RUN_ID: String(100 + cloneCount), GITHUB_REF_NAME: 'main', GITHUB_SERVER_URL: 'https://github.com',
+    AGENTIX_FIREBASE_API_KEY: github.secrets.get('AGENTIX_FIREBASE_API_KEY')!, AGENTIX_FIREBASE_PROJECT_ID: github.secrets.get('AGENTIX_FIREBASE_PROJECT_ID')!, AGENTIX_REFRESH_TOKEN: github.secrets.get('AGENTIX_REFRESH_TOKEN')!,
+    AGENTIX_RUN_ID: inputs.run_id ?? '', AGENTIX_CHAIN: inputs.chain ?? '0', FIRESTORE_EMULATOR_HOST: FS_HOST, FIREBASE_AUTH_EMULATOR_HOST: AUTH_HOST,
+    AGENTIX_WORKSPACE: workspace, AGENTIX_CACHE_DIR: path.join(tmp, 'cache'), AGENTIX_ALLOW_TEST_PROVIDER: '1', AGENTIX_LOCAL_REMOTE: '1', AGENTIX_LEASE_MS: '4000', AGENTIX_HEARTBEAT_MS: '1000', AGENTIX_EVENT_INTERVAL_MS: '400',
+  };
+  for (const [name, value] of github.secrets) if (name.startsWith('CUSTOM_')) env[name] = value;
+  const child = spawn(process.execPath, [RUNNER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stderr!.on('data', (chunk) => process.stdout.write(`[worker${cloneCount}:err] ${chunk}`));
+  if (process.env.AGENTIX_TEST_VERBOSE) child.stdout!.on('data', (chunk) => process.stdout.write(`[worker${cloneCount}] ${chunk}`));
+  runners.push(child);
+  return child;
+}
+
+beforeAll(async () => {
+  await sodium.ready;
+  keypair = sodium.crypto_box_keypair();
+  await fs.mkdir(SHOTS, { recursive: true });
+  await resetEmulators();
+  execFileSync(process.execPath, ['scripts/build-runner.mjs'], { cwd: ROOT });
+  execFileSync('npx', ['vite', 'build', '--outDir', 'dist-e2e', '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, env: { ...process.env, VITE_USE_EMULATORS: '1', VITE_FIREBASE_API_KEY: API_KEY, VITE_FIREBASE_PROJECT_ID: PROJECT, VITE_FIREBASE_AUTH_DOMAIN: 'localhost', VITE_FIREBASE_APP_ID: '1:1:web:e2e' } });
+  preview = spawn('npx', ['vite', 'preview', '--outDir', 'dist-e2e', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
+  await until(async () => (await fetch(BASE).catch(() => null))?.ok, 30_000, 'Vorschau-Server');
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'agentix-e2e-'));
+  git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git'); git(tmp, 'clone', '-q', 'origin.git', 'seed');
+  await fs.writeFile(path.join(tmp, 'seed', 'README.md'), '# agentix-workspace\n'); git(path.join(tmp, 'seed'), 'add', '.'); git(path.join(tmp, 'seed'), 'commit', '-q', '-m', 'init'); git(path.join(tmp, 'seed'), 'push', '-q', 'origin', 'main');
+  model = await startScriptedModel(mainScript, { delayMs: 150 });
+  browser = await chromium.launch();
+  const context = await browser.newContext({ ...devices['iPhone 15 Pro'], deviceScaleFactor: 2, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+  page = await context.newPage();
+  page.on('pageerror', (error: Error) => errors.push(`pageerror: ${error.message}`));
+  page.on('console', (message: { type(): string; text(): string }) => { if (message.type() === 'error' && !/ERR_TUNNEL|Failed to load resource|ERR_NAME_NOT_RESOLVED/.test(message.text())) errors.push(message.text()); });
+
+  // ── Test-Doppelgänger: GitHub-REST-API ──
+  await page.route('https://api.github.com/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const request = route.request(); const url = new URL(request.url()); const method = request.method();
+    const json = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: body === null ? '' : JSON.stringify(body) });
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    const p = url.pathname;
+    if (p === '/user') return json(200, { login: 'testuser', id: 1, name: 'Test', avatar_url: '' });
+    if (p === '/user/repos') return json(200, [{ full_name: 'testuser/agentix-workspace', name: 'agentix-workspace', owner: { login: 'testuser' }, private: false, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() }]);
+    if (p === '/repos/testuser/agentix-workspace') return json(200, { full_name: 'testuser/agentix-workspace', private: false, default_branch: 'main', visibility: 'public', permissions: { admin: true, push: true } });
+    if (p === '/repos/testuser/agentix-workspace/actions/secrets/public-key') return json(200, { key_id: 'key-1', key: Buffer.from(keypair.publicKey).toString('base64') });
+    const secret = p.match(/^\/repos\/testuser\/agentix-workspace\/actions\/secrets\/([A-Z0-9_]+)$/);
+    if (secret && method === 'PUT') {
+      const body = JSON.parse(request.postData() ?? '{}');
+      const plain = sodium.crypto_box_seal_open(Buffer.from(body.encrypted_value, 'base64'), keypair.publicKey, keypair.privateKey);
+      github.secrets.set(secret[1], Buffer.from(plain).toString('utf8'));
+      return json(201, null);
+    }
+    const contents = p.match(/^\/repos\/testuser\/agentix-workspace\/contents\/(.+)$/);
+    if (contents) {
+      const file = decodeURIComponent(contents[1]);
+      if (method === 'GET') return github.files.has(file) ? json(200, { sha: 'sha-' + file, encoding: 'base64', content: github.files.get(file)!.toString('base64') }) : json(404, { message: 'Not Found' });
+      if (method === 'PUT') { const body = JSON.parse(request.postData() ?? '{}'); github.files.set(file, Buffer.from(body.content, 'base64')); return json(201, { content: { path: file } }); }
+    }
+    const dispatch = p.match(/^\/repos\/testuser\/agentix-workspace\/actions\/workflows\/agentix-worker\.yml\/dispatches$/);
+    if (dispatch && method === 'POST') { const body = JSON.parse(request.postData() ?? '{}'); github.dispatches.push(body.inputs ?? {}); startWorker(body.inputs ?? {}); return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }); }
+    return json(404, { message: `Test-Doppelgänger: ${method} ${p} nicht definiert` });
+  });
+  // ── Test-Doppelgänger: Modellanbieter (HTTPS-Endpunkt → lokaler Skript-Server) ──
+  await page.route('https://llm.e2e.test/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    const target = request.url().replace('https://llm.e2e.test/v1', model.url);
+    const response = await fetch(target, { method: request.method(), headers: { 'content-type': 'application/json' }, body: request.postData() ?? undefined });
+    const headers: Record<string, string> = { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*', 'content-type': 'application/json' };
+    response.headers.forEach((value: string, key: string) => { if (key.startsWith('x-ratelimit')) headers[key] = value; });
+    return route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
+  });
+}, 240_000);
+
+afterAll(async () => {
+  for (const child of runners) child.kill('SIGKILL');
+  preview?.kill(); await browser?.close(); await model?.close();
+  if (tmp && !process.env.AGENTIX_KEEP_TMP) await fs.rm(tmp, { recursive: true, force: true });
+});
+
+describe('Agentix im Browser (iPhone)', () => {
+  it('Navigation: alle Bereiche öffnen ohne Laufzeitfehler', async () => {
+    await page.goto(BASE, { waitUntil: 'networkidle' });
+    await page.getByRole('heading', { name: /Was möchtest du/ }).waitFor();
+    await shot('01-start');
+    const sections = ['Projekte', 'Agenten', 'Aufgaben', 'Model Hub', 'Tools', 'Dateien', 'Ressourcen', 'Automatisierungen', 'Einstellungen'];
+    for (const label of sections) {
+      await page.getByRole('button', { name: 'Navigation öffnen' }).click();
+      await page.locator('.drawer.open').getByRole('button', { name: label, exact: true }).first().click();
+      await page.locator('.topbar-title', { hasText: label }).waitFor();
+    }
+    await shot('02-einstellungen-lokal');
+    expect(errors).toEqual([]);
+  }, 60_000);
+
+  it('Registrierung per E-Mail und Cloud-Datenbank (Regeln aktiv)', async () => {
+    await page.goto(`${BASE}#/setup`);
+    await page.getByRole('button', { name: 'Anmelden' }).first().click();
+    await page.getByRole('button', { name: 'Neues Konto erstellen' }).click();
+    await page.getByLabel('E-Mail').fill('nutzer@example.test');
+    await page.getByLabel('Passwort').fill('sicheres-passwort-1');
+    await page.getByRole('button', { name: 'Konto erstellen' }).click();
+    await page.locator('.avatar').waitFor({ timeout: 20_000 });
+    await page.getByText('Lesen und Schreiben im eigenen Bereich funktioniert').waitFor({ timeout: 20_000 });
+    await shot('03-setup-konto');
+  }, 60_000);
+
+  it('Setup-Assistent: Tresor, GitHub, Repository, Worker-Installation mit verschlüsselten Secrets', async () => {
+    const vault = await openStep('Schlüsseltresor');
+    await vault.getByLabel('Passphrase', { exact: true }).fill('meine-tresor-passphrase');
+    await vault.getByLabel('Passphrase wiederholen').fill('meine-tresor-passphrase');
+    await vault.getByRole('button', { name: 'Tresor anlegen' }).click();
+    await page.getByText('Tresor angelegt.').waitFor();
+    const gh = await openStep('GitHub verbinden');
+    await gh.getByLabel('GitHub-Token').fill('github_pat_TESTDOUBLE');
+    await gh.getByRole('button', { name: 'Prüfen & speichern' }).click();
+    await gh.getByText('Verbunden als').waitFor();
+    const repo = await openStep('Projekt-Repository');
+    await repo.getByLabel('Repository wählen').selectOption('testuser/agentix-workspace');
+    await repo.getByRole('button', { name: 'Verwenden' }).click();
+    await page.getByText('Projekt-Repository: testuser/agentix-workspace').waitFor();
+    const worker = await openStep('Cloud-Worker installieren');
+    await worker.getByRole('button', { name: 'Worker installieren', exact: true }).click();
+    await worker.getByText('Installation gespeichert').waitFor({ timeout: 30_000 });
+    await shot('04-worker-installiert');
+    // Das ins Repository geschriebene Runner-Bundle ist bitgenau das ausgelieferte (SHA-256).
+    const bundle = await fs.readFile(RUNNER);
+    expect(createHash('sha256').update(github.files.get('.agentix/runner.mjs')!).digest('hex')).toBe(createHash('sha256').update(bundle).digest('hex'));
+    expect(github.files.get('.github/workflows/agentix-worker.yml')!.toString()).toContain('workflow_dispatch');
+    // Secrets wurden per Sealed Box verschlüsselt und sind mit dem privaten Schlüssel lesbar.
+    expect(github.secrets.get('AGENTIX_FIREBASE_PROJECT_ID')).toBe(PROJECT);
+    const refresh = github.secrets.get('AGENTIX_REFRESH_TOKEN')!;
+    const exchange = await (await fetch(`http://${AUTH_HOST}/securetoken.googleapis.com/v1/token?key=${API_KEY}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(refresh)}` })).json();
+    expect(exchange.user_id).toBeTruthy();
+    // Testlauf: der Worker meldet sich über Firestore zurück
+    await worker.getByRole('button', { name: 'Testlauf starten' }).click();
+    await worker.getByText('Worker hat sich gemeldet').waitFor({ timeout: 45_000 });
+    await shot('05-worker-test');
+  }, 120_000);
+
+  it('Provider einrichten, testen und kostenlose Modelle registrieren', async () => {
+    const providersStep = await openStep('KI-Provider');
+    await providersStep.locator('.provider-head', { hasText: 'Eigener OpenAI-kompatibler Endpunkt' }).click();
+    const form = providersStep.locator('.provider-form');
+    await form.getByLabel('Name').fill('E2E-Testmodell');
+    await form.getByLabel('HTTPS-Basis-URL (OpenAI-kompatibel)').fill('https://llm.e2e.test/v1');
+    await form.getByLabel('API-Key').fill('e2e-schluessel');
+    await form.locator('label.confirm input').check();
+    await form.getByRole('button', { name: 'Speichern' }).click();
+    await form.getByText(/Gespeichert/).waitFor();
+    await form.getByRole('button', { name: 'Testen & Modelle registrieren' }).click();
+    await form.getByText(/Test erfolgreich/).waitFor({ timeout: 30_000 });
+    await shot('06-provider');
+  }, 90_000);
+
+  it('Agentenauftrag: Live-Timeline, Worker-Abbruch, Recovery, Ergebnis', async () => {
+    // Für den Runner zeigt der Endpunkt auf den lokalen Skript-Server (der Browser nutzt weiter die HTTPS-Adresse über den Test-Doppelgänger).
+    await page.goto(`${BASE}#/chat`);
+    await page.getByRole('button', { name: 'Arbeitsmodus wählen' }).click();
+    await page.getByText('Agentenmodus (Cloud-Worker)').click();
+    await page.getByRole('button', { name: 'Fertig' }).click();
+    const uidValue = await until(async () => {
+      const accounts = await (await fetch(`http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:query`, { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: '{}' })).json();
+      return accounts.userInfo?.find((info: { email: string }) => info.email === 'nutzer@example.test')?.localId as string | undefined;
+    }, 10_000, 'Nutzer-ID');
+    const providers = await adminQuery(`users/${uidValue}`, 'providers');
+    const custom = providers.find((provider) => String(provider.id).startsWith('custom_'))!;
+    await adminSet(`users/${uidValue}/providers/${custom.id}`, { ...custom, baseUrl: model.url });
+    await page.getByLabel('Nachricht').fill('Schreibe eine Notiz, führe eine Python-Auswertung aus und packe die Ergebnisse in ein Archiv.');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    await page.locator('.run-card').waitFor({ timeout: 15_000 });
+    await page.getByText('Aufgabenplan erstellt').waitFor({ timeout: 45_000 });
+    await shot('07-live-timeline');
+    // Worker hart beenden, sobald die erste Aufgabe gesichert ist
+    const runs = await until(async () => { const list = await adminQuery(`users/${uidValue}`, 'runs'); return list.find((run) => (run.checkpointSeq as number) >= 1) ?? null; }, 60_000, 'erster Checkpoint');
+    const firstWorker = runners.at(-1)!;
+    firstWorker.kill('SIGKILL');
+    await page.getByText('Der Worker meldet sich nicht mehr').waitFor({ timeout: 20_000 });
+    await shot('08-worker-verloren');
+    await page.getByRole('button', { name: 'Neuen Worker starten' }).first().click();
+    await page.getByText(/Fertig: notes\/plan\.md/).first().waitFor({ timeout: 90_000 });
+    await shot('09-abgeschlossen');
+    const final = (await adminGet(`users/${uidValue}/runs/${runs.id}`))!;
+    expect(final.status).toBe('completed');
+    expect(github.dispatches.filter((inputs) => inputs.run_id === runs.id).length).toBe(2);
+    const titles = (await adminQuery(`users/${uidValue}/runs/${runs.id}`, 'events')).flatMap((batch) => (batch.events as Array<{ title: string }>).map((event) => event.title));
+    expect(titles.some((title) => /Checkpoint #\d+ geladen/.test(title))).toBe(true);
+  }, 240_000);
+
+  it('Arbeitsbereich: Aktivitätsgruppen, Aufgabenbaum, Subagents, Dateien mit Diff, Ergebnisse, Checkpoints', async () => {
+    await page.locator('.workspace-bar').click();
+    const sheet = page.locator('.sheet');
+    await sheet.locator('.group-line').first().click();
+    await sheet.locator('.group-events .ev').first().waitFor();
+    await shot('10-aktivitaet');
+    await sheet.getByRole('tab', { name: /Aufgaben/ }).click();
+    for (const title of ['Notiz schreiben', 'Python-Auswertung', 'Archiv bauen']) await sheet.locator('.tree-line', { hasText: title }).filter({ hasText: 'Abgeschlossen' }).first().waitFor();
+    await shot('11-aufgaben');
+    await sheet.getByRole('tab', { name: /Agenten/ }).click();
+    await sheet.locator('.agent-card', { hasText: 'Testing Agent' }).filter({ hasText: 'scripted-1' }).first().waitFor();
+    await shot('12-agenten');
+    await sheet.getByRole('tab', { name: /Dateien/ }).click();
+    await sheet.locator('.file-row', { hasText: 'notes/plan.md' }).click();
+    await page.locator('.diff-line.add', { hasText: '# Plan' }).first().waitFor();
+    await shot('13-datei-diff');
+    await page.getByRole('button', { name: 'Schließen' }).last().click();
+    await sheet.getByRole('tab', { name: /Ergebnisse/ }).click();
+    await sheet.locator('.thumb img').first().waitFor();
+    await shot('14-ergebnisse');
+    await sheet.getByRole('tab', { name: /Checkpoints/ }).click();
+    await sheet.locator('.checkpoints li').first().waitFor();
+    expect(await sheet.locator('.checkpoints li').count()).toBeGreaterThanOrEqual(3);
+    await shot('15-checkpoints');
+    await page.getByRole('button', { name: 'Schließen' }).last().click();
+  }, 90_000);
+
+  it('Ressourcen-Dashboard zeigt gemessene und vom Anbieter bestätigte Werte korrekt gekennzeichnet', async () => {
+    await page.goto(`${BASE}#/resources`);
+    await page.getByText('E2E-Testmodell').first().waitFor();
+    await page.getByText('vom Anbieter bestätigt').first().waitFor({ timeout: 20_000 });
+    await page.getByText('direkt gemessen').first().waitFor();
+    await shot('16-ressourcen');
+    await page.goto(`${BASE}#/hub`);
+    await page.getByRole('tab', { name: /Mein Verzeichnis/ }).click();
+    await page.getByText('Scripted Test Model').first().waitFor();
+    await shot('17-hub-verzeichnis');
+    await page.goto(`${BASE}#/settings`);
+    await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
+    expect(errors).toEqual([]);
+  }, 60_000);
+});

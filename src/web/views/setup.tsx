@@ -15,7 +15,7 @@ import { Button, Card, Field, PageHeader, Pill, Toggle } from '../ui/primitives'
 import { VaultUnlock } from './settings';
 
 function Step({ n, title, done, children, open }: { n: number; title: string; done: boolean | null; children: preact.ComponentChildren; open?: boolean }) {
-  const [expanded, setExpanded] = useState(open ?? !done);
+  const [expanded, setExpanded] = useState(Boolean(open));
   useEffect(() => { if (open) setExpanded(true); }, [open]);
   return (
     <section class={`step ${done ? 'done' : ''}`}>
@@ -179,7 +179,8 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
   const [key, setKey] = useState(''); const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? ''); const [label, setLabel] = useState(existing?.label ?? '');
   const [confirmed, setConfirmed] = useState(existing?.freeConfirmed ?? false); const [busy, setBusy] = useState(false); const [result, setResult] = useState<string | null>(null);
   const isCustom = template.id === 'custom';
-  const providerId = existing?.id ?? (isCustom ? `custom_${Math.random().toString(36).slice(2, 8)}` : template.id);
+  const [customId] = useState(() => `custom_${Math.random().toString(36).slice(2, 8)}`);
+  const providerId = existing?.id ?? (isCustom ? customId : template.id);
   const secretName = template.id === 'github-models' ? null : isCustom ? `CUSTOM_${providerId.slice(7).toUpperCase()}_API_KEY` : template.runnerSecret;
   const hasKey = template.id === 'github-models' ? Boolean(secrets.value?.GITHUB_PAT) : Boolean(secretName && secrets.value?.[secretName]);
   const save = async () => {

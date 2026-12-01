@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.runner.json",
     "test": "vitest run",
     "test:emulator": "firebase emulators:exec --only auth,firestore --project demo-agentix \"vitest run --config vitest.emulator.config.ts\"",
-    "test:e2e": "node tests/e2e/run-e2e.mjs"
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:all": "vitest run && vitest run --config vitest.emulator.config.ts && vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@preact/signals": "^2.11.4",

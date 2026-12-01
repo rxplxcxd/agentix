@@ -30,17 +30,18 @@ async function ensureChat(chatId: string | null, title: string, projectId: strin
   return id;
 }
 
-function useStickToBottom(dep: unknown) {
+function useStickToBottom(dep: unknown, enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [away, setAway] = useState(false);
   useEffect(() => {
     const el = ref.current; if (!el) return;
-    const onScroll = () => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; };
+    const onScroll = () => { const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120; stick.current = near; setAway(!near); };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
-  useLayoutEffect(() => { const el = ref.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [dep]);
-  return { ref, jump: () => { const el = ref.current; if (el) { stick.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); } } };
+  useLayoutEffect(() => { const el = ref.current; if (!el) return; if (!enabled) { el.scrollTop = 0; stick.current = true; setAway(false); return; } if (stick.current) el.scrollTop = el.scrollHeight; }, [dep, enabled]);
+  return { ref, away: enabled && away, jump: () => { const el = ref.current; if (el) { stick.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); } } };
 }
 
 function MessageView({ message, run, onWorkspace, onFile }: { message: ChatMessage; run: Run | null; onWorkspace: (run: Run) => void; onFile: (run: Run, path: string) => void }) {
@@ -146,7 +147,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const desktop = useMedia('(min-width: 1100px)');
   const touch = useMedia('(pointer: coarse)');
-  const { ref: scrollRef, jump } = useStickToBottom(`${messages?.length}:${stream?.text.length}:${chatRuns.map((run) => run.updatedAt).join()}`);
+
 
   useEffect(() => { setProjectId(chat?.projectId ?? null); setWorkspaceRun(null); setStream(null); }, [chatId]);
   useEffect(() => { void chooseChatModel(preferred).then((route) => setChatModel(route.chosen?.id ?? null)); }, [preferred, models.value, secrets.value]);
@@ -178,6 +179,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
 
   const openWorkspace = (run: Run) => { setWorkspaceRun(run.id); if (!desktop) setMobileWorkspace(true); };
   const empty = !chatId || (messages && !messages.length && !stream);
+  const { ref: scrollRef, jump, away } = useStickToBottom(`${chatId}:${messages?.length}:${stream?.text.length}:${chatRuns.map((run) => run.updatedAt).join()}`, !empty);
 
   return (
     <div class={`chat-layout ${desktop && activeRun ? 'with-workspace' : ''}`}>
@@ -209,8 +211,9 @@ export function ChatView({ chatId }: { chatId: string | null }) {
             </div>
           )}
         </div>
-        <button type="button" class="jump-btn" onClick={jump} aria-label="Zum Ende springen"><Icon name="down" size={16} /></button>
+        {away ? <button type="button" class="jump-btn" onClick={jump} aria-label="Zum Ende springen"><Icon name="down" size={16} /></button> : null}
         <form class="composer-wrap" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          {!desktop && activeRun ? <button type="button" class="workspace-bar" onClick={() => setMobileWorkspace(true)}><span class={`run-orb ${activeRun.status}`} /><span class="clamp1">{activeRun.currentActivity || activeRun.title}</span><strong>Arbeitsbereich</strong><Icon name="chevron" size={14} /></button> : null}
           {modeIssues.length ? <div class="mode-issues">{modeIssues.map((issue) => <div key={issue.mode + issue.message} class={`run-note ${issue.severity === 'blocking' ? 'error' : ''}`}><Icon name="alert" size={14} /> {MODES.find((mode) => mode.id === issue.mode)?.label}: {issue.message}</div>)}</div> : null}
           <div class={`composer ${agent ? 'agent' : ''}`}>
             {agent || modes.length ? <div class="composer-chips">{agent ? <Pill tone="violet" dot>Agent</Pill> : null}{modes.map((id) => <button type="button" key={id} class="chip active" onClick={() => setModes(modes.filter((mode) => mode !== id))}>{MODES.find((mode) => mode.id === id)?.label} <Icon name="close" size={11} /></button>)}</div> : null}
@@ -235,7 +238,6 @@ export function ChatView({ chatId }: { chatId: string | null }) {
         </form>
       </section>
       {desktop && activeRun ? <aside class="workspace-pane"><WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /></aside> : null}
-      {!desktop && activeRun ? <button type="button" class="workspace-fab" onClick={() => setMobileWorkspace(true)}><span class={`run-orb ${activeRun.status}`} />Arbeitsbereich</button> : null}
       <Sheet open={!desktop && mobileWorkspace && Boolean(activeRun)} title="Arbeitsbereich" onClose={() => setMobileWorkspace(false)} wide>{activeRun ? <WorkspacePanel run={activeRun} tab={workspaceTab} onTab={setWorkspaceTab} /> : null}</Sheet>
       <ModesSheet open={modesOpen} onClose={() => setModesOpen(false)} modes={modes} setModes={setModes} agent={agent} setAgent={(value) => { if (value && !cloud.value) { toast('Agentenaufträge brauchen die Cloud-Anmeldung.', 'error'); return; } setAgent(value); }} />
     </div>

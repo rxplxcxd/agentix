@@ -77,7 +77,7 @@ function RunAgentsCard({ run }: { run: Run }) {
   const data = useRunData(run.id);
   const [file, setFile] = useState<string | null>(null);
   return (
-    <Card title={<span class="row-gap"><StatusPill status={run.status} /> <span class="clamp1">{run.title}</span></span>} actions={<div class="row-gap"><RunControls run={run} compact /><Button size="sm" variant="ghost" onClick={() => run.chatId && navigate('chat', run.chatId)}>Chat</Button></div>}>
+    <Card title={<span class="row-gap"><StatusPill status={run.status} /> <span class="clamp1">{run.title}</span></span>} actions={<div class="row-gap"><RunControls run={run} compact now={Date.now()} /><Button size="sm" variant="ghost" onClick={() => run.chatId && navigate('chat', run.chatId)}>Chat</Button></div>}>
       <p class="muted small">{run.currentActivity}</p>
       <AgentsPanel agents={data.agents} events={data.events} tasks={data.tasks} onOpenFile={setFile} />
       <Sheet open={Boolean(file)} title="Datei" onClose={() => setFile(null)} wide>{file ? <FileDetail path={file} events={data.events} artifacts={data.artifacts} run={run} /> : null}</Sheet>
@@ -112,7 +112,7 @@ function RunTaskCard({ run, open, onOpen }: { run: Run; open: boolean; onOpen: (
         <Icon name="down" size={15} class={`ev-chev ${open ? 'open' : ''}`} />
       </button>
       {progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" /> : null}
-      {open ? <div class="task-run-body"><div class="row-between"><RunControls run={run} />{run.chatId ? <Button size="sm" variant="ghost" icon="chat" onClick={() => navigate('chat', run.chatId!)}>Im Chat öffnen</Button> : null}</div><TasksPanel tasks={tasks} agents={agents} /></div> : null}
+      {open ? <div class="task-run-body"><div class="row-between"><RunControls run={run} now={now} />{run.chatId ? <Button size="sm" variant="ghost" icon="chat" onClick={() => navigate('chat', run.chatId!)}>Im Chat öffnen</Button> : null}</div><TasksPanel tasks={tasks} agents={agents} /></div> : null}
     </article>
   );
 }

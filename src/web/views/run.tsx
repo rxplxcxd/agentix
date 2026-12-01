@@ -97,9 +97,12 @@ export function Timeline({ events, agents, onOpenFile, limit = 40, agentId = nul
 
 function elapsed(run: Run, now: number) { return run.startedAt ? (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt) : null; }
 
-export function RunControls({ run, compact }: { run: Run; compact?: boolean }) {
+export function RunControls({ run, compact, now }: { run: Run; compact?: boolean; now?: number }) {
   const { ask, dialog } = useConfirm();
   const active = ['running', 'waiting', 'ready', 'pending'].includes(run.status);
+  // Lease abgelaufen: der Worker hat sich ohne Abmeldung beendet (Absturz, Sitzungsende) – Recovery anbieten.
+  const stale = run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < (now ?? Date.now()));
+  if (stale) return <div class="run-controls"><Button size="sm" variant="primary" icon="play" onClick={() => void resumeRun(run)}>Neuen Worker starten</Button>{dialog}</div>;
   return (
     <div class="run-controls">
       {run.status === 'running' || (run.status === 'ready' && run.lease) ? <Button size="sm" icon="pause" onClick={() => void pauseRun(run)} disabled={run.control?.pauseRequested}>{run.control?.pauseRequested ? 'Pausiert gleich…' : compact ? '' : 'Pausieren'}</Button> : null}
@@ -127,7 +130,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
           <span class="run-title"><strong>{run.currentActivity || run.title}</strong><small><StatusPill status={run.status} />{progress.total ? <span>{progress.done}/{progress.total} Aufgaben</span> : null}{subagents.length ? <span>{subagents.length} Subagents</span> : null}{time != null ? <span>{formatDuration(time)}</span> : null}{run.checkpointSeq ? <span>Checkpoint #{run.checkpointSeq}</span> : null}</small></span>
           <Icon name="down" size={16} class={`ev-chev ${expanded ? 'open' : ''}`} />
         </button>
-        <div class="run-head-actions"><RunControls run={run} compact /><Button size="sm" variant="ghost" icon="panel" onClick={onOpenWorkspace} aria-label="Arbeitsbereich öffnen">Details</Button></div>
+        <div class="run-head-actions"><RunControls run={run} compact now={now} /><Button size="sm" variant="ghost" icon="panel" onClick={onOpenWorkspace} aria-label="Arbeitsbereich öffnen">Details</Button></div>
       </header>
       {progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}
       {run.pendingApproval ? (
@@ -137,6 +140,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
           <div class="approval-actions"><Button size="sm" variant="primary" icon="check" onClick={() => void answerApproval(run, 'approved')}>Erlauben</Button><Button size="sm" onClick={() => void answerApproval(run, 'denied')}>Ablehnen</Button></div>
         </div>
       ) : null}
+      {run.status === 'running' && (!run.lease || Date.parse(run.lease.expiresAt) < now) ? <div class="run-note error"><Icon name="alert" size={15} /> Der Worker meldet sich nicht mehr (Lease seit {relTime(run.lease?.expiresAt ?? run.updatedAt, now)} abgelaufen). Der Stand ist bis zum letzten Checkpoint gesichert – ein neuer Worker setzt dort fort.</div> : null}
       {run.waitingReason && !run.pendingApproval && ['waiting', 'paused', 'ready'].includes(run.status) ? <div class="run-note"><Icon name="info" size={15} /> {run.waitingReason}{run.nextWakeAt ? ` · nächster Versuch ${relTime(run.nextWakeAt, now)}` : ''}</div> : null}
       {run.error && run.status === 'failed' ? <div class="run-note error"><Icon name="alert" size={15} /> {run.error}</div> : null}
       <Collapse open={expanded}>
@@ -384,11 +388,12 @@ export type WorkspaceTab = 'activity' | 'tasks' | 'agents' | 'files' | 'results'
 /** Einheitlicher Agent Workspace (Desktop: Seitenleiste, Mobil: Sheet mit Tabs). */
 export function WorkspacePanel({ run, tab, onTab }: { run: Run; tab: WorkspaceTab; onTab: (tab: WorkspaceTab) => void }) {
   const data = useRunData(run.id);
+  const now = useNow(2000);
   const [file, setFile] = useState<string | null>(null);
   const errors = data.events.filter((event) => event.status === 'error').length;
   return (
     <div class="workspace">
-      <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact /></div>
+      <div class="workspace-head"><StatusPill status={run.status} /><strong class="clamp1">{run.title}</strong><RunControls run={run} compact now={now} /></div>
       <Tabs compact value={tab} onChange={onTab} tabs={[
         { id: 'activity', label: 'Aktivität', icon: 'sparkle', count: errors || null },
         { id: 'tasks', label: 'Aufgaben', icon: 'tasks', count: data.tasks.length - 1 > 0 ? data.tasks.length - 1 : null },
