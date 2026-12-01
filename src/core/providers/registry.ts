@@ -38,31 +38,24 @@ export interface ProviderTemplate {
   /** Im Runner ohne Zusatzschlüssel nutzbar (z. B. GitHub Models mit GITHUB_TOKEN). */
   runnerBuiltin: boolean;
   local: boolean;
+  /** Dienst eingestellt – wird nie aufgerufen und nur zur Erklärung angezeigt. */
+  retired?: { at: string; source: string } | null;
 }
 
 const VERIFIED = '2026-11-30';
 
 export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
   {
-    id: 'github-models', label: 'GitHub Models', kind: 'openai', baseUrl: 'https://models.github.ai/inference',
-    keyRequired: true, keyLabel: 'GitHub-Token mit Berechtigung „Models: read“', keyUrl: 'https://github.com/settings/personal-access-tokens/new', signupUrl: 'https://github.com/signup',
-    docsUrl: 'https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models',
-    defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
-    freeTierSummary: 'Kostenlose, ratenbegrenzte Nutzung für jedes GitHub-Konto. Kosten entstehen nur bei aktivem Paid-Opt-in.',
-    limits: [
-      { metric: 'requests', window: 'minute', value: 15, scope: 'model', tier: 'low', note: 'Copilot Free' },
-      { metric: 'requests', window: 'day', value: 150, scope: 'model', tier: 'low', note: 'Copilot Free' },
-      { metric: 'requests', window: 'minute', value: 10, scope: 'model', tier: 'high', note: 'Copilot Free' },
-      { metric: 'requests', window: 'day', value: 50, scope: 'model', tier: 'high', note: 'Copilot Free' },
-      { metric: 'input-tokens-per-request', window: 'request', value: 8000, scope: 'model', note: 'Copilot Free' },
-      { metric: 'output-tokens-per-request', window: 'request', value: 4000, scope: 'model', note: 'Copilot Free' },
-    ],
-    limitsVerifiedAt: VERIFIED,
-    sources: [{ label: 'GitHub Docs – Prototyping with AI models', url: 'https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'GITHUB_TOKEN', modelsEndpoint: true, statusEndpoint: null,
-    suggestedModels: ['openai/gpt-4.1-mini', 'openai/gpt-4.1', 'meta/llama-3.3-70b-instruct', 'mistral-ai/mistral-small-2503', 'deepseek/deepseek-v3-0324'],
-    notes: ['Im GitHub-Actions-Runner ohne zusätzlichen Schlüssel über GITHUB_TOKEN (permissions: models: read) nutzbar.', 'Kleine Kontextgrenzen im Free-Tier (8 000 Input-Tokens pro Anfrage).'],
-    runnerBuiltin: true, local: false,
+    id: 'github-models', label: 'GitHub Models (eingestellt)', kind: 'openai', baseUrl: 'https://models.github.ai/inference',
+    keyRequired: true, keyLabel: 'GitHub-Token', keyUrl: null, signupUrl: null,
+    docsUrl: 'https://github.blog/changelog/2026-07-30-github-models-is-now-retired/',
+    defaultCostClass: 'unknown', freeRequiresConfirmation: true,
+    freeTierSummary: 'GitHub hat GitHub Models am 30.07.2026 eingestellt (Katalog, Inferenz-API und Playground). Eine CI-Prüfung am 01.12.2026 bestätigt: die Endpunkte liefern keine Modellantworten mehr.',
+    limits: [], limitsVerifiedAt: '2026-12-01',
+    sources: [{ label: 'GitHub Changelog – GitHub Models is now retired', url: 'https://github.blog/changelog/2026-07-30-github-models-is-now-retired/' }],
+    dailyResetTimeZone: null, browserCors: false, runnerSecret: 'GITHUB_TOKEN', modelsEndpoint: false, statusEndpoint: null,
+    suggestedModels: [], notes: ['Nicht mehr nutzbar.'], runnerBuiltin: false, local: false,
+    retired: { at: '2026-07-30', source: 'https://github.blog/changelog/2026-07-30-github-models-is-now-retired/' },
   },
   {
     id: 'openrouter', label: 'OpenRouter (:free-Modelle)', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1',
@@ -101,7 +94,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Free-Plan ohne Karte, Limits pro Modell und Organisation (live über Rate-Limit-Header).',
     limits: [], limitsVerifiedAt: VERIFIED,
     sources: [{ label: 'Groq – Rate limits', url: 'https://console.groq.com/docs/rate-limits' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'GROQ_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: true, runnerSecret: 'GROQ_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'], notes: ['Mit hinterlegter Zahlungsmethode wechselt das Konto in den kostenpflichtigen Developer-Tarif.'],
     runnerBuiltin: false, local: false,
   },
@@ -112,7 +105,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
     freeTierSummary: 'Kostenloser „Experiment“-Plan mit Telefonverifizierung; Limits im Konto sichtbar.',
     limits: [], limitsVerifiedAt: null, sources: [{ label: 'Mistral – Tiers', url: 'https://docs.mistral.ai/deployment/laplateforme/tier/' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'MISTRAL_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: true, runnerSecret: 'MISTRAL_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: ['mistral-small-latest'], notes: ['Limits nicht offiziell verifiziert → UNKNOWN.'], runnerBuiltin: false, local: false,
   },
   {
@@ -122,7 +115,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
     freeTierSummary: 'Kleines monatliches Gratisguthaben; danach nur mit Zahlungsmethode.',
     limits: [], limitsVerifiedAt: null, sources: [{ label: 'Hugging Face – Inference Providers pricing', url: 'https://huggingface.co/docs/inference-providers/pricing' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'HF_TOKEN', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: true, runnerSecret: 'HF_TOKEN', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: [], notes: [], runnerBuiltin: false, local: false,
   },
   {
@@ -132,7 +125,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     defaultCostClass: 'free-tier', freeRequiresConfirmation: true,
     freeTierSummary: 'Free-Plan für leichte Nutzung; konkrete Limits nicht veröffentlicht.',
     limits: [], limitsVerifiedAt: null, sources: [{ label: 'Ollama – Pricing', url: 'https://ollama.com/pricing' }],
-    dailyResetTimeZone: null, browserCors: 'unknown', runnerSecret: 'OLLAMA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
+    dailyResetTimeZone: null, browserCors: false, runnerSecret: 'OLLAMA_API_KEY', modelsEndpoint: true, statusEndpoint: null,
     suggestedModels: [], notes: ['Limits UNKNOWN.'], runnerBuiltin: false, local: false,
   },
   {
@@ -142,7 +135,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     freeTierSummary: 'Läuft im GitHub-Actions-Runner auf der CPU. Keine API-Limits, aber langsam und durch 16 GB RAM begrenzt.',
     limits: [], limitsVerifiedAt: VERIFIED, sources: [{ label: 'GitHub-hosted runners – Hardware', url: 'https://docs.github.com/en/actions/reference/runners/github-hosted-runners' }],
     dailyResetTimeZone: null, browserCors: false, runnerSecret: '', modelsEndpoint: true, statusEndpoint: null,
-    suggestedModels: ['qwen2.5-coder:7b', 'qwen3:4b', 'llama3.2:3b'], notes: ['Modellgewichte werden im Actions-Cache (max. 10 GB pro Repo) gehalten.'], runnerBuiltin: true, local: true,
+    suggestedModels: ['hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M'], notes: ['Modellgewichte werden im Actions-Cache (max. 10 GB pro Repo) gehalten.', 'Kontextfenster im Runner: 16 384 Tokens (OLLAMA_CONTEXT_LENGTH).'], runnerBuiltin: true, local: true,
   },
   {
     id: 'ollama-local', label: 'Ollama auf eigenem PC (optional)', kind: 'openai', baseUrl: 'http://127.0.0.1:11434/v1',
@@ -179,7 +172,7 @@ export function providerTemplate(id: string): ProviderTemplate | null {
 /** Kostenklasse eines konkreten Modells. */
 export function modelCostClass(providerTemplateId: string, model: string, pricing?: { inputPerMTok: number | null; outputPerMTok: number | null } | null): CostClass {
   const template = providerTemplate(providerTemplateId);
-  if (!template) return 'unknown';
+  if (!template || template.retired) return 'unknown';
   if (template.local) return 'local';
   if (template.id === 'openrouter') {
     if (model === 'openrouter/free' || model.endsWith(':free')) return 'free';

@@ -42,7 +42,7 @@ export async function ensureOllama(cacheDir: string, log: (text: string) => void
   const bin = await binary(cacheDir, log);
   const models = path.join(cacheDir, 'ollama', 'models');
   await fs.mkdir(models, { recursive: true });
-  server = spawn(bin, ['serve'], { env: { PATH: process.env.PATH, HOME: process.env.HOME, OLLAMA_HOST: HOST, OLLAMA_MODELS: models, OLLAMA_KEEP_ALIVE: '30m' }, stdio: 'ignore', detached: false });
+  server = spawn(bin, ['serve'], { env: { PATH: process.env.PATH, HOME: process.env.HOME, OLLAMA_HOST: HOST, OLLAMA_MODELS: models, OLLAMA_KEEP_ALIVE: '30m', OLLAMA_CONTEXT_LENGTH: process.env.OLLAMA_CONTEXT_LENGTH ?? '16384' }, stdio: 'ignore', detached: false });
   for (let attempt = 0; attempt < 60; attempt += 1) { if (await up()) return; await new Promise((resolve) => setTimeout(resolve, 500)); }
   throw new Error('Ollama-Server ist nicht gestartet.');
 }
@@ -71,6 +71,11 @@ export async function ensureModel(cacheDir: string, model: string, log: (text: s
   if (error) throw new Error(`Ollama pull: ${error}`);
   await fs.writeFile(path.join(cacheDir, '.changed'), new Date().toISOString());
   return true;
+}
+
+/** Tatsächliche Fähigkeiten laut Ollama (z. B. ["completion", "tools"]). */
+export async function modelCapabilities(model: string): Promise<string[] | null> {
+  try { const data = await (await fetch(`http://${HOST}/api/show`, { method: 'POST', body: JSON.stringify({ model }) })).json(); return Array.isArray(data.capabilities) ? data.capabilities : null; } catch { return null; }
 }
 
 export function stopOllama() { server?.kill(); server = null; }

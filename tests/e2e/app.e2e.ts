@@ -139,7 +139,7 @@ describe('Agentix im Browser (iPhone)', () => {
       await page.locator('.topbar-title', { hasText: label }).waitFor();
     }
     await shot('02-einstellungen-lokal');
-    expect(errors).toEqual([]);
+    expect(errors.join('\n')).toBe('');
   }, 60_000);
 
   it('Registrierung per E-Mail und Cloud-Datenbank (Regeln aktiv)', async () => {
@@ -275,6 +275,6 @@ describe('Agentix im Browser (iPhone)', () => {
     await shot('17-hub-verzeichnis');
     await page.goto(`${BASE}#/settings`);
     await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
-    expect(errors).toEqual([]);
+    expect(errors.join('\n')).toBe('');
   }, 60_000);
 });

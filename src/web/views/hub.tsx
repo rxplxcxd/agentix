@@ -5,13 +5,13 @@ import { providerTemplate } from '../../core/providers/registry';
 import { modelDocId, type ModelCapability, type ModelRecord } from '../../core/types';
 import { errorMessage, formatBytes, formatNumber } from '../../core/util';
 import { relTime } from '../hooks';
-import { githubModelsCatalog, huggingFaceGgufFiles, huggingFaceSearch, openRouterCatalog, providerCatalog, recordFromCatalog, runnerFit, type CatalogEntry } from '../services/catalog';
+import { huggingFaceGgufFiles, huggingFaceSearch, openRouterCatalog, providerCatalog, recordFromCatalog, runnerFit, type CatalogEntry } from '../services/catalog';
 import { browserEndpoint } from '../services/chat';
 import { db, effectiveSettings, models, providers, resources, secrets, toast } from '../state';
 import { Icon } from '../ui/icons';
 import { Button, Card, Empty, PageHeader, Pill, Sheet, Tabs, Toggle, useConfirm, VirtualList } from '../ui/primitives';
 
-type Source = 'free' | 'openrouter' | 'github-models' | 'huggingface' | 'installed';
+type Source = 'free' | 'openrouter' | 'huggingface' | 'installed';
 const CAP_LABEL: Record<string, string> = { chat: 'Chat', tools: 'Tool Calling', vision: 'Vision', reasoning: 'Reasoning', 'long-context': 'Langer Kontext', code: 'Code', json: 'JSON', streaming: 'Streaming' };
 const FIT_LABEL = { yes: 'passt in den Cloud-Runner (16 GB RAM)', tight: 'knapp – evtl. langsam', no: 'zu groß für den Cloud-Runner', unknown: 'Größe unbekannt' } as const;
 
@@ -166,7 +166,6 @@ export function HubView() {
       if (source === 'huggingface') { setEntries(query.trim().length >= 2 ? await huggingFaceSearch(query.trim(), { ggufOnly: true }) : []); return; }
       const lists: CatalogEntry[][] = [];
       if (source === 'openrouter' || source === 'free') lists.push(await openRouterCatalog().catch((err) => { setError(`OpenRouter: ${errorMessage(err)}`); return []; }));
-      if (source === 'github-models' || source === 'free') lists.push(await githubModelsCatalog(secrets.value?.GITHUB_PAT ?? null).catch((err) => { if (source === 'github-models') setError(`GitHub Models: ${errorMessage(err)}`); return []; }));
       if (source === 'free' && secrets.value) for (const provider of providers.value.filter((item) => !['openrouter', 'github-models', 'ollama-runner'].includes(item.templateId))) lists.push(await providerCatalog(provider).catch(() => []));
       setEntries(lists.flat());
     } finally { setLoading(false); }
@@ -180,7 +179,7 @@ export function HubView() {
   return (
     <div class="content">
       <PageHeader eyebrow="Modelle entdecken & verwalten" title="Model Hub" actions={<Pill tone={effectiveSettings.value.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{effectiveSettings.value.costPolicy.zeroCostMode ? 'FREE_ONLY' : 'Kosten erlaubt'}</Pill>}>Ein Katalogeintrag ist keine Recheninfrastruktur: Agentix zeigt getrennt, wo ein Modell läuft, wo Gewichte liegen und ob es getestet ist.</PageHeader>
-      <Tabs value={source} onChange={(value) => { setSource(value); setCompare([]); }} tabs={[{ id: 'free', label: 'Kostenlos nutzbar', icon: 'bolt' }, { id: 'openrouter', label: 'OpenRouter' }, { id: 'github-models', label: 'GitHub Models' }, { id: 'huggingface', label: 'Open Weights (HF)' }, { id: 'installed', label: 'Mein Verzeichnis', count: installed.length }]} />
+      <Tabs value={source} onChange={(value) => { setSource(value); setCompare([]); }} tabs={[{ id: 'free', label: 'Kostenlos nutzbar', icon: 'bolt' }, { id: 'openrouter', label: 'OpenRouter' }, { id: 'huggingface', label: 'Open Weights (HF)' }, { id: 'installed', label: 'Mein Verzeichnis', count: installed.length }]} />
       {source !== 'installed' ? (
         <div class="hub-filters">
           <form class="search-box" onSubmit={(event) => { event.preventDefault(); if (source === 'huggingface') void load(); }}><Icon name="search" size={16} /><input type="search" placeholder={source === 'huggingface' ? 'Modell suchen (z. B. qwen coder gguf) und Enter' : 'Filtern: Name, Anbieter…'} value={query} onInput={(event) => setQuery((event.target as HTMLInputElement).value)} aria-label="Suchen" /></form>

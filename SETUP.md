@@ -1,35 +1,104 @@
-# Freiraum einrichten
+# Einrichtung – Schritt für Schritt (nur Browser, kein Terminal)
 
-## GitHub-PWA mit deinem PC verbinden
+Diese Anleitung beschreibt **jede manuelle Handlung**, die du einmalig erledigen musst. Alles andere übernimmt der Einrichtungsassistent in Agentix (**Einstellungen → Einrichtungsassistent** bzw. `#/setup`). Dauer: ca. 15–20 Minuten.
 
-1. Installiere einmalig **Node.js 22 oder neuer** von [nodejs.org](https://nodejs.org/).
-2. Lade das ZIP aus dem Repository herunter und entpacke den **gesamten** Ordner dauerhaft. Starte keine `.bat` direkt aus dem ZIP-Fenster.
-3. Doppelklicke im entpackten Ordner auf `start-freiraum.bat`. `start-worker.bat` ist ein zweiter Name für denselben Startvorgang. Der PC-Dienst wird im Hintergrund gestartet und die GitHub-PWA geöffnet.
-4. In der PWA öffne **KI einrichten** und klicke auf **Diesen PC verbinden**. Richte danach beim ersten Start ein Speicherpasswort mit mindestens 12 Zeichen ein.
-5. Erlaube bei einer Browserabfrage den lokalen Netzwerkzugriff für `rxplxcxd.github.io`. Wenn der PC als offline angezeigt wird: Website-Einstellungen im Browser öffnen, lokalen Netzwerkzugriff erlauben, zur App zurückkehren und **Verbindung erneut prüfen** drücken.
-6. Provider-Keys werden direkt im Formular **Provider verbinden** eingetragen. Sie werden auf diesem PC verschlüsselt gespeichert. Schlüssel nicht in Chat, Screenshots, GitHub oder Projektdateien einfügen.
+> Grundregel für echten Null-Euro-Betrieb: **Hinterlege bei keinem Anbieter eine Zahlungsmethode.** Dann führt ein überschrittenes Limit zu einer Ablehnung (HTTP 429), nicht zu Kosten. Agentix blockiert zusätzlich jeden kostenpflichtigen Modellaufruf im Zero-Cost-Modus.
 
-Du brauchst kein Terminal, keinen Firebase-Login und keine Firebase-Einrichtung, um einen lokalen Provider oder Ollama zu verwenden. Der PC muss während der KI-Nutzung eingeschaltet bleiben. Auf jedem weiteren Gerät, das KI-Aufrufe ausführen soll, muss dessen eigener PC-Dienst laufen. Eine GitHub Page kann nicht auf den localhost eines anderen Geräts zugreifen.
+## 0. Was du brauchst
 
-## KI-Anbieter und lokale Modelle
+| Konto | Wofür | Kosten |
+|---|---|---|
+| GitHub (vorhanden) | Hosting der App (Pages), Cloud-Worker (Actions), Ergebnisdateien | kostenlos für öffentliche Repositories |
+| Firebase-Projekt `my-own-ai-agent-e5c05` (vorhanden) | Anmeldung, Datenbank (Aufträge, Ereignisse, Checkpoints) | Spark-Tarif, kostenlos, ohne Karte |
+| mindestens ein kostenloser KI-Anbieter | Sprachmodell | siehe Schritt 6 |
 
-- **OpenRouter, OpenAI, Groq, DeepSeek, Kimi/Moonshot, Together AI, Cerebras und Hugging Face Inference Providers:** Anbieter auswählen, Modell-ID laden oder eingeben und API-Key hinterlegen.
-- **Google AI Studio / Gemini:** eigener API-Key und dynamische Modellliste.
-- **Eigene Provider:** öffentliche HTTPS-Basis-URL hinzufügen, sofern sie den OpenAI Chat Completions-Endpunkt unterstützen.
-- **Ollama:** Ollama auf demselben PC installieren und starten. Danach in **Model Hub → Ollama Store** suchen, eine Variante wählen und installieren.
+## 1. Firebase-Konsole (einmalig, ca. 5 Minuten)
 
-Cloud-Modelle laufen beim jeweiligen Provider und lassen sich nicht lokal herunterladen. Cloud-Kosten und verbleibendes Free-Tier kann die App nicht unabhängig beim Provider verifizieren. `FREE_ONLY` verwendet nur Provider/Modelle, die ausdrücklich als kostenlos bestätigt wurden; bei Unsicherheit nicht freigeben.
+Öffne <https://console.firebase.google.com/project/my-own-ai-agent-e5c05>.
 
-## Google-Anmeldung und Cloud-Synchronisierung (optional)
+1. **Authentication → Sign-in method**
+   - **E-Mail/Passwort** aktivieren (empfohlen für das iPhone: in der Homescreen-App ist die Google-Anmeldung per Pop-up unter iOS nicht zuverlässig).
+   - **Google** aktivieren (für Safari/Desktop).
+2. **Authentication → Settings → Authorized domains**: `rxplxcxd.github.io` ist bereits eingetragen (geprüft am 30.11.2026). Nichts zu tun.
+3. **Firestore Database**: Falls noch keine Datenbank existiert, „Datenbank erstellen“ → Standort wählen → Produktionsmodus.
+4. **Firestore → Regeln**: Den Inhalt durch die Agentix-Regeln ersetzen und **Veröffentlichen**.
+   - Am einfachsten: in Agentix **Einrichtung → Schritt 1** auf „Regeln kopieren“ tippen (der Assistent erkennt automatisch, ob die neuen Regeln aktiv sind, und zeigt den direkten Link zur Konsole).
+   - Die Regeln erlauben jedem Konto ausschließlich den Zugriff auf `users/{eigene UID}/…` und lehnen Klartext-Schlüssel ab.
 
-Firebase wird nur gebraucht, wenn du Google-Login oder Cloud-Synchronisierung möchtest. Die lokale PWA und lokale Provider funktionieren auch ohne diese Dienste.
+## 2. In Agentix anmelden
 
-1. In Firebase Authentication Google als Anmeldeanbieter aktivieren und `rxplxcxd.github.io` zu den autorisierten Domains hinzufügen.
-2. Cloud Firestore aktivieren und die Regeln aus `firestore.rules` veröffentlichen.
-3. GitHub-Actions erneut ausführen, falls die Firebase-Konfiguration im Pages-Build geändert wurde.
+Agentix öffnen (<https://rxplxcxd.github.io/agentix/>) → **Anmelden** → E-Mail/Passwort (Konto erstellen) oder Google.
+Auf dem iPhone: in Safari öffnen → Teilen → **Zum Home-Bildschirm**. Danach in der Homescreen-App mit E-Mail/Passwort anmelden.
 
-Keine Abrechnung verknüpfen, wenn du Firebase ohne Billing nutzen willst. Firebase-Webkonfiguration ist für eine Web-App sichtbar und ersetzt keine Datenbank-Sicherheitsregeln. Realtime Database wird von dieser Version nicht verwendet.
+Der Assistent prüft in Schritt 1 automatisch, ob Lesen und Schreiben funktioniert.
 
-## Daten und Protokolle
+## 3. Schlüsseltresor anlegen
 
-Provider-Schlüssel und Worker-Protokolle liegen lokal unter `%LOCALAPPDATA%\FreiraumAgent`. Die Modellgewichte liegen am von Ollama konfigurierten Speicherort. Die PWA selbst wird von GitHub Pages ausgeliefert; sie führt ohne laufenden Worker weder lokale Modelle noch Agenten aus.
+Schritt 2: eine **Passphrase (≥ 10 Zeichen)** festlegen. Damit werden GitHub-Token und API-Schlüssel **im Browser** verschlüsselt (AES-256-GCM, PBKDF2 mit 600 000 Iterationen). In Firestore liegt nur Chiffretext. Die Passphrase ist **nicht wiederherstellbar** – sicher aufbewahren (z. B. Passwortmanager). Auf jedem Gerät entsperrst du den Tresor einmal pro Sitzung über das Schloss-Symbol oben rechts.
+
+## 4. GitHub-Token erstellen (Schritt 3)
+
+1. Im Assistenten **„Token auf GitHub erstellen“** antippen (öffnet github.com mit vorausgefüllten Werten).
+2. **Repository access → Only select repositories** → das Projekt-Repository wählen (z. B. `agentix-workspace`, siehe Schritt 5). Wenn es noch nicht existiert: zuerst auf github.com ein **öffentliches** Repository mit README anlegen.
+3. Berechtigungen (Repository permissions), falls nicht schon gesetzt:
+   - Contents: **Read and write**
+   - Workflows: **Read and write**
+   - Actions: **Read and write**
+   - Secrets: **Read and write**
+   - Pull requests: Read and write (optional)
+   - Models: Read (optional, für Browser-Tests von GitHub Models)
+4. „Generate token“ → Token kopieren → in Agentix einfügen → **Prüfen & speichern**. Agentix zeigt „Verbunden als …“.
+
+## 5. Projekt-Repository wählen (Schritt 4)
+
+Das Repository auswählen, in dem der Worker arbeiten soll → **Verwenden**.
+
+- **Öffentlich empfohlen**: Standard-Runner von GitHub Actions sind für öffentliche Repositories kostenlos und unbegrenzt.
+- **Privat** möglich: 2 000 Minuten/Monat im Free-Plan; ohne Zahlungsmethode stoppen Läufe danach.
+- GitHub erlaubt Actions nur für Tätigkeiten am Softwareprojekt des jeweiligen Repositorys. Deshalb läuft der Worker **im Repository, an dem er arbeitet**. Für fachfremde Aufgaben (z. B. reine Bildbearbeitung ohne Softwarebezug) den optionalen lokalen Worker nutzen.
+
+## 6. Cloud-Worker installieren und testen (Schritt 5)
+
+1. **Worker installieren**: Agentix schreibt `.agentix/runner.mjs` (SHA-256 geprüft) und `.github/workflows/agentix-worker.yml` ins Repository und setzt verschlüsselte Actions-Secrets (Firebase-Zugang + vorhandene Provider-Schlüssel).
+2. **Testlauf starten**: Nach 30–90 Sekunden meldet sich der Worker („Worker hat sich gemeldet“). Der Link führt zum Lauf in GitHub Actions.
+3. Falls GitHub fragt („Workflows aren't being run on this repository“): im Repository auf **Actions** → „I understand my workflows, go ahead and enable them“.
+4. Nach jedem neu hinzugefügten Provider-Schlüssel einmal **„Neu installieren / aktualisieren“** antippen, damit der Workflow den Schlüssel an den Worker übergibt.
+
+## 7. Kostenlose KI-Anbieter (Schritt 6)
+
+Für jeden Anbieter: Schlüssel beim Anbieter erzeugen (Link im Formular) → einfügen → Bestätigung „keine Zahlungsmethode“ anhaken (wo verlangt) → **Speichern** → **Testen & Modelle registrieren**.
+
+| Anbieter | Kostenlos? | Hinweise |
+|---|---|---|
+| **GitHub Models** | ja (Free-Kontingent, z. B. 150 Anfragen/Tag für kleine Modelle) | **Kein zusätzlicher Schlüssel nötig** – der Worker nutzt automatisch den GITHUB_TOKEN des Workflows. Nur Bestätigung anhaken und speichern. Achtung: 8 000 Input-Tokens pro Anfrage. |
+| **OpenRouter** | nur Modelle mit `:free` (50 Anfragen/Tag ohne Guthabenkauf) | Kein Haken nötig; kostenpflichtige Modelle werden immer blockiert. |
+| **Google AI Studio (Gemini)** | Free-Tier, solange im Google-Cloud-Projekt **keine Abrechnung** aktiv ist | Limits nur in AI Studio sichtbar → Agentix zeigt UNKNOWN, bis Daten vorliegen. Free-Tier-Inhalte dürfen von Google zur Verbesserung genutzt werden. |
+| **Groq** | Free-Plan ohne Karte | Limits pro Modell; Live-Werte kommen aus den Rate-Limit-Headern. |
+| Mistral, Hugging Face, Ollama Cloud | Free-Tarife mit unveröffentlichten Limits | als UNKNOWN gekennzeichnet |
+| OpenAI, DeepSeek, Kimi, Together, **Cerebras** | kostenpflichtig (Cerebras-Free-Tier laut mehreren Quellen 2026 beendet) | im Zero-Cost-Modus vollständig blockiert |
+
+Hinweis zu Browser-Tests: Einige Anbieter erlauben keine direkten Aufrufe aus dem Browser (CORS). Dann zeigt Agentix „Direkter Browser-Test nicht möglich“ – der Cloud-Worker kann den Anbieter trotzdem nutzen.
+
+**Open-Weights-Modelle** (kein Schlüssel): Model Hub → „Open Weights (HF)“ → Modell suchen → Quantisierung wählen (grün = passt in die 16 GB RAM des Runners) → „Für den Cloud-Runner registrieren“. Der Worker lädt die Gewichte beim ersten Einsatz direkt von Hugging Face in den Actions-Cache. CPU-Inferenz ist langsam; für Werkzeug-Aufrufe sind gehostete Modelle zuverlässiger.
+
+## 8. Optional
+
+- **Websuche für Deep Research** (Schritt 7): ohne Schlüssel nur Wikipedia. Optional Tavily- oder Brave-Schlüssel bzw. eigene SearXNG-URL eintragen, dann Worker neu installieren.
+- **Automatisierungen → Zeitplan-Wächter**: startet regelmäßig einen kurzen Worker, der wartende Aufträge nach einem Limit-Reset und abgestürzte Läufe fortsetzt und geplante Aufträge anlegt. Ohne Wächter werden diese beim nächsten Öffnen der App fortgesetzt.
+- **Einstellungen → Optionaler lokaler Worker**: für lokale Ollama-Modelle, eigene GPU oder Unreal-Builds auf deinem PC.
+
+## 9. Erster Auftrag
+
+Chat → Symbol „Arbeitsmodus“ → **Agentenmodus** einschalten → Auftrag beschreiben → Senden. Die Auftragskarte zeigt live jede Aktion (aufklappbare Gruppen), **Arbeitsbereich** zeigt Aufgabenbaum, Subagents, Dateien mit Diff, Ergebnisse, Checkpoints und Ressourcen. Du kannst pausieren, fortsetzen, abbrechen, die Priorität ändern und Freigaben erteilen.
+
+## Fehlerbehebung
+
+| Meldung | Ursache und Lösung |
+|---|---|
+| „Datenbankfehler: Missing or insufficient permissions“ | Firestore-Regeln aus Schritt 1.4 noch nicht veröffentlicht. |
+| „Diese Anmeldeart ist im Firebase-Projekt nicht aktiviert“ | Schritt 1.1. |
+| „Kein Cloud-Worker eingerichtet“ / „Tresor gesperrt“ | Schritte 4–6; Tresor über das Schloss-Symbol entsperren. |
+| „GitHub 403 … Resource not accessible by personal access token“ | Token-Berechtigung fehlt (Schritt 4.3) oder Repository nicht ausgewählt. |
+| Auftrag „Wartet“ mit „keine geeignete kostenlose Ressource“ | Alle kostenlosen Kontingente erschöpft. Der Auftrag ist gesichert und setzt nach dem Reset fort (Zeitplan-Wächter oder App öffnen). |
+| „Der Worker meldet sich nicht mehr“ | Worker beendet (Sitzungsende, Absturz). „Neuen Worker starten“ setzt am letzten Checkpoint fort. |
+| Worker-Lauf in GitHub schlägt sofort fehl | Actions im Repository aktivieren (Schritt 6.3); Secrets mit „Neu installieren“ erneuern. |

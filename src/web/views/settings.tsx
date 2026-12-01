@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { DEFAULT_RESOURCE_PROTECTION } from '../../core/types';
 import { navigate } from '../hooks';
-import { signOutUser } from '../services/firebase';
+import { currentRefreshToken, firebaseConfig, signOutUser } from '../services/firebase';
 import { maskSecret } from '../services/vault';
 import { cloud, db, effectiveSettings, lockVault, saveSettings, secrets, setSecret, toast, unlockVault, user, vaultBlob } from '../state';
 import { Icon } from '../ui/icons';
@@ -104,6 +104,19 @@ export function SettingsView({ onLogin }: { onLogin: () => void }) {
           </div>
         ) : null}
       </Card>
+
+      {cloud.value ? (
+        <Card title="Optionaler lokaler Worker">
+          <p class="muted small">Nicht nötig für den Cloud-Betrieb. Nützlich für lokale Ollama-Modelle, eine eigene GPU oder Unreal-Builds auf deinem PC. Der lokale Worker nutzt denselben Runner, dieselbe Warteschlange und dieselben Checkpoints wie die Cloud-Worker und läuft nur, solange du ihn startest.</p>
+          <ol class="steps-list small"><li>Konfiguration herunterladen (enthält deinen Anmelde-Token – wie ein Passwort behandeln).</li><li>Repository als ZIP von GitHub laden und entpacken, Datei daneben oder in „Downloads“ ablegen.</li><li>Unter Windows <code>start-local-worker.bat</code> doppelklicken (Node.js 22+ erforderlich).</li></ol>
+          <Button icon="download" onClick={async () => {
+            if (!(await ask('Konfiguration herunterladen?', 'Die Datei enthält einen langlebigen Anmelde-Token für dein Konto. Gib sie nicht weiter und lösche sie, wenn du den lokalen Worker nicht mehr brauchst.', 'Herunterladen'))) return;
+            const lines = [`AGENTIX_FIREBASE_API_KEY=${firebaseConfig.apiKey ?? ''}`, `AGENTIX_FIREBASE_PROJECT_ID=${firebaseConfig.projectId ?? ''}`, `AGENTIX_REFRESH_TOKEN=${currentRefreshToken() ?? ''}`, 'AGENTIX_WORKER_KIND=local', ...Object.entries(secrets.value ?? {}).filter(([name]) => /_API_KEY$|^HF_TOKEN$|^SEARXNG_URL$/.test(name)).map(([name, value]) => `${name}=${value}`)];
+            const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([`${lines.join('\n')}\n`], { type: 'text/plain' })); link.download = 'agentix-local.env'; link.click();
+          }}>Konfiguration herunterladen</Button>
+          {!secrets.value ? <p class="muted small">Tresor entsperren, damit Provider-Schlüssel mit in die Datei übernommen werden.</p> : null}
+        </Card>
+      ) : null}
 
       <Card title="Darstellung">
         <div class="segmented" role="radiogroup" aria-label="Farbschema">

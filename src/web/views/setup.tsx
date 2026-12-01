@@ -152,7 +152,7 @@ function WorkerStep() {
       await client.setSecret(setup.owner, setup.repo, 'AGENTIX_FIREBASE_PROJECT_ID', firebaseConfig.projectId);
       add(true, 'Firebase-Zugang als verschlüsselte Actions-Secrets gesetzt (Sealed Box)');
       const synced = await syncSecrets(client, setup, allSecrets);
-      add(true, synced.length ? `Provider-Secrets gesetzt: ${synced.join(', ')}` : 'Keine Provider-Schlüssel im Tresor – GitHub Models nutzt im Worker den automatischen GITHUB_TOKEN');
+      add(true, synced.length ? `Provider-Secrets gesetzt: ${synced.join(', ')}` : 'Noch keine Provider-Schlüssel im Tresor (Schritt 6) – bis dahin nur Open-Weights-Modelle im Runner nutzbar');
       await saveSettings({ github: { ...setup, installedAt: new Date().toISOString(), runnerSha: manifest.sha256, runnerVersion: manifest.runnerVersion, secrets: synced } });
       add(true, 'Installation gespeichert');
     } catch (error) { add(false, errorMessage(error)); }
@@ -229,7 +229,7 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
         <Field label={template.keyLabel} hint={template.keyUrl ? <a href={template.keyUrl} target="_blank" rel="noopener noreferrer">Schlüssel beim Anbieter erstellen ↗</a> : undefined}>
           <input type="password" autoComplete="off" placeholder={hasKey ? 'gespeichert – zum Ersetzen neu eingeben' : 'Schlüssel einfügen'} value={key} onInput={(event) => setKey((event.target as HTMLInputElement).value)} />
         </Field>
-      ) : template.id === 'github-models' ? <p class="small">Im Cloud-Worker wird automatisch der GITHUB_TOKEN des Workflows verwendet (permissions: models: read). Für Browser-Tests nutzt Agentix deinen GitHub-Token aus dem Tresor.</p> : null}
+      ) : null}
       {template.defaultCostClass === 'paid' ? <p class="run-note error"><Icon name="shield" size={14} /> Kostenpflichtig – im Zero-Cost-Modus blockiert. Speichern ist möglich, Aufrufe bleiben gesperrt.</p> : template.freeRequiresConfirmation ? (
         <label class="check confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed((event.target as HTMLInputElement).checked)} /> Ich bestätige: Bei {template.label} ist <strong>keine Zahlungsmethode hinterlegt bzw. kein Paid-Opt-in aktiv</strong>. Überschreitungen führen dann zu einer Ablehnung (429) statt zu Kosten.</label>
       ) : null}
@@ -243,7 +243,7 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
 export function ProvidersStep() {
   const [open, setOpen] = useState<string | null>(null);
   if (!secrets.value) return <VaultUnlock />;
-  const templates = [...PROVIDER_TEMPLATES.filter((template) => !['ollama-local', 'ollama-runner'].includes(template.id)), CUSTOM_TEMPLATE];
+  const templates = [...PROVIDER_TEMPLATES.filter((template) => !['ollama-local', 'ollama-runner'].includes(template.id) && !template.retired), CUSTOM_TEMPLATE];
   return (
     <div class="provider-list">
       {templates.map((template) => {
@@ -260,7 +260,7 @@ export function ProvidersStep() {
           </div>
         );
       })}
-      <p class="muted small">Lokale Laufzeit: Open-Weights-Modelle (GGUF) können im Model Hub für den Cloud-Runner registriert werden (Ollama auf der CPU des Workers).</p>
+      <p class="muted small">Ohne Schlüssel: Open-Weights-Modelle (GGUF) im Model Hub für den Cloud-Runner registrieren (Ollama auf der CPU des Workers, langsam, aber ohne Kontingent). GitHub Models wurde am 30.07.2026 von GitHub eingestellt und wird daher nicht mehr angeboten.</p>
     </div>
   );
 }

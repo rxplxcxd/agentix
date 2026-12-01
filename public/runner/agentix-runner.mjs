@@ -1634,36 +1634,30 @@ var VERIFIED = "2026-11-30";
 var PROVIDER_TEMPLATES = [
   {
     id: "github-models",
-    label: "GitHub Models",
+    label: "GitHub Models (eingestellt)",
     kind: "openai",
     baseUrl: "https://models.github.ai/inference",
     keyRequired: true,
-    keyLabel: "GitHub-Token mit Berechtigung \u201EModels: read\u201C",
-    keyUrl: "https://github.com/settings/personal-access-tokens/new",
-    signupUrl: "https://github.com/signup",
-    docsUrl: "https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models",
-    defaultCostClass: "free-tier",
+    keyLabel: "GitHub-Token",
+    keyUrl: null,
+    signupUrl: null,
+    docsUrl: "https://github.blog/changelog/2026-07-30-github-models-is-now-retired/",
+    defaultCostClass: "unknown",
     freeRequiresConfirmation: true,
-    freeTierSummary: "Kostenlose, ratenbegrenzte Nutzung f\xFCr jedes GitHub-Konto. Kosten entstehen nur bei aktivem Paid-Opt-in.",
-    limits: [
-      { metric: "requests", window: "minute", value: 15, scope: "model", tier: "low", note: "Copilot Free" },
-      { metric: "requests", window: "day", value: 150, scope: "model", tier: "low", note: "Copilot Free" },
-      { metric: "requests", window: "minute", value: 10, scope: "model", tier: "high", note: "Copilot Free" },
-      { metric: "requests", window: "day", value: 50, scope: "model", tier: "high", note: "Copilot Free" },
-      { metric: "input-tokens-per-request", window: "request", value: 8e3, scope: "model", note: "Copilot Free" },
-      { metric: "output-tokens-per-request", window: "request", value: 4e3, scope: "model", note: "Copilot Free" }
-    ],
-    limitsVerifiedAt: VERIFIED,
-    sources: [{ label: "GitHub Docs \u2013 Prototyping with AI models", url: "https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models" }],
+    freeTierSummary: "GitHub hat GitHub Models am 30.07.2026 eingestellt (Katalog, Inferenz-API und Playground). Eine CI-Pr\xFCfung am 01.12.2026 best\xE4tigt: die Endpunkte liefern keine Modellantworten mehr.",
+    limits: [],
+    limitsVerifiedAt: "2026-12-01",
+    sources: [{ label: "GitHub Changelog \u2013 GitHub Models is now retired", url: "https://github.blog/changelog/2026-07-30-github-models-is-now-retired/" }],
     dailyResetTimeZone: null,
-    browserCors: "unknown",
+    browserCors: false,
     runnerSecret: "GITHUB_TOKEN",
-    modelsEndpoint: true,
+    modelsEndpoint: false,
     statusEndpoint: null,
-    suggestedModels: ["openai/gpt-4.1-mini", "openai/gpt-4.1", "meta/llama-3.3-70b-instruct", "mistral-ai/mistral-small-2503", "deepseek/deepseek-v3-0324"],
-    notes: ["Im GitHub-Actions-Runner ohne zus\xE4tzlichen Schl\xFCssel \xFCber GITHUB_TOKEN (permissions: models: read) nutzbar.", "Kleine Kontextgrenzen im Free-Tier (8 000 Input-Tokens pro Anfrage)."],
-    runnerBuiltin: true,
-    local: false
+    suggestedModels: [],
+    notes: ["Nicht mehr nutzbar."],
+    runnerBuiltin: false,
+    local: false,
+    retired: { at: "2026-07-30", source: "https://github.blog/changelog/2026-07-30-github-models-is-now-retired/" }
   },
   {
     id: "openrouter",
@@ -1737,7 +1731,7 @@ var PROVIDER_TEMPLATES = [
     limitsVerifiedAt: VERIFIED,
     sources: [{ label: "Groq \u2013 Rate limits", url: "https://console.groq.com/docs/rate-limits" }],
     dailyResetTimeZone: null,
-    browserCors: "unknown",
+    browserCors: true,
     runnerSecret: "GROQ_API_KEY",
     modelsEndpoint: true,
     statusEndpoint: null,
@@ -1763,7 +1757,7 @@ var PROVIDER_TEMPLATES = [
     limitsVerifiedAt: null,
     sources: [{ label: "Mistral \u2013 Tiers", url: "https://docs.mistral.ai/deployment/laplateforme/tier/" }],
     dailyResetTimeZone: null,
-    browserCors: "unknown",
+    browserCors: true,
     runnerSecret: "MISTRAL_API_KEY",
     modelsEndpoint: true,
     statusEndpoint: null,
@@ -1789,7 +1783,7 @@ var PROVIDER_TEMPLATES = [
     limitsVerifiedAt: null,
     sources: [{ label: "Hugging Face \u2013 Inference Providers pricing", url: "https://huggingface.co/docs/inference-providers/pricing" }],
     dailyResetTimeZone: null,
-    browserCors: "unknown",
+    browserCors: true,
     runnerSecret: "HF_TOKEN",
     modelsEndpoint: true,
     statusEndpoint: null,
@@ -1815,7 +1809,7 @@ var PROVIDER_TEMPLATES = [
     limitsVerifiedAt: null,
     sources: [{ label: "Ollama \u2013 Pricing", url: "https://ollama.com/pricing" }],
     dailyResetTimeZone: null,
-    browserCors: "unknown",
+    browserCors: false,
     runnerSecret: "OLLAMA_API_KEY",
     modelsEndpoint: true,
     statusEndpoint: null,
@@ -1845,8 +1839,8 @@ var PROVIDER_TEMPLATES = [
     runnerSecret: "",
     modelsEndpoint: true,
     statusEndpoint: null,
-    suggestedModels: ["qwen2.5-coder:7b", "qwen3:4b", "llama3.2:3b"],
-    notes: ["Modellgewichte werden im Actions-Cache (max. 10 GB pro Repo) gehalten."],
+    suggestedModels: ["hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M"],
+    notes: ["Modellgewichte werden im Actions-Cache (max. 10 GB pro Repo) gehalten.", "Kontextfenster im Runner: 16 384 Tokens (OLLAMA_CONTEXT_LENGTH)."],
     runnerBuiltin: true,
     local: true
   },
@@ -1934,7 +1928,7 @@ function providerTemplate(id) {
 }
 function modelCostClass(providerTemplateId, model, pricing) {
   const template = providerTemplate(providerTemplateId);
-  if (!template) return "unknown";
+  if (!template || template.retired) return "unknown";
   if (template.local) return "local";
   if (template.id === "openrouter") {
     if (model === "openrouter/free" || model.endsWith(":free")) return "free";
@@ -1952,6 +1946,7 @@ function evaluateCost(policy, provider, model, pricing) {
   if (!provider) return { allowed: false, costClass: "unknown", reason: "Provider ist nicht eingerichtet.", code: "provider-unknown" };
   const template = providerTemplate(provider.templateId);
   if (!template) return { allowed: false, costClass: "unknown", reason: `Unbekannter Provider-Typ \u201E${provider.templateId}\u201C.`, code: "provider-unknown" };
+  if (template.retired) return { allowed: false, costClass: "unknown", reason: `${template.label}: Dienst am ${template.retired.at} eingestellt.`, code: "provider-disabled" };
   if (!provider.enabled) return { allowed: false, costClass: modelCostClass(provider.templateId, model, pricing), reason: `${template.label} ist deaktiviert.`, code: "provider-disabled" };
   const costClass = modelCostClass(provider.templateId, model, pricing);
   if (!isZeroCost(policy)) return { allowed: true, costClass, reason: "Kostenpflichtige Dienste sind ausdr\xFCcklich erlaubt.", code: "ok" };
@@ -8593,7 +8588,7 @@ async function ensureOllama(cacheDir, log2) {
   const bin = await binary(cacheDir, log2);
   const models = path10.join(cacheDir, "ollama", "models");
   await fs12.mkdir(models, { recursive: true });
-  server = spawn2(bin, ["serve"], { env: { PATH: process.env.PATH, HOME: process.env.HOME, OLLAMA_HOST: HOST, OLLAMA_MODELS: models, OLLAMA_KEEP_ALIVE: "30m" }, stdio: "ignore", detached: false });
+  server = spawn2(bin, ["serve"], { env: { PATH: process.env.PATH, HOME: process.env.HOME, OLLAMA_HOST: HOST, OLLAMA_MODELS: models, OLLAMA_KEEP_ALIVE: "30m", OLLAMA_CONTEXT_LENGTH: process.env.OLLAMA_CONTEXT_LENGTH ?? "16384" }, stdio: "ignore", detached: false });
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (await up()) return;
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -8631,6 +8626,14 @@ async function ensureModel(cacheDir, model, log2) {
   if (error) throw new Error(`Ollama pull: ${error}`);
   await fs12.writeFile(path10.join(cacheDir, ".changed"), (/* @__PURE__ */ new Date()).toISOString());
   return true;
+}
+async function modelCapabilities(model) {
+  try {
+    const data = await (await fetch(`http://${HOST}/api/show`, { method: "POST", body: JSON.stringify({ model }) })).json();
+    return Array.isArray(data.capabilities) ? data.capabilities : null;
+  } catch {
+    return null;
+  }
 }
 
 // runner/models.ts
@@ -8725,7 +8728,13 @@ var ModelHub = class {
       if (!this.cacheDir) throw new Error("Kein Werkzeug-Cache f\xFCr Ollama konfiguriert.");
       const downloaded = await ensureModel(this.cacheDir, model.modelId, this.onStatus);
       this.prepared.add(model.id);
-      if (downloaded) await this.repo.store.commit([{ type: "update", path: this.repo.path("models", modelDocId(model.id)), data: { "status.downloaded": "runner-cache", updatedAt: (/* @__PURE__ */ new Date()).toISOString() } }]).catch(() => void 0);
+      const caps = await modelCapabilities(model.modelId);
+      if (caps && !caps.includes("tools")) model.capabilities = model.capabilities.filter((cap) => cap !== "tools");
+      await this.repo.store.commit([{ type: "update", path: this.repo.path("models", modelDocId(model.id)), data: { "status.downloaded": "runner-cache", ...caps ? { capabilities: model.capabilities, "status.inferenceReady": true } : {}, updatedAt: (/* @__PURE__ */ new Date()).toISOString() } }]).catch(() => void 0);
+      void downloaded;
+    }
+    if (provider.templateId === "ollama-runner" && input.tools?.length && !model.capabilities.includes("tools")) {
+      throw new ProviderError(`${model.label} unterst\xFCtzt laut Ollama kein Tool Calling.`, "unsupported");
     }
     return this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
       model: model.modelId,

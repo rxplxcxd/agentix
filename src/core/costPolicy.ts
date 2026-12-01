@@ -20,6 +20,7 @@ export function evaluateCost(policy: CostPolicy, provider: Pick<ProviderConfig, 
   if (!provider) return { allowed: false, costClass: 'unknown', reason: 'Provider ist nicht eingerichtet.', code: 'provider-unknown' };
   const template = providerTemplate(provider.templateId);
   if (!template) return { allowed: false, costClass: 'unknown', reason: `Unbekannter Provider-Typ „${provider.templateId}“.`, code: 'provider-unknown' };
+  if (template.retired) return { allowed: false, costClass: 'unknown', reason: `${template.label}: Dienst am ${template.retired.at} eingestellt.`, code: 'provider-disabled' };
   if (!provider.enabled) return { allowed: false, costClass: modelCostClass(provider.templateId, model, pricing), reason: `${template.label} ist deaktiviert.`, code: 'provider-disabled' };
   const costClass = modelCostClass(provider.templateId, model, pricing);
   if (!isZeroCost(policy)) return { allowed: true, costClass, reason: 'Kostenpflichtige Dienste sind ausdrücklich erlaubt.', code: 'ok' };

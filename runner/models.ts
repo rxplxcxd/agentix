@@ -5,7 +5,8 @@ import { ResourceManager, type GuardPurpose, type ResourceEvent } from '../src/c
 import { routeModel, type RouteRequest } from '../src/core/router';
 import { DEFAULT_COST_POLICY, DEFAULT_RESOURCE_PROTECTION, type CostPolicy, type ModelRecord, type ProviderConfig, type ResourceProtection } from '../src/core/types';
 import type { Repo } from './repo';
-import { ensureModel } from './ollama';
+import { ensureModel, modelCapabilities } from './ollama';
+import { ProviderError } from '../src/core/providers/chat';
 import { modelDocId } from '../src/core/types';
 
 export interface ModelCallInput { messages: ChatMsg[]; tools?: ToolSchema[]; maxTokens?: number; temperature?: number; reasoningEffort?: 'low' | 'medium' | 'high' | null; signal?: AbortSignal }
@@ -107,7 +108,13 @@ export class ModelHub {
       if (!this.cacheDir) throw new Error('Kein Werkzeug-Cache für Ollama konfiguriert.');
       const downloaded = await ensureModel(this.cacheDir, model.modelId, this.onStatus);
       this.prepared.add(model.id);
-      if (downloaded) await this.repo.store.commit([{ type: 'update', path: this.repo.path('models', modelDocId(model.id)), data: { 'status.downloaded': 'runner-cache', updatedAt: new Date().toISOString() } }]).catch(() => undefined);
+      const caps = await modelCapabilities(model.modelId);
+      if (caps && !caps.includes('tools')) model.capabilities = model.capabilities.filter((cap) => cap !== 'tools');
+      await this.repo.store.commit([{ type: 'update', path: this.repo.path('models', modelDocId(model.id)), data: { 'status.downloaded': 'runner-cache', ...(caps ? { capabilities: model.capabilities, 'status.inferenceReady': true } : {}), updatedAt: new Date().toISOString() } }]).catch(() => undefined);
+      void downloaded;
+    }
+    if (provider.templateId === 'ollama-runner' && input.tools?.length && !model.capabilities.includes('tools')) {
+      throw new ProviderError(`${model.label} unterstützt laut Ollama kein Tool Calling.`, 'unsupported');
     }
     return this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
       model: model.modelId, messages: input.messages, tools: input.tools, maxTokens: input.maxTokens, temperature: input.temperature, reasoningEffort: input.reasoningEffort ?? undefined, signal: input.signal,

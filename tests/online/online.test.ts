@@ -1,5 +1,5 @@
 /**
- * Online-Tests mit echten Diensten – laufen in GitHub Actions (Internetzugang, GITHUB_TOKEN mit models:read).
+ * Online-Tests mit echten Diensten – laufen in GitHub Actions (Internetzugang).
  * Ergebnisse werden zusätzlich als Bericht (test-results/online-report.json) gespeichert.
  * Keine kostenpflichtigen Dienste: nur öffentliche Kataloge, GitHub Models (Free-Kontingent), Wikipedia,
  * download.blender.org und Ollama/Hugging Face (Open Weights, Ausführung auf der Runner-CPU).
@@ -9,8 +9,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { githubModelsCatalog, huggingFaceGgufFiles, huggingFaceSearch, openRouterCatalog } from '../../src/core/catalog';
-import { chat, listModels, parseRateLimitHeaders } from '../../src/core/providers/chat';
+import { huggingFaceGgufFiles, huggingFaceSearch, openRouterCatalog } from '../../src/core/catalog';
+import { chat, parseRateLimitHeaders } from '../../src/core/providers/chat';
 import { providerTemplate } from '../../src/core/providers/registry';
 import { createRun } from '../../src/core/runs';
 import type { Artifact, Run } from '../../src/core/types';
@@ -76,24 +76,11 @@ describe('Echte Modellkataloge', () => {
     report.huggingface = { results: results.slice(0, 5).map((entry) => entry.modelId), quantizations: files.map((file) => `${file.name}:${file.bytes}`) };
     expect(files.some((file) => file.name === 'Q4_K_M' && (file.bytes ?? 0) > 100_000_000)).toBe(true);
   }, 60_000);
-  it('GitHub Models: Katalog mit Rate-Limit-Stufen', async () => {
-    const entries = await githubModelsCatalog(token || null);
-    report.githubModelsCatalog = { models: entries.length, sample: entries.slice(0, 8).map((entry) => `${entry.modelId} (${entry.rateLimitTier}, tools=${entry.capabilities.includes('tools')})`) };
-    expect(entries.length).toBeGreaterThan(5);
-  }, 60_000);
-});
-
-describe('GitHub Models (kostenloses Kontingent, GITHUB_TOKEN)', () => {
-  it('echter Modellaufruf mit Rate-Limit-Headern und Tool Calling', async () => {
-    if (!token) return;
-    const template = providerTemplate('github-models')!;
-    const endpoint = { template, baseUrl: template.baseUrl, apiKey: token };
-    const listed = await listModels(endpoint);
-    expect(listed.some((model) => model.id === 'openai/gpt-4.1-mini')).toBe(true);
-    const response = await chat(endpoint, { model: 'openai/gpt-4.1-mini', messages: [{ role: 'user', content: 'Rufe das Werkzeug report_status mit message "Test läuft" auf.' }], tools: [{ name: 'report_status', description: 'Statusmeldung', parameters: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } }], maxTokens: 100 });
-    report.githubModelsChat = { toolCalls: response.toolCalls, usage: response.usage, rateLimit: response.rateLimit };
-    expect(response.toolCalls[0]?.name).toBe('report_status');
-    expect(response.usage.reported).toBe(true);
+  it('GitHub Models: Status protokollieren (laut GitHub am 30.07.2026 eingestellt)', async () => {
+    const response = await fetch('https://models.github.ai/catalog/models', token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+    const body = await response.text();
+    let isCatalog = false; try { isCatalog = Array.isArray(JSON.parse(body)); } catch { isCatalog = false; }
+    report.githubModels = { status: response.status, contentType: response.headers.get('content-type'), bodyStart: body.slice(0, 60), servesCatalog: isCatalog };
   }, 60_000);
 });
 
@@ -163,9 +150,8 @@ describe('Open-Weights im Cloud-Runner (Ollama, CPU)', () => {
   }, 1_500_000);
 });
 
-describe('Echter Agentenlauf im Cloud-Worker mit kostenlosem Modell (GitHub Models)', () => {
+describe('Echter Agentenlauf im Cloud-Worker mit kostenlosem Open-Weights-Modell (Ollama, CPU)', () => {
   it('plant, schreibt eine Datei mit echtem Werkzeug und schließt ab', async () => {
-    if (!token) return;
     buildRunner();
     const ws = path.join(tmp, 'agent'); await fs.mkdir(ws);
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: ws });
@@ -173,24 +159,27 @@ describe('Echter Agentenlauf im Cloud-Worker mit kostenlosem Modell (GitHub Mode
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'], { cwd: ws }); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'], { cwd: ws });
     const storeDir = path.join(tmp, 'agent-store'); const repo = new Repo(new FileStore(storeDir), 'u1');
     const now = new Date().toISOString();
-    const run = createRun({ id: 'run_online_agent', title: 'Datei anlegen', prompt: 'Lege die Datei hello.txt mit genau dem Inhalt "Hallo Agentix" an, prüfe sie mit read_file und antworte dann mit einer kurzen Zusammenfassung.', preferredModel: 'github-models::openai/gpt-4.1-mini' });
+    const modelId = 'hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M';
+    const run = createRun({ id: 'run_online_agent', title: 'Datei anlegen', prompt: 'Lege mit dem Werkzeug write_file die Datei hello.txt mit genau dem Inhalt "Hallo Agentix" an. Antworte danach ohne Werkzeug mit einem kurzen Satz.', preferredModel: `ollama-runner::${modelId}` });
     await repo.store.commit([
       { type: 'set', path: repo.path('settings', 'main'), data: { costPolicy: { zeroCostMode: true, policy: 'FREE_ONLY', paidServicesAllowed: false, automaticPaidFallback: false }, updatedAt: now } },
-      { type: 'set', path: repo.path('providers', 'github-models'), data: { id: 'github-models', templateId: 'github-models', label: 'GitHub Models', baseUrl: '', enabled: true, freeConfirmed: true, secretName: 'GITHUB_TOKEN', hasBrowserSecret: false, createdAt: now, updatedAt: now } },
+      { type: 'set', path: repo.path('providers', 'ollama-runner'), data: { id: 'ollama-runner', templateId: 'ollama-runner', label: 'Ollama im Cloud-Runner', baseUrl: '', enabled: true, freeConfirmed: true, secretName: null, hasBrowserSecret: false, createdAt: now, updatedAt: now } },
+      { type: 'set', path: repo.path('models', `ollama-runner::${modelId}`.replace(/\//g, '|')), data: { id: `ollama-runner::${modelId}`, providerId: 'ollama-runner', modelId, label: 'Qwen2.5 3B (Q4_K_M)', source: 'huggingface', capabilities: ['chat', 'tools'], contextWindow: 16384, maxOutputTokens: null, license: 'qwen-research', sizeBytes: null, quantization: 'Q4_K_M', costClass: 'local', pricing: { inputPerMTok: null, outputPerMTok: null, source: null }, rateLimitTier: null, qualityTier: 2, speedTier: 2, runtimes: ['runner-ollama'], status: { catalog: true, downloaded: 'no', registered: true, inferenceReady: null }, enabled: true, updatedAt: now } },
       { type: 'set', path: repo.path('runs', run.id), data: run as unknown as Record<string, unknown> },
     ]);
+    const started = Date.now();
     const output = await new Promise<{ code: number | null; text: string }>((resolve) => {
-      const child = spawn(process.execPath, [RUNNER], { env: { PATH: process.env.PATH, HOME: process.env.HOME, AGENTIX_STORE: `file:${storeDir}`, AGENTIX_UID: 'u1', AGENTIX_WORKSPACE: ws, AGENTIX_CACHE_DIR: CACHE, AGENTIX_RUN_ID: run.id, AGENTIX_WORKER_KIND: 'local', GITHUB_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [RUNNER], { env: { PATH: process.env.PATH, HOME: process.env.HOME, AGENTIX_STORE: `file:${storeDir}`, AGENTIX_UID: 'u1', AGENTIX_WORKSPACE: ws, AGENTIX_CACHE_DIR: CACHE, AGENTIX_RUN_ID: run.id, GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'ci/agentix-online' }, stdio: ['ignore', 'pipe', 'pipe'] });
       let text = ''; child.stdout.on('data', (chunk) => { text += chunk; }); child.stderr.on('data', (chunk) => { text += chunk; });
       child.on('exit', (code) => resolve({ code, text }));
     });
     const final = (await repo.run(run.id))!.data as Run;
     const events = (await repo.store.query<{ events: Array<{ title: string; kind: string }> }>(repo.path('runs', run.id, 'events'))).flatMap((doc) => doc.data.events);
-    report.agentRun = { status: final.status, result: final.result, error: final.error, waitingReason: final.waitingReason, stats: final.stats, events: events.map((event) => `${event.kind}: ${event.title}`).slice(0, 60), log: output.text.slice(-2000) };
+    report.agentRun = { durationMs: Date.now() - started, status: final.status, result: final.result, error: final.error, waitingReason: final.waitingReason, stats: final.stats, events: events.map((event) => `${event.kind}: ${event.title}`).slice(0, 80), log: output.text.slice(-3000) };
     expect(output.code).toBe(0);
     expect(final.status).toBe('completed');
     expect((await fs.readFile(path.join(ws, 'hello.txt'), 'utf8')).trim()).toBe('Hallo Agentix');
-  }, 600_000);
+  }, 1_500_000);
 });
 
 void ROOT; void probeCapabilities; void parseRateLimitHeaders;

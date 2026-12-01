@@ -74,7 +74,7 @@ export async function githubModelsCatalog(token: string | null): Promise<Catalog
     vendor: item.publisher ?? String(item.id).split('/')[0], version: item.version ?? null, license: item.license ?? null,
     capabilities: ['chat', ...((item.capabilities ?? []) as string[]).includes('tool-calling') ? ['tools' as const] : [], ...((item.supported_input_modalities ?? []).includes('image') ? ['vision' as const] : []), ...((item.tags ?? []).includes('reasoning') ? ['reasoning' as const] : [])],
     contextWindow: item.limits?.max_input_tokens ?? null, sizeBytes: null, parameters: null, quantizations: [], runtimes: ['hosted'], hosted: true, runnerCpuFit: 'unknown', hardware: 'Bei GitHub gehostet',
-    costClass: 'free-tier', pricing: null, costNote: `Kostenloses Kontingent (Stufe ${item.rate_limit_tier ?? 'unbekannt'}); kostenpflichtig nur mit Paid-Opt-in`,
+    costClass: 'unknown', pricing: null, costNote: 'GitHub Models wurde am 30.07.2026 eingestellt.',
     description: item.summary ?? null, url: item.html_url ?? null, downloads: null, updatedAt: null, rateLimitTier: item.rate_limit_tier ?? null,
   }));
 }

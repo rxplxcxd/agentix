@@ -25,7 +25,9 @@ export async function providerCatalog(provider: ProviderConfig): Promise<Catalog
 export function recordFromCatalog(entry: CatalogEntry, providerId: string, options: { runtime?: 'hosted' | 'runner-ollama'; quantization?: { name: string; file: string; bytes: number | null } } = {}): ModelRecord {
   if (options.runtime === 'runner-ollama') {
     const tag = options.quantization ? `hf.co/${entry.modelId}:${options.quantization.name}` : `hf.co/${entry.modelId}`;
-    const record = modelRecordFromListing('ollama-runner', 'ollama-runner', { id: tag, label: `${entry.name}${options.quantization ? ` · ${options.quantization.name}` : ''}`, contextWindow: entry.contextWindow, pricing: null, capabilities: entry.capabilities }, 'huggingface');
+    // Tool-Fähigkeit wird hier nur vermutet (Modellfamilie) und vom Runner nach dem Download per /api/show verifiziert.
+    const toolFamily = /qwen2\.5|qwen3|llama-?3\.[123]|mistral|hermes|granite|functionary|phi-?4/i.test(entry.modelId);
+    const record = modelRecordFromListing('ollama-runner', 'ollama-runner', { id: tag, label: `${entry.name}${options.quantization ? ` · ${options.quantization.name}` : ''}`, contextWindow: Math.min(entry.contextWindow ?? 16_384, 16_384), pricing: null, capabilities: [...entry.capabilities, ...(toolFamily ? ['tools' as const] : [])] }, 'huggingface');
     return { ...record, sizeBytes: options.quantization?.bytes ?? null, quantization: options.quantization?.name ?? null, license: entry.license, runtimes: ['runner-ollama'], status: { catalog: true, downloaded: 'no', registered: true, inferenceReady: null } };
   }
   const templateId = entry.providerTemplateId ?? providerId;

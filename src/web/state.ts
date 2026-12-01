@@ -89,6 +89,7 @@ async function attach(store: DocDB) {
   watch<Chat>('chats', { orderBy: ['lastMessageAt', 'desc'], limit: 100 }, chats);
   watch<Project>('projects', {}, projects);
   if (store.kind === 'firestore') {
+    void migrateLegacy(store);
     watch<Run>('runs', { orderBy: ['updatedAt', 'desc'], limit: 60 }, runs);
     watch<WorkerRecord>('workers', { orderBy: ['heartbeatAt', 'desc'], limit: 12 }, workers);
     const today = dayKey(new Date(), 'UTC');
@@ -97,6 +98,28 @@ async function attach(store: DocDB) {
     unsubs.push(store.watchDoc<{ reads: number; writes: number; day: string }>(`meta/firestore_${pacific}`, (value) => { quota.value = value; }));
     unsubs.push(store.watchDoc<{ runtimeMs: number }>(`meta/worker_runtime_${today}`, (value) => { workerRuntimeToday.value = value?.runtimeMs ?? 0; }));
   } else { runs.value = []; workers.value = []; usage.value = []; }
+}
+
+/**
+ * Einmalige Übernahme von Chats der Vorgängerversion (Nachrichten als Array im Chat-Dokument) in das neue Schema
+ * (Unterkollektion messages, Feld lastMessageAt). Originaldaten bleiben als legacyMessageCount nachvollziehbar.
+ */
+async function migrateLegacy(store: DocDB) {
+  try {
+    const marker = await store.get<{ version: number }>('meta/migration');
+    if (marker?.version === 1) return;
+    const legacy = (await store.query<Record<string, unknown>>('chats')).filter((chat) => Array.isArray(chat.messages) && !chat.lastMessageAt);
+    for (const chat of legacy) {
+      const messages = chat.messages as Array<{ id?: string; role?: string; text?: string; createdAt?: string }>;
+      const id = String(chat.id);
+      const writes: Parameters<DocDB['batch']>[0] = messages.filter((message) => message.text && (message.role === 'user' || message.role === 'assistant')).map((message, index) => ({ type: 'set' as const, path: `chats/${id}/messages/${message.id ?? `legacy_${index}`}`, data: { id: message.id ?? `legacy_${index}`, chatId: id, role: message.role!, text: String(message.text).slice(0, 300_000), createdAt: message.createdAt ?? String(chat.createdAt ?? new Date().toISOString()), status: 'done' } }));
+      const last = messages.map((message) => message.createdAt).filter(Boolean).sort().at(-1) ?? String(chat.updatedAt ?? new Date().toISOString());
+      writes.push({ type: 'set', path: `chats/${id}`, data: { id, title: String(chat.title ?? 'Gespräch').slice(0, 200), projectId: (chat.projectId as string | null) ?? null, archived: Boolean(chat.archived), lastMessageAt: last, createdAt: String(chat.createdAt ?? last), updatedAt: new Date().toISOString(), legacyMessageCount: messages.length } });
+      await store.batch(writes);
+    }
+    await store.set('meta/migration', { version: 1, migratedChats: legacy.length, at: new Date().toISOString() });
+    if (legacy.length) toast(`${legacy.length} Gespräche aus der Vorgängerversion übernommen.`, 'success');
+  } catch { /* Regeln noch nicht veröffentlicht – Migration beim nächsten Start */ }
 }
 
 export async function startSession() {

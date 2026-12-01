@@ -74,8 +74,8 @@ describe('Rate-Limit-Header', () => {
 
 function manager(opts: { providers?: ProviderConfig[]; models?: ModelRecord[]; clock?: { t: number } } = {}) {
   const clock = opts.clock ?? { t: Date.parse(now) };
-  const providers = opts.providers ?? [provider('github-models', { freeConfirmed: true })];
-  const models = opts.models ?? [model('github-models', 'openai/gpt-4.1-mini', { rateLimitTier: 'low' })];
+  const providers = opts.providers ?? [provider('openrouter')];
+  const models = opts.models ?? [model('openrouter', 'meta-llama/llama-3.3-70b-instruct:free')];
   const ledger = new MemoryLedger();
   const events: string[] = [];
   const rm = new ResourceManager({
@@ -97,30 +97,30 @@ describe('Resource Manager', () => {
 
   it('verbucht Verbrauch und wendet Schwellen 80/90/95/98 % auf dokumentierte Tageslimits an', async () => {
     const { rm, clock, events } = manager();
-    const request = { providerId: 'github-models', model: 'openai/gpt-4.1-mini', estimate: { inputTokens: 100, outputTokens: 50 }, purpose: 'agent-step' as const, holder: 'a1' };
-    // Tageslimit (low tier) = 150. Minutenlimit 15 → Uhr vorstellen, damit nur das Tageslimit greift.
-    for (let index = 0; index < 120; index += 1) { await rm.guard(request, async () => okResponse()); clock.t += 61_000; }
-    let snapshot = (await rm.snapshots('github-models', 'openai/gpt-4.1-mini')).find((item) => item.label === 'Anfragen / Tag')!;
-    expect(snapshot.used).toBe(120);
-    expect(snapshot.limit).toBe(150);
+    const request = { providerId: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', estimate: { inputTokens: 100, outputTokens: 50 }, purpose: 'agent-step' as const, holder: 'a1' };
+    // OpenRouter :free: 50 Anfragen/Tag, 20/Minute (dokumentiert). Uhr vorstellen, damit nur das Tageslimit greift.
+    for (let index = 0; index < 40; index += 1) { await rm.guard(request, async () => okResponse()); clock.t += 61_000; }
+    let snapshot = (await rm.snapshots('openrouter', 'meta-llama/llama-3.3-70b-instruct:free')).find((item) => item.label === 'Anfragen / Tag')!;
+    expect(snapshot.used).toBe(40);
+    expect(snapshot.limit).toBe(50);
     expect(snapshot.quality).toBe('LOCALLY_ESTIMATED');
     expect(snapshot.status).toBe('warn');
     expect(events.some((event) => event.startsWith('warn:'))).toBe(true);
-    for (let index = 0; index < 22; index += 1) { await rm.guard(request, async () => okResponse()); clock.t += 61_000; }
-    // 142 + 1 geplant = 143/150 = 95,3 % → neue Aufgaben blockiert, laufende dürfen weiter
+    for (let index = 0; index < 7; index += 1) { await rm.guard(request, async () => okResponse()); clock.t += 61_000; }
+    // 47 + 1 geplant = 96 % → neue Aufgaben blockiert, laufende dürfen weiter
     await expect(rm.check({ ...request, purpose: 'new-task' })).resolves.toMatchObject({ allowed: false, code: 'protection' });
     await expect(rm.check(request)).resolves.toMatchObject({ allowed: true, level: 'critical' });
-    for (let index = 0; index < 4; index += 1) { await rm.guard(request, async () => okResponse()); clock.t += 61_000; }
-    // 146 + 1 = 98 % → auch aktive Schritte pausieren, Checkpoint-Aufrufe bleiben erlaubt
+    await rm.guard(request, async () => okResponse()); clock.t += 61_000;
+    // 48 + 1 = 98 % → auch aktive Schritte pausieren, Checkpoint-Aufrufe bleiben erlaubt
     await expect(rm.check(request)).resolves.toMatchObject({ allowed: false, code: 'protection' });
     await expect(rm.check({ ...request, purpose: 'checkpoint' })).resolves.toMatchObject({ allowed: true });
-    snapshot = (await rm.snapshots('github-models', 'openai/gpt-4.1-mini')).find((item) => item.label === 'Anfragen / Tag')!;
-    expect(snapshot.remaining).toBe(4);
+    snapshot = (await rm.snapshots('openrouter', 'meta-llama/llama-3.3-70b-instruct:free')).find((item) => item.label === 'Anfragen / Tag')!;
+    expect(snapshot.remaining).toBe(2);
   });
 
   it('sperrt ein Modell nach HTTP 429 bis zum gemeldeten Reset', async () => {
     const { rm, clock } = manager();
-    const request = { providerId: 'github-models', model: 'openai/gpt-4.1-mini', estimate: { inputTokens: 100, outputTokens: 50 }, purpose: 'agent-step' as const, holder: 'a1' };
+    const request = { providerId: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', estimate: { inputTokens: 100, outputTokens: 50 }, purpose: 'agent-step' as const, holder: 'a1' };
     await expect(rm.guard(request, async () => { throw new ProviderError('HTTP 429', 'rate-limit', 429, 120_000); })).rejects.toBeInstanceOf(ProviderError);
     const decision = await rm.check(request);
     expect(decision.allowed).toBe(false);
@@ -130,10 +130,11 @@ describe('Resource Manager', () => {
     expect((await rm.check(request)).allowed).toBe(true);
   });
 
-  it('erkennt zu große Anfragen für das Free-Tier-Tokenlimit', async () => {
-    const { rm } = manager();
-    const decision = await rm.check({ providerId: 'github-models', model: 'openai/gpt-4.1-mini', estimate: { inputTokens: 9000, outputTokens: 100 }, purpose: 'agent-step', holder: 'x' });
-    expect(decision).toMatchObject({ allowed: false, code: 'request-too-large' });
+  it('blockiert eingestellte Dienste (GitHub Models, eingestellt am 30.07.2026)', async () => {
+    const { rm } = manager({ providers: [provider('github-models', { freeConfirmed: true })], models: [model('github-models', 'openai/gpt-4.1-mini')] });
+    const decision = await rm.check({ providerId: 'github-models', model: 'openai/gpt-4.1-mini', estimate: { inputTokens: 10, outputTokens: 10 }, purpose: 'agent-step', holder: 'x' });
+    expect(decision).toMatchObject({ allowed: false, code: 'cost' });
+    expect(decision.reasons[0]).toContain('eingestellt');
   });
 
   it('zeigt UNKNOWN, wenn der Anbieter kein Limit dokumentiert', async () => {
@@ -158,11 +159,11 @@ describe('Resource Manager', () => {
   it('zählt laufende Reservierungen paralleler Agenten', async () => {
     const { rm } = manager();
     let release!: () => void;
-    const pending = rm.guard({ providerId: 'github-models', model: 'openai/gpt-4.1-mini', estimate: { inputTokens: 1, outputTokens: 1 }, purpose: 'agent-step', holder: 'agent-2' }, () => new Promise<ChatResponse>((resolve) => { release = () => resolve(okResponse()); }));
+    const pending = rm.guard({ providerId: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', estimate: { inputTokens: 1, outputTokens: 1 }, purpose: 'agent-step', holder: 'agent-2' }, () => new Promise<ChatResponse>((resolve) => { release = () => resolve(okResponse()); }));
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(rm.reserved('github-models', 'openai/gpt-4.1-mini')).toBe(1);
+    expect(rm.reserved('openrouter', 'meta-llama/llama-3.3-70b-instruct:free')).toBe(1);
     release(); await pending;
-    expect(rm.reserved('github-models', 'openai/gpt-4.1-mini')).toBe(0);
+    expect(rm.reserved('openrouter', 'meta-llama/llama-3.3-70b-instruct:free')).toBe(0);
   });
 });
 
@@ -196,14 +197,16 @@ describe('Worker-Ressourcen', () => {
 
 describe('Model Router', () => {
   it('wählt nur kostenlose, erreichbare Modelle mit Tool Calling', async () => {
-    const providers = [provider('github-models', { freeConfirmed: true }), provider('openai', { secretName: 'OPENAI_API_KEY' }), provider('openrouter', { secretName: 'OPENROUTER_API_KEY' })];
+    const providers = [provider('github-models', { freeConfirmed: true, secretName: 'GITHUB_TOKEN' }), provider('openai', { secretName: 'OPENAI_API_KEY' }), provider('openrouter', { secretName: 'OPENROUTER_API_KEY' })];
     const models = [
       model('openai', 'gpt-5', { qualityTier: 5 }),
       model('openrouter', 'x/y:free', { capabilities: ['chat'], qualityTier: 5 }),
-      model('github-models', 'openai/gpt-4.1', { qualityTier: 4 }),
+      model('github-models', 'openai/gpt-4.1', { qualityTier: 5 }),
+      model('openrouter', 'z/coder:free', { qualityTier: 4 }),
     ];
     const result = await routeModel(models, providers, DEFAULT_COST_POLICY, null, { required: ['tools'], preferQuality: true, environment: 'runner' });
-    expect(result.chosen?.modelId).toBe('openai/gpt-4.1');
+    expect(result.chosen?.modelId).toBe('z/coder:free');
+    expect(result.candidates.find((candidate) => candidate.model.modelId === 'openai/gpt-4.1')!.rejected).toMatch(/eingestellt/);
     expect(result.candidates.find((candidate) => candidate.model.modelId === 'gpt-5')!.rejected).toMatch(/kostenpflichtig/);
     expect(result.candidates.find((candidate) => candidate.model.modelId === 'x/y:free')!.rejected).toMatch(/Fähigkeiten/);
   });

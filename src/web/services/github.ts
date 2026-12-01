@@ -66,11 +66,10 @@ export const REQUIRED_PAT_PERMISSIONS = [
   { key: 'actions', level: 'Read and write', why: 'Worker starten (workflow_dispatch) und Läufe anzeigen' },
   { key: 'secrets', level: 'Read and write', why: 'Zugangsdaten verschlüsselt als Actions-Secrets hinterlegen' },
   { key: 'pull_requests', level: 'Read and write', why: 'optional: Pull Requests anzeigen' },
-  { key: 'models', level: 'Read', why: 'optional: GitHub Models direkt aus dem Browser testen' },
 ];
 
 export function patCreationUrl(owner?: string) {
-  const params = new URLSearchParams({ name: 'Agentix', description: 'Agentix Setup & Worker-Steuerung', expires_in: '90', contents: 'write', workflows: 'write', actions: 'write', secrets: 'write', pull_requests: 'write', models: 'read', ...(owner ? { target_name: owner } : {}) });
+  const params = new URLSearchParams({ name: 'Agentix', description: 'Agentix Setup & Worker-Steuerung', expires_in: '90', contents: 'write', workflows: 'write', actions: 'write', secrets: 'write', pull_requests: 'write', ...(owner ? { target_name: owner } : {}) });
   return `https://github.com/settings/personal-access-tokens/new?${params}`;
 }
 
@@ -102,7 +101,6 @@ permissions:
   actions: write
   pull-requests: write
   issues: write
-  models: read
 
 concurrency:
   group: agentix-\${{ github.event.inputs.run_id || 'queue' }}
