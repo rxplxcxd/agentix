@@ -1,0 +1,60 @@
+rules_version = '2';
+
+// Agentix – Firestore-Sicherheitsregeln (v2)
+// Jeder Nutzer sieht und schreibt ausschließlich users/{eigene UID}/…
+// Der Cloud-Worker meldet sich mit dem Refresh-Token des Nutzers an und unterliegt denselben Regeln.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function topCollection(name) {
+      return name in ['settings', 'vault', 'projects', 'chats', 'providers', 'models', 'runs', 'workers', 'usage', 'meta', 'automations', 'reservations'];
+    }
+
+    function runSub(name) {
+      return name in ['events', 'tasks', 'checkpoints', 'journal', 'agents', 'artifacts'];
+    }
+
+    function noPlaintextSecret() {
+      // Schlüssel gehören in den clientseitig verschlüsselten Tresor oder in GitHub Secrets – nie im Klartext in Firestore.
+      return !('apiKey' in request.resource.data) && !('token' in request.resource.data) && !('password' in request.resource.data);
+    }
+
+    function validTop(collection) {
+      return noPlaintextSecret()
+        && (collection != 'vault' || (request.resource.data.keys().hasOnly(['version', 'kdf', 'iterations', 'salt', 'iv', 'data', 'updatedAt']) && request.resource.data.data is string))
+        && (collection != 'runs' || (request.resource.data.status in ['pending', 'ready', 'running', 'waiting', 'paused', 'failed', 'completed', 'cancelled'] && request.resource.data.prompt is string && request.resource.data.prompt.size() <= 40000))
+        && (collection != 'chats' || (request.resource.data.title is string && request.resource.data.title.size() <= 200));
+    }
+
+    function validMessage() {
+      return noPlaintextSecret()
+        && request.resource.data.role in ['user', 'assistant', 'system']
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 300000;
+    }
+
+    match /users/{uid}/{collection}/{docId} {
+      allow read, delete: if isOwner(uid) && topCollection(collection);
+      allow create, update: if isOwner(uid) && topCollection(collection) && validTop(collection);
+    }
+
+    match /users/{uid}/chats/{chatId}/messages/{messageId} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validMessage();
+    }
+
+    match /users/{uid}/runs/{runId}/{sub}/{docId} {
+      allow read, delete: if isOwner(uid) && runSub(sub);
+      allow create, update: if isOwner(uid) && runSub(sub) && noPlaintextSecret();
+    }
+
+    // Alles andere ist gesperrt.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

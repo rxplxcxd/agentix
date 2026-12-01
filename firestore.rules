@@ -1,150 +1,58 @@
 rules_version = '2';
+
+// Agentix – Firestore-Sicherheitsregeln (v2)
+// Jeder Nutzer sieht und schreibt ausschließlich users/{eigene UID}/…
+// Der Cloud-Worker meldet sich mit dem Refresh-Token des Nutzers an und unterliegt denselben Regeln.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Prototype model used by the current client:
-    // users/{uid}/projects/{projectId}
-    //   { id, name, description, documents: [{id,name,content,updatedAt}], createdAt, updatedAt }
-    // users/{uid}/chats/{chatId}
-    //   { id, title, projectId, messages: [{id,role,text,createdAt}], archived, createdAt, updatedAt }
-    // users/{uid}/tasks/{taskId}
-    //   { id, title, prompt, projectId, chatId, providerId, model, status,
-    //     journal, checkpoints, history, pendingTools, toolIndex, createdAt,
-    //     updatedAt, error?, result? }
-    // users/{uid}/settings/main
-    //   { settings: { providerId, model }, updatedAt }
-    // Every document is private to its path UID. The application has no shared
-    // projects/roles yet. These rules must be reviewed and tested before launch.
 
-    function isOwner(userId) {
-      return request.auth != null && request.auth.uid == userId;
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
     }
 
-    function hasExactKeys(data, required, allowed) {
-      return data is map
-        && data.keys().hasAll(required)
-        && data.keys().hasOnly(allowed);
+    function topCollection(name) {
+      return name in ['settings', 'vault', 'projects', 'chats', 'providers', 'models', 'runs', 'workers', 'usage', 'meta', 'automations', 'reservations'];
     }
 
-    function validText(data, field, minLength, maxLength) {
-      return data[field] is string
-        && data[field].size() >= minLength
-        && data[field].size() <= maxLength;
+    function runSub(name) {
+      return name in ['events', 'tasks', 'checkpoints', 'journal', 'agents', 'artifacts'];
     }
 
-    function validOptionalText(data, field, maxLength) {
-      return !(field in data)
-        || (data[field] is string && data[field].size() <= maxLength);
+    function noPlaintextSecret() {
+      // Schlüssel gehören in den clientseitig verschlüsselten Tresor oder in GitHub Secrets – nie im Klartext in Firestore.
+      return !('apiKey' in request.resource.data) && !('token' in request.resource.data) && !('password' in request.resource.data);
     }
 
-    function validOptionalId(data, field) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is string && data[field].size() <= 128);
+    function validTop(collection) {
+      return noPlaintextSecret()
+        && (collection != 'vault' || (request.resource.data.keys().hasOnly(['version', 'kdf', 'iterations', 'salt', 'iv', 'data', 'updatedAt']) && request.resource.data.data is string))
+        && (collection != 'runs' || (request.resource.data.status in ['pending', 'ready', 'running', 'waiting', 'paused', 'failed', 'completed', 'cancelled'] && request.resource.data.prompt is string && request.resource.data.prompt.size() <= 40000))
+        && (collection != 'chats' || (request.resource.data.title is string && request.resource.data.title.size() <= 200));
     }
 
-    function validDateString(data, field) {
-      return data[field] is string && data[field].size() <= 40;
+    function validMessage() {
+      return noPlaintextSecret()
+        && request.resource.data.role in ['user', 'assistant', 'system']
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 300000;
     }
 
-    function validList(data, field, maxLength) {
-      return data[field] is list && data[field].size() <= maxLength;
+    match /users/{uid}/{collection}/{docId} {
+      allow read, delete: if isOwner(uid) && topCollection(collection);
+      allow create, update: if isOwner(uid) && topCollection(collection) && validTop(collection);
     }
 
-    function validProject(data, documentId) {
-      return hasExactKeys(
-          data,
-          ['id', 'name', 'description', 'documents', 'createdAt', 'updatedAt'],
-          ['id', 'name', 'description', 'documents', 'createdAt', 'updatedAt'])
-        && data.id == documentId
-        && validText(data, 'id', 1, 128)
-        && validText(data, 'name', 1, 160)
-        && validText(data, 'description', 0, 20000)
-        && validList(data, 'documents', 100)
-        && validDateString(data, 'createdAt')
-        && validDateString(data, 'updatedAt');
+    match /users/{uid}/chats/{chatId}/messages/{messageId} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validMessage();
     }
 
-    function validChat(data, documentId) {
-      return hasExactKeys(
-          data,
-          ['id', 'title', 'projectId', 'messages', 'archived', 'createdAt', 'updatedAt'],
-          ['id', 'title', 'projectId', 'messages', 'archived', 'createdAt', 'updatedAt'])
-        && data.id == documentId
-        && validText(data, 'id', 1, 128)
-        && validText(data, 'title', 0, 240)
-        && validOptionalId(data, 'projectId')
-        && validList(data, 'messages', 300)
-        && data.archived is bool
-        && validDateString(data, 'createdAt')
-        && validDateString(data, 'updatedAt');
+    match /users/{uid}/runs/{runId}/{sub}/{docId} {
+      allow read, delete: if isOwner(uid) && runSub(sub);
+      allow create, update: if isOwner(uid) && runSub(sub) && noPlaintextSecret();
     }
 
-    function validTask(data, documentId) {
-      return hasExactKeys(
-          data,
-          ['id', 'title', 'prompt', 'projectId', 'chatId', 'providerId', 'model', 'status',
-           'journal', 'checkpoints', 'history', 'pendingTools', 'toolIndex', 'createdAt', 'updatedAt'],
-          ['id', 'title', 'prompt', 'projectId', 'chatId', 'providerId', 'model', 'status',
-           'journal', 'checkpoints', 'history', 'pendingTools', 'toolIndex', 'createdAt', 'updatedAt', 'error', 'result'])
-        && data.id == documentId
-        && validText(data, 'id', 1, 128)
-        && validText(data, 'title', 0, 240)
-        && validText(data, 'prompt', 0, 100000)
-        && validOptionalId(data, 'projectId')
-        && validOptionalId(data, 'chatId')
-        && validText(data, 'providerId', 0, 80)
-        && validText(data, 'model', 0, 180)
-        && data.status in ['pending', 'running', 'waiting', 'paused', 'failed', 'completed', 'cancelled']
-        && validList(data, 'journal', 500)
-        && data.checkpoints is int
-        && data.checkpoints >= 0
-        && data.checkpoints <= 1000000
-        && validList(data, 'history', 120)
-        && validList(data, 'pendingTools', 50)
-        && data.toolIndex is int
-        && data.toolIndex >= 0
-        && data.toolIndex <= 10000
-        && validDateString(data, 'createdAt')
-        && validDateString(data, 'updatedAt')
-        && validOptionalText(data, 'error', 10000)
-        && validOptionalText(data, 'result', 100000);
-    }
-
-    function validSettings(data) {
-      return hasExactKeys(data, ['providerId', 'model'], ['providerId', 'model'])
-        && validText(data, 'providerId', 0, 80)
-        && validText(data, 'model', 0, 180);
-    }
-
-    match /users/{userId}/{collectionName}/{documentId} {
-      function isKnownDocumentPath() {
-        return collectionName in ['projects', 'chats', 'tasks']
-          || (collectionName == 'settings' && documentId == 'main');
-      }
-
-      function isValidDocument(data) {
-        return (collectionName == 'projects' && validProject(data, documentId))
-          || (collectionName == 'chats' && validChat(data, documentId))
-          || (collectionName == 'tasks' && validTask(data, documentId))
-          || (collectionName == 'settings'
-              && documentId == 'main'
-              && hasExactKeys(data, ['settings', 'updatedAt'], ['settings', 'updatedAt'])
-              && validSettings(data.settings)
-              && validDateString(data, 'updatedAt'));
-      }
-
-      allow read: if isOwner(userId) && isKnownDocumentPath();
-      allow create: if isOwner(userId) && isKnownDocumentPath() && isValidDocument(request.resource.data);
-      allow update: if isOwner(userId)
-        && isKnownDocumentPath()
-        && isValidDocument(request.resource.data)
-        && ((collectionName == 'settings' && documentId == 'main')
-          || (collectionName in ['projects', 'chats', 'tasks']
-            && request.resource.data.id == resource.data.id
-            && request.resource.data.createdAt == resource.data.createdAt));
-      allow delete: if isOwner(userId) && isKnownDocumentPath();
-    }
-
+    // Alles andere ist gesperrt.
     match /{document=**} {
       allow read, write: if false;
     }

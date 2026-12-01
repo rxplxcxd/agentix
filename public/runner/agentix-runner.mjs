@@ -8303,6 +8303,7 @@ var DEFAULT_RESOURCE_PROTECTION = {
 };
 var DEFAULT_WORKER_BUDGET = { maxRuntimeMinPerDay: 600, maxChainLength: 8, maxSessionMin: 330 };
 var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
+var emptyStats = () => ({ events: 0, toolCalls: 0, filesRead: 0, filesChanged: 0, inputTokens: 0, outputTokens: 0, modelCalls: 0, subagents: 0, checkpoints: 0 });
 var modelKey = (providerId, model) => `${providerId}::${model}`;
 
 // runner/worker.ts
@@ -10001,6 +10002,67 @@ N\xE4chster Versuch fr\xFChestens: ${new Date(resumeAt).toLocaleString("de-DE")}
   }
 };
 
+// src/core/automation.ts
+function localParts(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour12: false, weekday: "short", hour: "2-digit", minute: "2-digit" }).formatToParts(date);
+  const get = (type) => parts.find((part) => part.type === type)?.value ?? "";
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+  return { weekday, time: `${get("hour").replace("24", "00")}:${get("minute")}` };
+}
+function nextOccurrence(schedule, from) {
+  if (schedule.kind === "interval") return new Date(from.getTime() + Math.max(1, schedule.hours) * 36e5);
+  const start = Math.floor(from.getTime() / 6e4) * 6e4 + 6e4;
+  for (let minute = 0; minute < 8 * 24 * 60 + 120; minute += 1) {
+    const candidate = new Date(start + minute * 6e4);
+    const local = localParts(candidate, schedule.timeZone);
+    if (local.time !== schedule.time) continue;
+    if (schedule.kind === "weekly" && local.weekday !== schedule.weekday) continue;
+    return candidate;
+  }
+  throw new Error("Kein g\xFCltiger Zeitpunkt f\xFCr den Zeitplan gefunden.");
+}
+function occurrenceKey(automationId, dueAt) {
+  return `auto_${automationId.replace(/[^\w]/g, "").slice(-16)}_${dueAt.replace(/[^0-9]/g, "").slice(0, 12)}`;
+}
+
+// src/core/runs.ts
+init_util();
+function createRun(input) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const id = input.id ?? makeId("run");
+  return {
+    id,
+    title: input.title.slice(0, 200),
+    prompt: input.prompt.slice(0, 4e4),
+    projectId: input.projectId ?? null,
+    chatId: input.chatId ?? null,
+    repo: input.repo ?? null,
+    modes: input.modes ?? [],
+    status: "ready",
+    priority: input.priority ?? 3,
+    preferredModel: input.preferredModel ?? null,
+    control: { pauseRequested: false, cancelRequested: false, priority: input.priority ?? 3, approvals: {} },
+    lease: null,
+    waitingReason: null,
+    nextWakeAt: null,
+    pendingApproval: null,
+    checkpointSeq: 0,
+    lastCheckpointAt: null,
+    chain: { count: 0, sessions: 0, runtimeMs: 0, lastWorkerKind: null },
+    stats: emptyStats(),
+    currentActivity: "Wartet auf einen Worker",
+    result: null,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    startedAt: null,
+    endedAt: null
+  };
+}
+function workBranchFor(runId) {
+  return `agentix/${runId.replace(/^run_/, "").slice(-14)}`;
+}
+
 // runner/worker.ts
 var LEASE_MS = 5 * 6e4;
 var HEARTBEAT_MS = 6e4;
@@ -10152,6 +10214,7 @@ var WorkerHost = class {
     let chained = false;
     let target = this.options.targetRunId;
     try {
+      await this.materializeAutomations();
       for (let index = 0; index < (this.options.maxRunsPerSession ?? 10); index += 1) {
         if (this.timeLeft() < 10 * 6e4) break;
         const runId = target || await this.pickNextRun();
@@ -10200,6 +10263,25 @@ var WorkerHost = class {
       await this.repo.updateWorker(this.id, { status: "offline", endedAt: (/* @__PURE__ */ new Date()).toISOString(), runId: null, activeTasks: 0 }).catch(() => void 0);
     }
     return { outcomes, chained };
+  }
+  /** Legt für fällige Automatisierungen genau einen Auftrag pro Termin an (idempotent über die Run-ID). */
+  async materializeAutomations() {
+    const due = (await this.repo.store.query(this.repo.path("automations"), { where: [["enabled", "==", true]] })).map((doc) => doc.data).filter((auto) => auto.nextRunAt && Date.parse(auto.nextRunAt) <= Date.now());
+    for (const auto of due) {
+      const runId = occurrenceKey(auto.id, auto.nextRunAt);
+      const run = createRun({ id: runId, title: `${auto.title} (${new Date(auto.nextRunAt).toLocaleString("de-DE")})`, prompt: auto.prompt, projectId: auto.projectId, modes: auto.modes, repo: this.options.github ? { owner: this.options.github.owner, name: this.options.github.repo, baseBranch: this.options.github.baseBranch, workBranch: workBranchFor(runId) } : null });
+      const next = nextOccurrence(auto.schedule, /* @__PURE__ */ new Date()).toISOString();
+      try {
+        await this.repo.store.commit([
+          { type: "set", path: this.repo.path("runs", runId), data: run, precondition: { exists: false } },
+          { type: "update", path: this.repo.path("automations", auto.id), data: { nextRunAt: next, lastRunAt: (/* @__PURE__ */ new Date()).toISOString(), lastRunId: runId, updatedAt: (/* @__PURE__ */ new Date()).toISOString() } }
+        ]);
+        this.options.log(`Automatisierung ${auto.title}: Auftrag ${runId} angelegt, n\xE4chster Termin ${next}.`);
+      } catch (error) {
+        if (!(error instanceof PreconditionFailed)) throw error;
+        await this.repo.store.commit([{ type: "update", path: this.repo.path("automations", auto.id), data: { nextRunAt: next } }]);
+      }
+    }
   }
   /** Startet per workflow_dispatch einen Nachfolger, solange das Laufzeitbudget reicht. Nie kostenpflichtig. */
   async chain(runId, budget) {

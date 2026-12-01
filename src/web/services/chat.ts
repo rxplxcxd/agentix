@@ -1,0 +1,75 @@
+import { chat, type ChatMsg, ProviderError } from '../../core/providers/chat';
+import { providerTemplate } from '../../core/providers/registry';
+import { ResourceBlockedError } from '../../core/resources/manager';
+import { routeModel } from '../../core/router';
+import type { ChatMessage, ModelRecord, ProviderConfig } from '../../core/types';
+import { makeId } from '../../core/util';
+import { db, effectiveSettings, models, providers, resources, secrets } from '../state';
+
+export function browserEndpoint(provider: ProviderConfig) {
+  const template = providerTemplate(provider.templateId);
+  if (!template) throw new Error('Unbekannter Provider.');
+  const key = template.id === 'github-models' ? secrets.value?.GITHUB_PAT ?? secrets.value?.[provider.secretName ?? ''] : secrets.value?.[provider.secretName ?? ''];
+  if (template.keyRequired && !key) throw new Error(`Für ${template.label} liegt kein Schlüssel im entsperrten Tresor.`);
+  return { template, baseUrl: (provider.baseUrl || template.baseUrl).replace(/\/$/, ''), apiKey: key ?? null };
+}
+
+/** Modell für den direkten Chat im Browser (nur kostenlose, CORS-fähige Provider mit Schlüssel im Tresor). */
+export async function chooseChatModel(preferredKey: string | null) {
+  const usable = providers.value.map((provider) => ({ ...provider, hasBrowserSecret: Boolean(secrets.value && (secrets.value[provider.secretName ?? ''] || (provider.templateId === 'github-models' && secrets.value.GITHUB_PAT))) }));
+  return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser' });
+}
+
+export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean }
+
+/**
+ * Direkter Chat: Antwort wird echt gestreamt (SSE) und erst nach Abschluss gespeichert (2 Writes pro Austausch).
+ * Jeder Aufruf läuft über den Resource Manager (Kostenpolitik, Limits, Verbrauchsbuch).
+ */
+export async function sendDirectMessage(chatId: string, history: ChatMessage[], text: string, preferredKey: string | null, onUpdate: (state: StreamState) => void, signal: AbortSignal) {
+  const store = db.value!;
+  const now = new Date().toISOString();
+  const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done' };
+  await store.batch([
+    { type: 'set', path: `chats/${chatId}/messages/${userMessage.id}`, data: userMessage as unknown as Record<string, unknown> },
+    { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: now, updatedAt: now } },
+  ]);
+  const route = await chooseChatModel(preferredKey);
+  if (!route.chosen) {
+    const state = { text: '', model: null, error: route.explanation, done: true };
+    onUpdate(state);
+    await store.set(`chats/${chatId}/messages/${makeId('msg')}`, { id: makeId('msg'), chatId, role: 'assistant', text: '', createdAt: new Date().toISOString(), status: 'blocked', error: route.explanation });
+    return state;
+  }
+  const model = route.chosen;
+  const provider = providers.value.find((item) => item.id === model.providerId)!;
+  const messages: ChatMsg[] = [
+    { role: 'system', content: 'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.' },
+    ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
+    { role: 'user', content: text },
+  ];
+  const state: StreamState = { text: '', model, error: null, done: false };
+  onUpdate({ ...state });
+  try {
+    const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
+    const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; onUpdate({ ...state }); } }));
+    state.text = response.text || state.text;
+    state.done = true;
+    onUpdate({ ...state });
+    const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, status: 'done' };
+    await store.batch([
+      { type: 'set', path: `chats/${chatId}/messages/${assistant.id}`, data: assistant as unknown as Record<string, unknown> },
+      { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: assistant.createdAt, updatedAt: assistant.createdAt } },
+    ]);
+    return state;
+  } catch (error) {
+    let message = error instanceof Error ? error.message : String(error);
+    if (error instanceof ProviderError && error.kind === 'network') message = `${providerTemplate(provider.templateId)?.label} ist aus dem Browser nicht erreichbar (CORS/Netzwerk). Nutze den Agentenmodus – dort ruft der Cloud-Worker das Modell auf.`;
+    if (error instanceof ResourceBlockedError) message = `Resource Protection: ${error.message}`;
+    if (signal.aborted) message = 'Abgebrochen.';
+    state.error = message; state.done = true;
+    onUpdate({ ...state });
+    await store.set(`chats/${chatId}/messages/${makeId('msg')}`, { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, status: 'error', error: message });
+    return state;
+  }
+}

@@ -42,7 +42,12 @@ export const DEFAULT_RESOURCE_PROTECTION: ResourceProtection = {
 export interface WorkerBudget { maxRuntimeMinPerDay: number; maxChainLength: number; maxSessionMin: number }
 export const DEFAULT_WORKER_BUDGET: WorkerBudget = { maxRuntimeMinPerDay: 600, maxChainLength: 8, maxSessionMin: 330 };
 
+export interface GitHubSetup { owner: string; repo: string; defaultBranch: string; private: boolean; installedAt: string | null; runnerSha: string | null; runnerVersion: string | null; secrets: string[]; cron: string | null; sandbox: boolean }
+export interface SearchSetup { tavily: boolean; brave: boolean; searxngUrl: string | null }
+
 export interface Settings {
+  github?: GitHubSetup | null;
+  search?: SearchSetup | null;
   costPolicy: CostPolicy;
   resourceProtection: ResourceProtection;
   workerBudget: WorkerBudget;
@@ -263,6 +268,8 @@ export interface RateLimitSnapshot {
 export const nowIso = () => new Date().toISOString();
 export const emptyStats = (): RunStats => ({ events: 0, toolCalls: 0, filesRead: 0, filesChanged: 0, inputTokens: 0, outputTokens: 0, modelCalls: 0, subagents: 0, checkpoints: 0 });
 export const modelKey = (providerId: string, model: string) => `${providerId}::${model}`;
+/** Firestore-Dokument-ID für einen Modellschlüssel (Schrägstriche sind in IDs nicht erlaubt). */
+export const modelDocId = (key: string) => key.replace(/\//g, '|');
 export function parseModelKey(key: string): { providerId: string; model: string } | null {
   const index = key.indexOf('::');
   if (index <= 0) return null;

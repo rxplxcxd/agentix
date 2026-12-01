@@ -2,30 +2,26 @@
 <html lang="de">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f6f5f2" />
-    <meta name="description" content="Dein privater, lokaler-first KI-Arbeitsplatz." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f7f6f2" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Agentix – KI-Agentenplattform: Chat, Cloud-Agenten, Model Hub und Ressourcen-Monitoring ohne laufenden PC." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Agentix" />
+    <meta name="format-detection" content="telephone=no" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <title>Freiraum · Agent Workspace</title>
+    <title>Agentix</title>
+    <script>
+      try { var t = localStorage.getItem('agentix-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+    </script>
   </head>
   <body>
-    <div id="app">
-      <main style="min-height:100vh;box-sizing:border-box;background:#f6f5f2;color:#262722;font-family:Inter,Segoe UI,Arial,sans-serif;padding:clamp(24px,7vw,88px);display:grid;place-items:center">
-        <section style="width:min(100%,680px);background:#fff;border:1px solid #e6e4de;border-radius:24px;padding:clamp(24px,5vw,48px);box-shadow:0 18px 60px #25241d12">
-          <div style="color:#397263;font-weight:700;letter-spacing:.16em;font-size:12px">FREIRAUM · AGENT WORKSPACE</div>
-          <h1 style="font-size:clamp(30px,6vw,48px);line-height:1.08;margin:18px 0 12px">Die App braucht einen Webserver</h1>
-          <p style="font-size:17px;line-height:1.65;color:#62645c">Diese Datei wurde direkt geöffnet. In diesem Modus blockiert der Browser die App-Module. Starte Freiraum über die lokale Adresse unten oder öffne die veröffentlichte GitHub-Pages-Adresse.</p>
-          <ol style="line-height:1.9;padding-left:22px">
-            <li>Öffne den Projektordner <code>ai agent</code> im Windows Explorer.</li>
-            <li>Doppelklicke auf <strong>start-freiraum.bat</strong>.</li>
-            <li>Warte auf die Browserseite unter <code>http://127.0.0.1:5173</code>.</li>
-          </ol>
-          <p style="padding:14px 16px;background:#f4f5f1;border-radius:12px;color:#55574f;line-height:1.6">Für Modellzugriff: anschließend <strong>start-worker.bat</strong> in einem zweiten Fenster starten, den Pairing-Code unter <strong>Provider</strong> eingeben und dort einen Anbieter konfigurieren. API-Schlüssel nicht an ChatGPT senden.</p>
-          <a href="http://127.0.0.1:5173" style="display:inline-block;background:#386f61;color:white;text-decoration:none;padding:12px 18px;border-radius:12px;font-weight:600">Lokale App öffnen</a>
-        </section>
-      </main>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="app"></div>
+    <noscript>Agentix benötigt JavaScript.</noscript>
+    <script type="module" src="/src/web/main.tsx"></script>
   </body>
 </html>

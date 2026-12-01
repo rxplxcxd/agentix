@@ -5,6 +5,9 @@ import { DEFAULT_RESOURCE_PROTECTION, DEFAULT_WORKER_BUDGET, type Run, type Work
 import { dayKey, errorMessage, makeId } from '../src/core/util';
 import { WORKER_ENVIRONMENTS } from '../src/core/resources/worker';
 import { RunSession, type RunOutcome } from './orchestrator';
+import { nextOccurrence, occurrenceKey, type Automation } from '../src/core/automation';
+import { createRun, workBranchFor } from '../src/core/runs';
+import { PreconditionFailed } from './store/docstore';
 import type { Repo } from './repo';
 import type { ProcessResult } from './sandbox';
 import type { Capabilities, GitHubContext } from './tools/context';
@@ -156,6 +159,7 @@ export class WorkerHost {
     let chained = false;
     let target = this.options.targetRunId;
     try {
+      await this.materializeAutomations();
       for (let index = 0; index < (this.options.maxRunsPerSession ?? 10); index += 1) {
         if (this.timeLeft() < 10 * 60_000) break;
         const runId = target || (await this.pickNextRun());
@@ -184,6 +188,26 @@ export class WorkerHost {
       await this.repo.updateWorker(this.id, { status: 'offline', endedAt: new Date().toISOString(), runId: null, activeTasks: 0 }).catch(() => undefined);
     }
     return { outcomes, chained };
+  }
+
+  /** Legt für fällige Automatisierungen genau einen Auftrag pro Termin an (idempotent über die Run-ID). */
+  async materializeAutomations() {
+    const due = (await this.repo.store.query<Automation>(this.repo.path('automations'), { where: [['enabled', '==', true]] })).map((doc) => doc.data).filter((auto) => auto.nextRunAt && Date.parse(auto.nextRunAt) <= Date.now());
+    for (const auto of due) {
+      const runId = occurrenceKey(auto.id, auto.nextRunAt!);
+      const run = createRun({ id: runId, title: `${auto.title} (${new Date(auto.nextRunAt!).toLocaleString('de-DE')})`, prompt: auto.prompt, projectId: auto.projectId, modes: auto.modes, repo: this.options.github ? { owner: this.options.github.owner, name: this.options.github.repo, baseBranch: this.options.github.baseBranch, workBranch: workBranchFor(runId) } : null });
+      const next = nextOccurrence(auto.schedule, new Date()).toISOString();
+      try {
+        await this.repo.store.commit([
+          { type: 'set', path: this.repo.path('runs', runId), data: run as unknown as Record<string, unknown>, precondition: { exists: false } },
+          { type: 'update', path: this.repo.path('automations', auto.id), data: { nextRunAt: next, lastRunAt: new Date().toISOString(), lastRunId: runId, updatedAt: new Date().toISOString() } },
+        ]);
+        this.options.log(`Automatisierung ${auto.title}: Auftrag ${runId} angelegt, nächster Termin ${next}.`);
+      } catch (error) {
+        if (!(error instanceof PreconditionFailed)) throw error;
+        await this.repo.store.commit([{ type: 'update', path: this.repo.path('automations', auto.id), data: { nextRunAt: next } }]);
+      }
+    }
   }
 
   /** Startet per workflow_dispatch einen Nachfolger, solange das Laufzeitbudget reicht. Nie kostenpflichtig. */
