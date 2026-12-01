@@ -99,7 +99,11 @@ async function trackDispatch(key: string, since: number, known: Set<number>) {
       let step = '';
       try { const jobs = await client.runJobs(setup.owner, setup.repo, ghRunId); step = jobs.jobs.flatMap((job) => job.steps ?? []).find((item) => item.conclusion === 'failure')?.name ?? ''; } catch { /* optional */ }
       const workerError = run?.workerError?.message;
-      setDispatch(key, { state: 'failed', detail: `${current.conclusion === 'cancelled' ? 'Worker-Lauf wurde abgebrochen' : `Worker ist fehlgeschlagen${step ? ` (Schritt „${step}“)` : ''}`}${workerError ? `: ${workerError}` : '.'}` });
+      const reason = current.conclusion === 'cancelled' ? 'Worker-Lauf wurde abgebrochen'
+        : current.conclusion === 'action_required' ? 'GitHub verlangt eine Freigabe dieses Workflow-Laufs (im Log-Link „Approve and run“ wählen)'
+          : current.conclusion === 'startup_failure' ? 'GitHub konnte den Workflow nicht starten (Workflow-Datei oder Actions-Einstellungen prüfen)'
+            : `Worker ist fehlgeschlagen${step ? ` (Schritt „${step}“)` : ''}`;
+      setDispatch(key, { state: 'failed', detail: `${reason}${workerError ? `: ${workerError}` : '.'}` });
       return;
     } catch (error) { setDispatch(key, { detail: `Status nicht abrufbar: ${error instanceof Error ? error.message : String(error)}` }); }
   }
