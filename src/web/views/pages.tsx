@@ -1,3 +1,4 @@
+import { TemplateGallery, WorkflowCard, WorkflowEditor, type WorkflowDoc } from './workflows';
 import { useMemo, useState } from 'preact/hooks';
 import { describeSchedule, nextOccurrence, type Automation, type Schedule } from '../../core/automation';
 import { fileActivity } from '../../core/events';
@@ -245,7 +246,11 @@ export function FilesView() {
 
 // ─────────── Automatisierungen ───────────
 export function AutomationsView() {
-  const automations = useQuery<Automation>(cloud.value ? 'automations' : null) ?? [];
+  const all = useQuery<Automation & { workflow?: unknown }>(cloud.value ? 'automations' : null) ?? [];
+  const automations = all.filter((auto) => !auto.workflow) as Automation[];
+  const workflows = all.filter((auto) => auto.workflow) as unknown as WorkflowDoc[];
+  const [flow, setFlow] = useState<WorkflowDoc | null>(null);
+  const [gallery, setGallery] = useState(false);
   const setup = effectiveSettings.value.github;
   const [editing, setEditing] = useState<Automation | null>(null);
   const [busy, setBusy] = useState(false);
@@ -273,7 +278,10 @@ export function AutomationsView() {
   const schedule = editing?.schedule as Schedule | undefined;
   return (
     <div class="content">
-      <PageHeader title="Automatisierungen" actions={<Button variant="primary" icon="plus" onClick={() => setEditing(newAutomation())}>Automatisierung</Button>}>Wiederkehrende Aufträge, die von selbst starten.</PageHeader>
+      <PageHeader title="Automatisierungen" actions={<div class="row-gap"><Button variant="primary" icon="plus" onClick={() => setGallery(true)}>Automation</Button><Button variant="ghost" icon="repeat" onClick={() => setEditing(newAutomation())}>Wiederkehrender Auftrag</Button></div>}>Abläufe mit Bedingungen, Smart Home, Freigaben und Agenten – oder einfach wiederkehrende Aufträge.</PageHeader>
+      {workflows.map((doc) => <WorkflowCard key={doc.id} doc={doc} onEdit={() => setFlow(doc)} />)}
+      <Sheet open={gallery} title="Neue Automation" onClose={() => setGallery(false)} wide><TemplateGallery onPick={(doc) => { setGallery(false); setFlow(doc); }} /></Sheet>
+      {flow ? <WorkflowEditor key={flow.id} value={flow} onClose={() => setFlow(null)} /> : null}
       <Card title="Zeitplan-Wächter (GitHub Actions schedule)">
         <p class="muted small">Startet in festen Abständen einen kurzen Worker-Lauf, der fällige Automatisierungen anlegt, wartende Aufträge nach einem Limit-Reset und abgestürzte Läufe fortsetzt. Für öffentliche Repositories kostenlos; GitHub deaktiviert Zeitpläne in öffentlichen Repos nach 60 Tagen ohne Repository-Aktivität.</p>
         <div class="row-wrap">
@@ -286,7 +294,7 @@ export function AutomationsView() {
           <p class="muted small clamp2">{auto.prompt}</p>
           <div class="tag-row"><Pill><Icon name="repeat" size={11} /> {describeSchedule(auto.schedule)}</Pill>{auto.nextRunAt && auto.enabled ? <Pill tone="blue">nächster Termin {new Date(auto.nextRunAt).toLocaleString('de-DE')}</Pill> : null}{auto.lastRunId ? <button type="button" class="chip" onClick={() => navigate('tasks', auto.lastRunId!)}>letzter Lauf {relTime(auto.lastRunAt)}</button> : null}{auto.modes.map((mode) => <Pill key={mode}>{MODES.find((item) => item.id === mode)?.label}</Pill>)}</div>
         </Card>
-      )) : <Empty icon="repeat" title="Keine Automatisierungen">Beispiel: „Prüfe jeden Morgen die offenen Issues und fasse sie zusammen.“</Empty>}
+      )) : workflows.length ? null : <Empty icon="repeat" title="Keine Automatisierungen">Beispiel: „Prüfe jeden Morgen die offenen Issues und fasse sie zusammen.“</Empty>}
       <Sheet open={Boolean(editing)} title="Automatisierung" onClose={() => setEditing(null)}>
         {editing && schedule ? (
           <div class="stack">

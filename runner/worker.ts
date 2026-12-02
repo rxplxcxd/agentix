@@ -1,3 +1,4 @@
+import { processWorkflows } from './automations';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { isTerminal } from '../src/core/tasks';
@@ -195,7 +196,10 @@ export class WorkerHost {
 
   /** Legt für fällige Automatisierungen genau einen Auftrag pro Termin an (idempotent über die Run-ID). */
   async materializeAutomations() {
-    const due = (await this.repo.store.query<Automation>(this.repo.path('automations'), { where: [['enabled', '==', true]] })).map((doc) => doc.data).filter((auto) => auto.nextRunAt && Date.parse(auto.nextRunAt) <= Date.now());
+    // Workflow-Automationen (Bedingungen, Home Assistant, Freigaben …) laufen über die Workflow-Engine.
+    const github = this.options.github;
+    await processWorkflows({ repo: this.repo, secrets: this.options.secrets, github: github ? { owner: github.owner, repo: github.repo, baseBranch: github.baseBranch, token: github.token, apiUrl: github.apiUrl } : null, log: this.options.log }).catch((error) => this.options.log(`Automationen: ${errorMessage(error)}`));
+    const due = (await this.repo.store.query<Automation & { workflow?: unknown }>(this.repo.path('automations'), { where: [['enabled', '==', true]] })).map((doc) => doc.data).filter((auto) => !auto.workflow && auto.nextRunAt && Date.parse(auto.nextRunAt) <= Date.now());
     for (const auto of due) {
       const runId = occurrenceKey(auto.id, auto.nextRunAt!);
       const run = createRun({ id: runId, title: `${auto.title} (${new Date(auto.nextRunAt!).toLocaleString('de-DE')})`, prompt: auto.prompt, projectId: auto.projectId, modes: auto.modes, repo: this.options.github ? { owner: this.options.github.owner, name: this.options.github.repo, baseBranch: this.options.github.baseBranch, workBranch: workBranchFor(runId) } : null });

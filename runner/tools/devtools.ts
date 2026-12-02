@@ -60,7 +60,15 @@ if action == 'create':
     x = len(buf); buf += ('xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1)).encode() + b''.join(('%010d 00000 n \n' % o).encode() for o in offs)
     buf += ('trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, x)).encode()
     open(args['output'], 'wb').write(buf)
-from pypdf import PdfReader, PdfWriter
+try:
+    from pypdf import PdfReader, PdfWriter
+except ImportError:
+    if action == 'create':
+        # Ohne pypdf: eigene Prüfung der erzeugten Datei (Kopf, Seitenobjekte, Abschluss).
+        raw = open(args['output'], 'rb').read()
+        if not (raw.startswith(b'%PDF-') and raw.rstrip().endswith(b'%%EOF')): out(error='Erzeugte PDF-Datei ist unvollständig.')
+        out(pages=raw.count(b'/Type /Page '), output=args['output'])
+    out(error='Python-Paket pypdf fehlt.')
 def reader(p):
     r = PdfReader(p)
     if r.is_encrypted and not r.decrypt(args.get('password') or ''):
@@ -416,6 +424,7 @@ const godotTool: ToolImplementation = {
       }
       return { content: `GDScript-Prüfung: ${scripts.length - problems.length}/${Math.min(scripts.length, 200)} ohne Fehler${scripts.length > 200 ? ' (erste 200 geprüft)' : ''}\n${problems.join('\n')}`, isError: problems.length > 0, data: { checked: Math.min(scripts.length, 200), failed: problems.length } };
     }
+    if (action === 'run' && !info.mainScene) throw new Error('Keine Hauptszene: in project.godot fehlt run/main_scene (Projekt → Projekteinstellungen → Anwendung → Ausführen).');
     if (action === 'run') { const result = await godot(['--quit-after', String(num(args, 'frames', 300, 10, 20_000))], 300_000); const errors = godotErrors(result.stdout + result.stderr); return { content: `Lauf (${num(args, 'frames', 300, 10, 20_000)} Frames, ohne Bildschirm): Exit-Code ${result.exitCode}, ${errors.length} Fehler\n${errors.join('\n')}\n${truncate(result.stdout, 2000)}`, isError: result.exitCode !== 0 || errors.length > 0 }; }
     if (action === 'test') {
       const gut = await fs.access(path.join(dir, 'addons', 'gut', 'gut_cmdln.gd')).then(() => true, () => false);

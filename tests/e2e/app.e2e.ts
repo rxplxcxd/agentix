@@ -624,7 +624,7 @@ describe('Agentix im Browser (iPhone)', () => {
     const notify = page.locator('.card', { hasText: 'Ruhezeit' });
     await notify.getByText('Prüfung fehlgeschlagen').waitFor();
     await notify.getByText('Nachts nicht stören').click();
-    await notify.getByLabel('Von').waitFor();
+    await notify.getByLabel('Von', { exact: true }).waitFor();
     // VAPID: falsches Format wird abgelehnt, richtiges gespeichert
     const push = page.locator('.card', { hasText: 'Web-Push' }).first();
     await push.getByLabel('VAPID-Schlüssel').fill('kein-schluessel');
@@ -747,6 +747,29 @@ describe('Agentix im Browser (iPhone)', () => {
       await page.getByLabel('Nachricht').fill('');
     } finally { await calendar.close(); }
   }, 120_000);
+
+  it('Automationen: Vorlage wählen, Ablauf bearbeiten, Probelauf ohne Nebenwirkungen, speichern, löschen', async () => {
+    await page.goto(`${BASE}#/automations`);
+    await page.getByRole('button', { name: 'Automation', exact: true }).click();
+    await page.locator('.wf-template', { hasText: 'Website überwachen' }).click();
+    const editor = page.locator('.sheet', { hasText: 'Ablauf' });
+    await editor.locator('.wf-step').first().waitFor();
+    expect(await editor.locator('.wf-step').count()).toBe(3); // Anfrage, Wenn, Benachrichtigen (verschachtelt)
+    // Schritt ergänzen: Variable setzen
+    await editor.getByLabel('Schritt hinzufügen').last().selectOption('set');
+    expect(await editor.locator('.wf-step').count()).toBe(4);
+    await editor.getByRole('button', { name: 'Probelauf' }).click();
+    const log = editor.locator('.wf-log');
+    await log.getByText('Probelauf – keine Aktionen ausgeführt').waitFor();
+    await log.getByText(/würde ausführen: GET https:\/\/example\.com/).waitFor();
+    await shot('20-automation-editor');
+    await editor.getByRole('button', { name: 'Speichern' }).click();
+    const card = page.locator('.card', { hasText: 'Website überwachen' });
+    await card.getByText('alle 1 h').waitFor();
+    await card.getByRole('button', { name: 'Löschen' }).click();
+    await page.locator('.sheet', { hasText: 'Automation löschen?' }).getByRole('button', { name: 'Löschen' }).click();
+    await card.waitFor({ state: 'detached' });
+  }, 60_000);
 
   it('Layout: keine horizontalen Überläufe und jede Seite vollständig scrollbar (iPhone und Desktop)', async () => {
     const routes = ['chat', 'projects', 'agents', 'tasks', 'hub', 'integrations', 'integrations/github', 'tools', 'files', 'resources', 'automations', 'setup', 'settings', 'settings/general', 'settings/personal', 'settings/limits', 'settings/workers', 'settings/security', 'welcome'];

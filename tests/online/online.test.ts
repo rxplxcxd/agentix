@@ -212,7 +212,8 @@ describe('Entwicklerwerkzeuge auf echtem Runner (.NET, Godot, FFmpeg, PDF-Vorsch
   it('Godot: Engine geprüft laden (SHA-512), Syntaxfehler finden, ohne Bildschirm laufen', async () => {
     const ws = await fs.mkdtemp(path.join(tmp, 'godot-'));
     const ctx = toolContext(ws, []);
-    await fs.writeFile(path.join(ws, 'project.godot'), 'config_version=5\n\n[application]\nconfig/name="Online-Test"\nconfig/features=PackedStringArray("4.4")\n');
+    await fs.writeFile(path.join(ws, 'project.godot'), 'config_version=5\n\n[application]\nconfig/name="Online-Test"\nrun/main_scene="res://main.tscn"\nconfig/features=PackedStringArray("4.4")\n');
+    await fs.writeFile(path.join(ws, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://ok.gd" id="1"]\n\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n');
     await fs.writeFile(path.join(ws, 'ok.gd'), 'extends Node\nfunc _ready():\n\tprint("hallo")\n');
     await fs.writeFile(path.join(ws, 'kaputt.gd'), 'extends Node\nfunc _ready(:\n\tprint("x")\n');
     const check = await run(ctx, 'godot_project', { action: 'check' });

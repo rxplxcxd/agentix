@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.13.0 – 02.12.2026 (Runner 1.12.0)
+- **Automationen mit Workflow-Engine:**
+  - **Auslöser:** Zeitplan, manuell, Home-Assistant-Zustand ändert sich, neuer Pull Request oder neues Issue.
+  - **Schritte:** Wenn/Sonst mit Regeln (Uhrzeiten, Zahlen, Text), Gleichzeitig, Für jedes, Warten (Minuten oder bis Uhrzeit), Freigabe, Variablen, Webanfrage (HTTPS), Benachrichtigen, Agent beauftragen, KI-Entscheidung (nur erlaubte Antworten), Unter-Workflow, Beenden.
+  - **Je Schritt:** Wiederholungen, Zeitlimit und Fehlerverhalten einstellbar.
+  - Der Zustand wird gespeichert: Warten und Freigaben setzen nach einem Worker-Neustart am selben Schritt fort.
+- **Home Assistant:** Zustände lesen und Geräte steuern über die REST-API deiner Instanz (Token nur im Worker, nie im Log).
+- **Editor wie Kurzbefehle:** Vorlagen (Abends Licht an, Morgenbriefing, Pull Requests prüfen, Website überwachen, Wochenrecherche, Aufräumen mit Rückfrage), verschachtelte Schritte, Expertenmodus (JSON mit Prüfung), **Probelauf im Browser ohne Nebenwirkungen**, Verlauf je Lauf, Freigeben/Ablehnen, Jetzt ausführen, Pausieren, Löschen mit Bestätigung.
+- Fehlerbehebungen aus der Online-CI: PDF-Erzeugung prüft sich auch ohne pypdf; Godot meldet eine fehlende Hauptszene verständlich.
+
 ## 2.12.0 – 02.12.2026 (Runner 1.11.0)
 - **Neue Werkzeuge statt „Geplant“:**
   - **PDF Manager:** Infos, Text, Seite als Bild (mit Texterkennung), zusammenführen, teilen, Seiten entnehmen/entfernen/drehen/umsortieren, Formulare lesen und ausfüllen, PDF aus Text. Jede Ergebnisdatei wird geprüft.
