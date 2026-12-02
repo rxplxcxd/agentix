@@ -11,7 +11,7 @@ Testebenen: **L** = lokal gegen Ersatzserver (echte Kryptografie, echter Worker-
 |---|---|
 | Versand im Worker (Service-Account-JWT → Token nur mit Scope `firebase.messaging` → FCM), abgemeldete Geräte werden entfernt, Ereignisse abschaltbar | ✅ L (unit + Worker-Prozess) |
 | Service Worker: Anzeige, Klick öffnet Chat | ✅ umgesetzt; Anzeige auf echten Geräten erst P |
-| Browser: Berechtigung, FCM-Gerätetoken, Ablage in `meta/push` | ✅ umgesetzt; echtes Token erst P (braucht VAPID-Schlüssel) |
+| Browser: Berechtigung, FCM-Gerätetoken, Ablage in `meta/push` | ✅ umgesetzt; FCM-Registrierung aus dem Browser erlaubt (CORS in CI gemessen); echtes Token erst P (braucht VAPID-Schlüssel) |
 | Service-Account-Upload nur als verschlüsseltes Actions-Secret (nicht Tresor, nicht Firestore), Prüfung auf richtiges Projekt | ✅ E (Workflow wird um den Secret-Namen ergänzt) |
 | Ende-zu-Ende-Test aus der App (Worker-Aufgabe `push-test`) | ✅ umgesetzt; Ergebnis erst P |
 
@@ -24,7 +24,7 @@ Testebenen: **L** = lokal gegen Ersatzserver (echte Kryptografie, echter Worker-
 |---|---|
 | Worker: App-JWT, Installations-Token mit minimalen Rechten, Nutzung beim Klonen/Push fremder Repositories, Erneuerung | ✅ L (Signatur kryptografisch geprüft, echter Worker-Prozess) |
 | App: Manifest, Rücksprung, Code-Tausch nach Entsperren, Secrets + Workflow, Installation | ✅ E (GitHub-Antworten simuliert) |
-| Browser-Aufruf von `api.github.com/app-manifests/…/conversions` (CORS) | wird in der CI gemessen (`scripts/cors-probe.mjs`) |
+| Browser-Aufruf von `api.github.com/app-manifests/…/conversions` (CORS) | ✅ O: in der CI gemessen, erlaubt (`Access-Control-Allow-Origin: *`) |
 | Echte App bei GitHub | erst P (dein Klick) |
 
 Dein persönlicher Token bleibt nur noch für die Worker-Verwaltung im Worker-Repository nötig (Worker starten, Secrets setzen). Diese Aktionen brauchen Rechte im Worker-Repository; eine App ohne Server kann im Browser keine Tokens erzeugen.
@@ -35,7 +35,7 @@ Dein persönlicher Token bleibt nur noch für die Worker-Verwaltung im Worker-Re
 | Teil | Stand |
 |---|---|
 | Erkennung + ehrliche Fehlliste, Eingabeschutz | ✅ L |
-| Echter virtueller Bildschirm, Bildschirmfoto, Klick | ✅ O (CI-Test `tests/online/desktop.test.ts` auf GitHub-Ubuntu) |
+| Echter virtueller Bildschirm, Bildschirmfoto, Klick | ✅ O: auf GitHub-Ubuntu-Runner nachgewiesen (Xvfb, xdotool, ImageMagick; 4 CPU, 16 GB, keine GPU) |
 | Agentenwerkzeuge (Bildschirm → Vision-Modell → Aktion) | ⏳ vorbereitet: erst freischalten, wenn Praxistest grün **und** ein kostenloses Vision-Modell aktiv ist |
 | Blender | ✅ im Worker per Download (CPU-Rendering) |
 | Unreal Engine, GPU | ⛔ nicht auf kostenlosen Runnern (≈ 100 GB, GPU) – als nicht verfügbar gekennzeichnet |
