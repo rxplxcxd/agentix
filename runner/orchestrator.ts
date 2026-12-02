@@ -25,6 +25,7 @@ import { commitAll, currentBranch, git, headCommit, isDirty, isGitRepo } from '.
 import { availableSpecs, IMPLEMENTATIONS } from './tools/index';
 import { Supervisor, type SupervisorHost } from './supervisor';
 import { ActiveToolset, CORE_TOOLS, preloadFor, toolCatalog, validateArgs } from './toolset';
+import { repairPrompt, validateWorkspace, type ValidationReport } from './validation';
 import { IntegrationManager } from './integrations';
 import { LEVEL_LABEL } from '../src/core/integrations/policy';
 import { toToolSpec } from '../src/core/integrations/registry';
@@ -416,7 +417,7 @@ export class RunSession implements AgentHost {
       return [
         'Du bist der Hauptagent von Agentix, einer autonomen Entwicklungs- und Automatisierungsplattform.', ...common, this.personalText,
         '- Zerlege komplexe Aufträge mit plan_tasks in Teilaufgaben (Abhängigkeiten, Validierungskriterien). Arbeite bereite Aufgaben nach Priorität ab: start_task → Arbeit → complete_task (mit Validierung) oder fail_task.',
-        '- Für unabhängige Teilaufgaben kannst du mit spawn_subagent eigenständige Subagents starten (mehrere Aufrufe in einer Antwort laufen parallel). Gib ihnen klare Aufträge und exklusive Dateien.',
+        '- spawn_subagent nur für größere, unabhängige Teilaufgaben (mehrere Aufrufe laufen parallel; klare Aufträge, exklusive Dateien). Kleine Schritte selbst erledigen – jeder Subagent kostet eigene Modellaufrufe.',
         '- Melde neue Arbeitsphasen mit report_status in einem Satz.',
         '- Committe zusammenhängende Änderungen mit git_commit. Der Fortschritt wird automatisch in Checkpoints gesichert.',
         '- Wenn alles erledigt ist, antworte OHNE Werkzeugaufruf mit einer Zusammenfassung: Ergebnis, geänderte Dateien, Validierung, offene Punkte.',
@@ -664,6 +665,13 @@ export class RunSession implements AgentHost {
     if (agent.id !== 'main') return null;
     const open = [...this.tasks.values()].filter((task) => task.id !== this.rootTaskId && !isTerminal(task.status) && task.status !== 'failed');
     if (open.length && round < 3) return `Es sind noch ${open.length} Aufgaben offen:\n${open.map((task) => `- [${task.status}] ${task.title} (${task.id})`).join('\n')}\nArbeite sie ab oder schließe sie begründet mit complete_task/fail_task ab, bevor du die Zusammenfassung gibst.`;
+    // Evidenzbasierter Abschluss: deterministische Prüfung der geänderten Dateien und Projektskripte (ohne KI).
+    const report = await this.validateResult();
+    if (report && (report.verdict === 'failed' || report.verdict === 'partial') && this.repairRounds < 2) {
+      this.repairRounds += 1;
+      this.events.emit({ kind: 'status', title: `Prüfung nicht bestanden – Reparaturversuch ${this.repairRounds}/2.` });
+      return repairPrompt(report);
+    }
     if (this.effects.extraValidationPasses > 0 && !this.finalValidationDone) {
       this.finalValidationDone = true;
       this.events.emit({ kind: 'status', title: 'Ich prüfe das Ergebnis in einem zusätzlichen Validierungsdurchgang.' });
@@ -671,6 +679,22 @@ export class RunSession implements AgentHost {
     }
     // Qualitätskontrolle nach Modellwechsel: unabhängige Prüfung vor dem Abschluss.
     return this.supervisor.reviewBeforeCompletion(agent);
+  }
+
+  private repairRounds = 0;
+  private validation: ValidationReport | null = null;
+  private async validateResult(): Promise<ValidationReport | null> {
+    if (!this.gitEnabled || process.env.AGENTIX_VALIDATION === 'off') return null;
+    const changed = (await this.changedFiles()).map((file) => file.path);
+    if (!changed.length) return null;
+    const report = await validateWorkspace(this.options.workspace, changed, (command, args, options) => this.options.runAs(command, args, options), { tmpDir: path.join(this.options.workspace, 'agentix-results', '.validation') }).catch(() => null);
+    if (!report) return null;
+    this.validation = report;
+    const passed = report.checks.filter((check) => check.status === 'passed').length;
+    const failed = report.checks.filter((check) => check.status === 'failed');
+    this.events.emit({ kind: 'status', status: failed.length ? 'warning' : 'ok', title: report.verdict === 'unverifiable' ? 'Automatische Prüfung: keine prüfbaren Dateien' : `Automatische Prüfung: ${passed}/${report.checks.length} bestanden`, detail: report.checks.map((check) => `${check.status === 'passed' ? '✓' : check.status === 'failed' ? '✗' : '–'} ${check.label}${check.status !== 'passed' ? `: ${check.detail}` : ''}`).join('\n'), data: { source: 'validation', verdict: report.verdict } });
+    await this.repo.updateRun(this.runId, { validation: report }).catch(() => undefined);
+    return report;
   }
 
   async updateAgent(agent: AgentInstance, patch: Partial<AgentInstance>) {
@@ -1010,10 +1034,41 @@ export class RunSession implements AgentHost {
 
   // ───────────────────────────── Subagents ─────────────────────────────
 
+  /**
+   * Lohnt sich ein Subagent? Er spart Kontext des Hauptagenten und Zeit durch Parallelität, kostet aber eigene
+   * Modellaufrufe. Abgelehnt wird, wenn bekannte Restkontingente knapp sind oder parallele Arbeit nur am selben kleinen
+   * Token-Limit warten würde. Unbekannte Kontingente gelten nicht als knapp (keine erfundenen Werte).
+   */
+  private async subagentGate(): Promise<string | null> {
+    if (process.env.AGENTIX_SUBAGENT_GATE === 'off') return null;
+    const usable = this.hub.models.filter((model) => model.capabilities.includes('tools') && !this.hub.health.blocked(model.providerId, model.id));
+    if (!usable.length) return 'kein freies Modell mit Werkzeugen verfügbar.';
+    const running = [...this.agents.values()].filter((agent) => agent.parentId && agent.status === 'running').length;
+    let best: number | null = null; let unknown = false;
+    for (const model of usable.slice(0, 8)) {
+      const decision = await this.hub.resources.check({ providerId: model.providerId, model: model.modelId, estimate: { inputTokens: 3000, outputTokens: 1500 }, purpose: 'subagent', holder: 'gate' }).catch(() => null);
+      if (!decision?.allowed) continue;
+      const remaining = decision.snapshots.filter((snap) => snap.type === 'requests' && snap.remaining != null).map((snap) => snap.remaining!);
+      if (!remaining.length) { unknown = true; continue; }
+      best = Math.max(best ?? 0, Math.min(...remaining));
+    }
+    const perSubagent = 12;
+    if (!unknown && best != null && best < perSubagent * (running + 1)) return `Kontingent knapp (bekannt noch ≈ ${best} Anfragen, ein Subagent braucht erfahrungsgemäß ${perSubagent} oder mehr).`;
+    const providers = new Set(usable.map((model) => model.providerId));
+    const tight = usable.every((model) => (this.hub.tokenBudget(model) ?? Number.POSITIVE_INFINITY) < 20_000);
+    if (tight && providers.size < 2 && running >= 1) return 'alle freien Modelle teilen sich ein kleines Token-Limit pro Minute – parallel würde nur gewartet.';
+    return null;
+  }
+
   private async spawnSubagent(parent: AgentInstance, args: { role: string; taskId?: string; instructions: string; files?: string[] }, avoidModels: string[] = []): Promise<ToolResult> {
     if (parent.parentId) return { content: 'Subagents können keine weiteren Subagents starten.', isError: true };
     const role = args.role as Exclude<AgentRole, 'main'>;
     if (!ROLE_TOOLS[role]) return { content: `Unbekannte Rolle „${args.role}“. Erlaubt: ${Object.keys(ROLE_TOOLS).join(', ')}`, isError: true };
+    // Subagents nur, wenn sie Ressourcen schonen statt Kontingente zu verbrauchen (QA-Prüfungen des Supervisors ausgenommen).
+    if (!avoidModels.length) {
+      const refusal = await this.subagentGate();
+      if (refusal) { this.events.emit({ kind: 'subagent', agentId: parent.id, status: 'info', title: `Kein Subagent gestartet: ${refusal}` }); return { content: `Nicht gestartet: ${refusal} Erledige die Teilaufgabe selbst.` }; }
+    }
     await this.subagentSlots.acquire();
     const now = new Date().toISOString();
     const count = [...this.agents.values()].filter((agent) => agent.role === role).length + 1;
@@ -1173,7 +1228,8 @@ export class RunSession implements AgentHost {
     if (root && !isTerminal(root.status)) { Object.assign(root, { status: 'completed', result: truncate(text, 20_000), endedAt: now, updatedAt: now }); await this.repo.store.commit([this.repo.taskWrite(root)]); }
     this.events.emit({ kind: 'message', agentId: 'main', status: 'ok', title: truncate(text, 480), detail: text, data: { final: true } });
     await this.checkpoint('Auftrag abgeschlossen');
-    await this.writeChatMessage(text);
+    const evidence = this.validation && this.validation.verdict !== 'unverifiable' ? `\n\n_Automatische Prüfung: ${this.validation.checks.filter((check) => check.status === 'passed').length}/${this.validation.checks.length} bestanden${this.validation.verdict === 'verified' ? '' : ' – siehe Arbeitsbereich'}._` : '';
+    await this.writeChatMessage(text + evidence);
     await this.repo.updateRun(this.runId, { status: 'completed', result: text, endedAt: now, lease: null, currentActivity: 'Abgeschlossen', waitingReason: null });
     await this.updateAgent(this.ensureMainAgent(), { status: 'completed', endedAt: now });
     return { status: 'completed', reason: 'Abgeschlossen', yielded: false, resumeAt: null };

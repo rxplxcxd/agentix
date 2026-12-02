@@ -9,7 +9,7 @@ type Msg = { role: string; content: string | null; tool_calls?: Array<{ id: stri
 export interface ScriptedCall { name: string; args: Record<string, unknown> }
 export type Script = (messages: Msg[], meta: { system: string; model: string; tools: string[] }) => { text?: string; calls?: ScriptedCall[]; httpStatus?: number; retryAfterSec?: number; errorMessage?: string };
 
-export async function startScriptedModel(script: Script, options: { delayMs?: number | ((meta: { model: string; tools: string[] }) => number); models?: string[]; rateHeaders?: boolean } = {}) {
+export async function startScriptedModel(script: Script, options: { remaining?: number; limit?: number; delayMs?: number | ((meta: { model: string; tools: string[] }) => number); models?: string[]; rateHeaders?: boolean } = {}) {
   const requests: Array<{ at: number; messages: Msg[]; model: string; tools: string[]; maxTokens: number | null; chars: number }> = [];
   let counter = 0;
   const server: Server = createServer(async (req, res) => {
@@ -41,7 +41,7 @@ export async function startScriptedModel(script: Script, options: { delayMs?: nu
       res.end('data: [DONE]\n\n');
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'application/json', ...(options.rateHeaders === false ? {} : { 'x-ratelimit-limit-requests': '1000', 'x-ratelimit-remaining-requests': String(Math.max(0, 1000 - counter)), 'x-ratelimit-reset-requests': '20h' }) });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...(options.rateHeaders === false ? {} : { 'x-ratelimit-limit-requests': String(options.limit ?? 1000), 'x-ratelimit-remaining-requests': String(options.remaining ?? Math.max(0, 1000 - counter)), 'x-ratelimit-reset-requests': '20h' }) });
     res.end(JSON.stringify({ id: `cmpl_${counter}`, choices: [{ index: 0, finish_reason: toolCalls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: decision.text ?? '', ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }], usage: { prompt_tokens: JSON.stringify(messages).length >> 2, completion_tokens: 40, total_tokens: (JSON.stringify(messages).length >> 2) + 40 } }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

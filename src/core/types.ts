@@ -232,6 +232,8 @@ export interface Run {
   lastCheckpointAt: string | null;
   chain: { count: number; sessions: number; runtimeMs: number; lastWorkerKind: string | null };
   stats: RunStats;
+  /** Deterministische Ergebnisprüfung vor dem Abschluss (Dateitypen, Projektskripte). */
+  validation?: { verdict: 'verified' | 'partial' | 'failed' | 'unverifiable'; checks: Array<{ id: string; label: string; status: 'passed' | 'failed' | 'skipped'; detail: string; durationMs: number }>; at: string; files: number } | null;
   /** Token-Analyse aller Modellaufrufe (geschätzte Aufschlüsselung, gemessene Request-Bytes, gemeldete Cache-Tokens). */
   tokenStats?: { estimatedInput?: number; system?: number; context?: number; toolSchemas?: number; cached?: number; requestBytes?: number; savedTools?: number; savedContext?: number; reportedCalls?: number };
   currentActivity: string | null;
