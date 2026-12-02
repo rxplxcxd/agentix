@@ -26,6 +26,8 @@ const targets = {
   'wikipedia (origin=*)': 'https://de.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srsearch=test',
   'jina-reader': 'https://r.jina.ai/https://example.com',
   'github-api': 'https://api.github.com/user/repos',
+  pollinations: 'https://gen.pollinations.ai/v1/chat/completions',
+  siliconflow: 'https://api.siliconflow.com/v1/chat/completions',
 };
 const rows = [];
 for (const [id, url] of Object.entries(targets)) {

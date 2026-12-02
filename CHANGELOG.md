@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.14.0 – 02.12.2026 (Runner 1.13.0)
+- **Anbieterbibliothek:** Für jeden Anbieter siehst du vor dem Verbinden die Zugangsart (ohne Konto, kostenloses Konto, nur Testguthaben, kostenpflichtig), ob eine Kreditkarte nötig ist, ob kommerzielle Nutzung erlaubt ist, wie verlässlich die Angaben sind und wann sie geprüft wurden. Widersprüchliche Quellen werden als solche angezeigt.
+- **Neu beobachtet:** Pollinations und SiliconFlow. Beide sind als unbestätigt markiert und erst nach deiner Kosten-Bestätigung und einem erfolgreichen Verbindungstest nutzbar.
+- `PROVIDER_CATALOGUE.md`: Übersicht aller Anbieter mit Quellen.
+
 ## 2.13.0 – 02.12.2026 (Runner 1.12.0)
 - **Automationen mit Workflow-Engine:**
   - **Auslöser:** Zeitplan, manuell, Home-Assistant-Zustand ändert sich, neuer Pull Request oder neues Issue.
