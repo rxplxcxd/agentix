@@ -252,6 +252,37 @@ describe('Agentix im Browser (iPhone)', () => {
     await shot('06b-schreibmaschine');
   }, 60_000);
 
+  it('Interaktive Darstellungen im Chat: Rechner mit Reglern, Tabelle sortieren, Zurücksetzen', async () => {
+    await page.goto(`${BASE}#/chat`);
+    await page.getByLabel('Nachricht').fill('Zeig mir einen Sparrechner und meine Kosten');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    const calc = page.locator('.viz-calc').last();
+    await calc.waitFor({ timeout: 30_000 });
+    const endwert = calc.locator('.viz-metric.hl strong');
+    await page.waitForTimeout(400);
+    const before = await endwert.innerText();
+    expect(before).toMatch(/31\.0\d\d/); // 200 € × 10 Jahre, 5 %
+    // Regler verschieben (wie ein Nutzer: Wert setzen + input-Ereignis)
+    await calc.getByLabel('Monatliche Sparrate').evaluate((el: Element) => { const input = el as HTMLInputElement; input.value = '400'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.waitForTimeout(450);
+    const after = await endwert.innerText();
+    expect(after).not.toBe(before);
+    expect(await calc.locator('svg .viz-line').count()).toBe(1);
+    await shot('06e-viz-rechner');
+    await calc.getByRole('button', { name: 'Ausgangswerte' }).click();
+    await page.waitForTimeout(450);
+    expect(await endwert.innerText()).toBe(before);
+    // Tabelle: Summe und Sortierung
+    const table = page.locator('.viz-table').last();
+    await expect.poll(() => table.locator('tfoot').innerText()).toContain('1.265');
+    await table.getByRole('button', { name: /Betrag/ }).click();
+    expect(await table.locator('tbody tr').first().innerText()).toContain('Versicherung');
+    await table.getByRole('button', { name: /Betrag/ }).click();
+    expect(await table.locator('tbody tr').first().innerText()).toContain('Miete');
+    await shot('06f-viz-tabelle');
+    expect(errors.join('\n')).toBe('');
+  }, 60_000);
+
   it('Eingestelltes Modell: Chat weicht automatisch aus, Hinweis statt Fehler, Modell verschwindet aus der Auswahl', async () => {
     const uidValue = await until(async () => {
       const accounts = await (await fetch(`http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:query`, { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: '{}' })).json();

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0 – 02.12.2026
+- **Interaktive Darstellungen im Chat:** Diagramme (Balken, Linie, Kreis, Donut), sortier-/filterbare Tabellen mit Summen (mobil als Karten), Kennzahlen, Rechner mit Reglern, Verlauf und Aufteilung, Zeitachsen, Vergleichskarten. Sicher: nur geprüftes JSON, eigener Formel-Auswerter ohne eval, eigenes SVG; Datenherkunft gekennzeichnet; Zurücksetzen; reduzierte Bewegung unterstützt.
+- **Evidenzbasierter Abschluss:** Prüfung ohne KI vor „fertig“ (JSON, JS/Python-Syntax, HTML inkl. Inline-Skripte, ZIP, Bilder, Projektskripte) mit bis zu zwei Reparaturrunden; Prüfbadge in der Auftragskarte.
+- **Subagents nur, wenn sparsam:** kein Start bei knappem gemeldetem Kontingent oder geteiltem kleinem Token-Limit.
+- MISSION_STATUS.md: Abgleich beider Missionen (vorhanden/teilweise/fehlend) und nächste Schritte.
+
 ## 2.7.0 – 02.12.2026
 ### Token-Effizienz (Details: TOKEN_EFFICIENCY.md)
 - Progressive Tool Disclosure: Kernwerkzeuge + Katalog statt aller Schemata; `discover_tools` sucht nativ, MCP und API per Freitext oder Namen und lädt Treffer; aktive Werkzeugliste mit Invalidierung und Entladen ungenutzter Werkzeuge.

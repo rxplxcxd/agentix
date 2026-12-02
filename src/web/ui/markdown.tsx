@@ -1,6 +1,8 @@
 import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
 import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { splitViz } from '../../core/viz';
+import { VizBlock } from './viz';
 
 const marked = new Marked({ gfm: true, breaks: false });
 marked.use({
@@ -63,7 +65,14 @@ function withCaret(html: string) {
   return html.slice(0, match.index) + CARET + html.slice(match.index);
 }
 
+/** Markdown mit eingebetteten, geprüften Darstellungen (```agentix-viz```) – Text und Komponenten getrennt gerendert. */
 export function Markdown({ text, class: className, caret }: { text: string; class?: string; caret?: boolean }) {
+  const segments = useMemo(() => (text.includes('```agentix-viz') ? splitViz(text) : null), [text]);
+  if (!segments) return <MarkdownHtml text={text} class={className} caret={caret} />;
+  return <div class={`rich ${className ?? ''}`}>{segments.map((segment, index) => (segment.kind === 'viz' ? <VizBlock key={`v${index}`} raw={segment.raw} complete={segment.complete} /> : segment.text.trim() ? <MarkdownHtml key={`m${index}`} text={segment.text} caret={caret && index === segments.length - 1} /> : null))}</div>;
+}
+
+function MarkdownHtml({ text, class: className, caret }: { text: string; class?: string; caret?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => (caret ? withCaret(renderMarkdown(text)) : renderMarkdown(text)), [text, caret]);
   useEffect(() => {

@@ -78,7 +78,19 @@ const PNG_SCRIPT = [
   "print('Auswertung fertig', sum(values))",
 ].join('\n');
 
+export const VIZ_ANSWER = [
+  'Hier ist dein Sparrechner und die Kostenübersicht:',
+  '```agentix-viz',
+  JSON.stringify({ type: 'calculator', title: 'Sparrechner', inputs: [{ id: 'rate', label: 'Monatliche Sparrate', min: 0, max: 1000, step: 50, value: 200, unit: '€' }, { id: 'zins', label: 'Rendite p. a.', min: 0, max: 10, step: 0.5, value: 5, unit: '%' }, { id: 'jahre', label: 'Laufzeit', min: 1, max: 40, step: 1, value: 10, unit: 'Jahre' }], outputs: [{ id: 'einzahlung', label: 'Eingezahlt', formula: 'rate*12*jahre', unit: '€' }, { id: 'end', label: 'Endwert', formula: 'fv(rate, zins/1200, jahre*12)', unit: '€', highlight: true }], chart: { kind: 'line', to: 'jahre', label: 'Jahre', unit: '€', series: [{ name: 'Vermögen', formula: 'fv(rate, zins/1200, t*12)' }] }, note: 'Annahme: konstante Rendite, monatliche Verzinsung.' }),
+  '```',
+  '```agentix-viz',
+  JSON.stringify({ type: 'table', title: 'Monatliche Kosten', columns: [{ key: 'posten', label: 'Posten' }, { key: 'betrag', label: 'Betrag', unit: '€' }], rows: [{ posten: 'Miete', betrag: 850 }, { posten: 'Lebensmittel', betrag: 320 }, { posten: 'Versicherung', betrag: 95 }], source: 'user' }),
+  '```',
+  'Die größte Position ist die Miete.',
+].join('\n');
+
 export const mainScript: Script = (messages, { system }) => {
+  if (messages.at(-1)?.role === 'user' && String(messages.at(-1)?.content).includes('Sparrechner')) return { text: VIZ_ANSWER };
   if (system.includes('Testing Agent')) {
     const results = toolResults(messages);
     if (!results.some((result) => result.call?.name === 'run_python')) return { text: 'Ich führe die Auswertung aus.', calls: [{ name: 'run_python', args: { code: PNG_SCRIPT } }] };

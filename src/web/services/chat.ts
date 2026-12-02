@@ -5,6 +5,7 @@ import { providerTemplate } from '../../core/providers/registry';
 import { ResourceBlockedError } from '../../core/resources/manager';
 import { providerReachable, routeModel } from '../../core/router';
 import { createRun } from '../../core/runs';
+import { VIZ_PROMPT, wantsViz } from '../../core/viz';
 import { modelDocId, type ChatMessage, type ModelRecord, type ProviderConfig, type RepoChoice } from '../../core/types';
 import { makeId } from '../../core/util';
 import { db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
@@ -147,6 +148,7 @@ function buildMessages(chatId: string, history: ChatMessage[], text: string, rep
       'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
       personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
       recall.prompt,
+      wantsViz(text) ? VIZ_PROMPT : '',
       repo ? `In diesem Chat ist das GitHub-Repository ${repo.owner}/${repo.name} (Standardbranch ${repo.defaultBranch}) ausgewählt. Im Chatmodus kannst du seine Dateien nicht lesen – für Arbeit am Code den Agentenmodus empfehlen.` : '',
     ].filter(Boolean).join('\n\n') },
     ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked' && message.kind !== 'progress').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
