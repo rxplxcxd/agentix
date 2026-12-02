@@ -76,7 +76,7 @@ export function WelcomeView({ onLogin }: { onLogin: () => void }) {
       <div class="welcome-dots" role="tablist" aria-label="Einführung">{SLIDES.map((item, dot) => <button type="button" key={item.title} role="tab" aria-selected={dot === index} aria-label={`Folie ${dot + 1}`} class={dot === index ? 'active' : ''} onClick={() => setIndex(dot)} />)}</div>
       <div class="welcome-actions">
         {index > 0 ? <Button variant="ghost" onClick={() => setIndex(index - 1)}>Zurück</Button> : <span />}
-        {last ? <Button variant="primary" icon="sparkle" onClick={finish}>Kostenlos einrichten</Button> : <Button variant="primary" icon="chevron" onClick={() => setIndex(index + 1)}>Weiter</Button>}
+        {last ? <Button variant="primary" icon="check" onClick={finish}>Kostenlos einrichten</Button> : <Button variant="primary" icon="chevron" onClick={() => setIndex(index + 1)}>Weiter</Button>}
       </div>
     </div>
   );

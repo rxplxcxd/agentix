@@ -26,6 +26,7 @@ const paths: Record<string, string> = {
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   bell: 'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0',
   monitor: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  logo: 'M12 3.2l7.6 4.4v8.8L12 20.8l-7.6-4.4V7.6zM12 8.4l3.2 1.8v3.6L12 15.6l-3.2-1.8v-3.6z',
   upload: 'M12 16V4M7 9l5-5 5 5M5 20h14',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   alert: 'M12 4l9 16H3zM12 10v4M12 17.2v.3',

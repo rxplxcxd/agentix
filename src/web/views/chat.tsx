@@ -92,7 +92,7 @@ function MessageView({ message, run, onWorkspace, onFile, fresh, runsLoaded }: {
   );
   return (
     <div class={`msg msg-assistant ${message.status === 'error' || message.status === 'blocked' ? 'msg-error' : ''}`}>
-      <div class="msg-avatar" aria-hidden="true"><Icon name="sparkle" size={16} /></div>
+      
       <div class="msg-body">
         {message.text ? <TypedMarkdown text={message.text} animate={fresh} /> : null}
         {message.error ? <div class="run-note error"><Icon name="alert" size={15} /> {message.error}</div> : null}
@@ -110,6 +110,40 @@ function MessageView({ message, run, onWorkspace, onFile, fresh, runsLoaded }: {
 }
 
 /** Echte Zustände bis zum ersten Token: Modellwahl, Anfrage, Wartezeit. */
+/** Beispiele, die zeigen, was Agentix kann – getippt, kurz gehalten, gelöscht, nächstes. Antippen übernimmt den Vorschlag. */
+const DEMO_PROMPTS = [
+  'Baue eine Landingpage für mein Café mit Reservierungsformular',
+  'Zeig mir einen Sparrechner mit 200 € im Monat',
+  'Vergleiche die besten kostenlosen KI-Modelle in einer Tabelle',
+  'Finde und behebe die Fehler in meinem Repository',
+  'Erstelle eine 3D-Szene in Blender und rendere ein Bild',
+  'Plane meine Woche als Zeitachse',
+  'Programmiere ein kleines 2D-Jump’n’Run als HTML-Datei',
+];
+function PromptTicker({ onPick }: { onPick: (text: string) => void }) {
+  const reduced = useMedia('(prefers-reduced-motion: reduce)');
+  const [index, setIndex] = useState(0);
+  const [shown, setShown] = useState(0);
+  const [phase, setPhase] = useState<'type' | 'hold' | 'erase'>('type');
+  const text = DEMO_PROMPTS[index];
+  useEffect(() => {
+    const next = () => { setIndex((current) => (current + 1) % DEMO_PROMPTS.length); setShown(0); setPhase('type'); };
+    if (reduced) { const timer = setTimeout(next, 4000); return () => clearTimeout(timer); }
+    if (typeof document !== 'undefined' && document.hidden) { const timer = setTimeout(() => setShown((value) => value), 1000); return () => clearTimeout(timer); }
+    let timer: ReturnType<typeof setTimeout>;
+    if (phase === 'type') timer = shown < text.length ? setTimeout(() => setShown(shown + 1), 32 + Math.random() * 46) : setTimeout(() => setPhase('hold'), 60);
+    else if (phase === 'hold') timer = setTimeout(() => setPhase('erase'), 2400);
+    else timer = shown > 0 ? setTimeout(() => setShown(Math.max(0, shown - 3)), 16) : setTimeout(next, 260);
+    return () => clearTimeout(timer);
+  }, [index, shown, phase, reduced]);
+  return (
+    <button type="button" class="ticker" onClick={() => onPick(text)} title="Als Auftrag übernehmen">
+      <span class="ticker-text">{reduced ? text : text.slice(0, shown)}</span><span class={`ticker-caret ${phase === 'hold' ? 'blink' : ''}`} aria-hidden="true" />
+      <span class="visually-hidden">– antippen, um diesen Vorschlag zu übernehmen</span>
+    </button>
+  );
+}
+
 function StreamThinking({ stream, historyLength }: { stream: StreamState; historyLength: number }) {
   const seconds = useElapsed(stream.startedAt ?? null);
   const label = stream.model?.label.split('/').pop() ?? null;
@@ -192,8 +226,8 @@ function LimitButton({ modelKey, agent, preferred, setPreferred }: { modelKey: s
           ) : <section><h3>Agentenmodell</h3><p class="muted small">Agenten nutzen automatisch das beste kostenlose Modell mit Werkzeugen und wechseln bei Limits. Den Wechselmodus legst du über „+“ fest.</p></section>}
           <section><h3>Aktuelles Modell</h3><p><strong>{model?.label ?? 'Automatische Auswahl'}</strong>{model ? <span class="muted"> · {model.providerId}</span> : null}</p>
             {snapshots.length ? snapshots.map((snapshot) => (
-              <div class="res-row" key={snapshot.resourceId}><span>{snapshot.label}</span><strong>{snapshot.limit != null ? `${formatNumber(snapshot.used)} / ${formatNumber(snapshot.limit)}` : `${formatNumber(snapshot.used)} genutzt · Limit UNKNOWN`}</strong><QualityBadge quality={snapshot.quality} /><Meter ratio={snapshot.ratio} />{snapshot.resetAt ? <small class="muted">Reset {relTime(snapshot.resetAt, now)}</small> : null}</div>
-            )) : <p class="muted small">Für dieses Modell liegen noch keine Kontingentdaten vor (UNKNOWN).</p>}
+              <div class="res-row" key={snapshot.resourceId}><span>{snapshot.label}</span><strong>{snapshot.limit != null ? `${formatNumber(snapshot.used)} / ${formatNumber(snapshot.limit)}` : `${formatNumber(snapshot.used)} genutzt · Limit unbekannt`}</strong><QualityBadge quality={snapshot.quality} /><Meter ratio={snapshot.ratio} />{snapshot.resetAt ? <small class="muted">Reset {relTime(snapshot.resetAt, now)}</small> : null}</div>
+            )) : <p class="muted small">Für dieses Modell liegen noch keine Kontingentdaten vor (unbekannt).</p>}
           </section>
           <section><h3>Heute</h3><div class="res-row"><span>Tokenverbrauch (alle Modelle)</span><strong>{formatNumber(todayTokens)}</strong><QualityBadge quality="DIRECTLY_MEASURED" /></div><div class="res-row"><span>Anfragen</span><strong>{formatNumber(usage.value.reduce((sum, row) => sum + row.requests, 0))}</strong></div></section>
           <section><h3>Worker</h3>{onlineWorkers.length ? onlineWorkers.map((worker) => { const session = workerSnapshots(worker, now, thresholds).find((item) => item.type === 'worker-session'); return <div class="res-row" key={worker.id}><span>{worker.label}</span><strong>{session?.remaining != null ? `noch ${formatDuration(session.remaining)}` : 'Laufzeit UNKNOWN'}</strong>{session ? <QualityBadge quality={session.quality} /> : null}</div>; }) : <p class="muted small">Kein Worker aktiv. Aufträge starten einen Worker bei Bedarf.</p>}</section>
@@ -387,9 +421,9 @@ export function ChatView({ chatId }: { chatId: string | null }) {
         <div class="chat-scroll" ref={scrollRef}>
           {empty ? (
             <div class="welcome">
-              <div class="welcome-mark" aria-hidden="true"><Icon name="sparkle" size={28} /></div>
+              <div class="welcome-orb" aria-hidden="true"><span class="orb-ring" /><span class="orb-core"><Icon name="logo" size={26} /></span></div>
               <h1>Was bauen wir <em>heute{effectiveSettings.value.personalization?.enabled !== false && effectiveSettings.value.personalization?.userName?.trim() ? `, ${effectiveSettings.value.personalization.userName.trim()}` : ''}?</em></h1>
-              <p class="lede">Beschreib deine Idee – Agenten programmieren, testen und recherchieren in der Cloud. Mit kostenlosen Modellen, ohne Abo.</p>
+              <PromptTicker onPick={(value) => { setText(value); setTimeout(() => input.current?.focus(), 30); }} />
               {!cloud.value ? <div class="run-note"><Icon name="cloud" size={15} /> Melde dich an, damit Agenten in der Cloud weiterarbeiten.</div> : null}
               {cloud.value && !effectiveSettings.value.github?.installedAt ? <div class="run-note"><Icon name="settings" size={15} /> Noch kein Cloud-Worker eingerichtet. <button type="button" class="link" onClick={() => navigate('setup')}>Einrichten</button></div> : null}
               {!roomy ? starters : null}
@@ -401,7 +435,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
               {visibleMessages.map((message) => <MessageView key={message.id} runsLoaded={!cloud.value || ownRuns !== undefined} fresh={message.role === 'assistant' && Date.parse(message.createdAt) > mountedAt.current - 1500} message={message} run={message.role === 'user' && message.runId ? chatRuns.find((run) => run.id === message.runId) ?? null : null} onWorkspace={openWorkspace} onFile={(run) => openWorkspace(run)} />)}
               {stream ? (
                 <div class="msg msg-assistant streaming">
-                  <div class="msg-avatar" aria-hidden="true"><Icon name="sparkle" size={16} /></div>
+                  
                   <div class="msg-body">{stream.text ? <TypedMarkdown text={stream.text} animate streaming={!stream.done} /> : !stream.error ? <StreamThinking stream={stream} historyLength={messages?.length ?? 0} /> : null}{stream.error ? <div class="run-note error">{stream.error}</div> : null}</div>
                 </div>
               ) : null}

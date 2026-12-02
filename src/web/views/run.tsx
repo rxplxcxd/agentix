@@ -24,7 +24,7 @@ export function useRunData(runId: string | null, live = true) {
 }
 
 const OP_LABEL: Record<FileOp, string> = { read: 'gelesen', create: 'erstellt', modify: 'geändert', delete: 'gelöscht', download: 'heruntergeladen', extract: 'extrahiert', save: 'gespeichert', check: 'geprüft', move: 'verschoben', copy: 'kopiert' };
-const KIND_ICON: Record<string, string> = { status: 'sparkle', message: 'chat', plan: 'tasks', task: 'check', tool: 'tool', file: 'file', checkpoint: 'history', subagent: 'agent', resource: 'gauge', error: 'alert', approval: 'shield', artifact: 'image', worker: 'cloud', model: 'brain', handoff: 'repeat', integration: 'link' };
+const KIND_ICON: Record<string, string> = { status: 'info', message: 'chat', plan: 'tasks', task: 'check', tool: 'tool', file: 'file', checkpoint: 'history', subagent: 'agent', resource: 'gauge', error: 'alert', approval: 'shield', artifact: 'image', worker: 'cloud', model: 'brain', handoff: 'repeat', integration: 'link' };
 
 function StatusIcon({ status }: { status: AgentEvent['status'] | ActivityGroup['status'] }) {
   if (status === 'started' || status === 'running') return <span class="ev-state running" aria-label="läuft"><span class="pulse" /></span>;
@@ -462,7 +462,7 @@ export function TasksPanel({ tasks, agents }: { tasks: TaskNode[]; agents: Agent
   return <div><Tabs compact value={filter} onChange={setFilter} tabs={[{ id: 'all', label: 'Alle', count: tasks.length }, { id: 'open', label: 'Offen' }, { id: 'done', label: 'Erledigt' }, { id: 'failed', label: 'Fehler' }]} /><TaskTree nodes={buildTree(filtered)} agents={new Map(agents.map((agent) => [agent.id, agent]))} /></div>;
 }
 
-const ROLE_ICON: Record<string, string> = { main: 'sparkle', research: 'search', coding: 'code', architecture: 'map', testing: 'bug', design: 'image', asset: 'layers', documentation: 'file', qa: 'shield' };
+const ROLE_ICON: Record<string, string> = { main: 'logo', research: 'search', coding: 'code', architecture: 'map', testing: 'bug', design: 'image', asset: 'layers', documentation: 'file', qa: 'shield' };
 export function AgentsPanel({ agents, events, tasks, onOpenFile }: { agents: AgentInstance[]; events: AgentEvent[]; tasks: TaskNode[]; onOpenFile: (path: string) => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   if (!agents.length) return <Empty icon="agent" title="Noch keine Agenteninstanzen">Subagents erscheinen nur, wenn der Hauptagent tatsächlich eigenständige Instanzen startet.</Empty>;
@@ -592,7 +592,7 @@ export function RunResources({ run, events = [] }: { run: Run; events?: AgentEve
       {snapshots.map((snapshot) => (
         <div class="res-row" key={snapshot.resourceId}>
           <span>{snapshot.label}</span>
-          <strong>{snapshot.type === 'worker-session' ? (snapshot.remaining != null ? `noch ${formatDuration(snapshot.remaining)}` : 'UNKNOWN') : snapshot.type === 'cpu' ? `${snapshot.used?.toFixed(2)} / ${snapshot.limit}` : snapshot.limit != null ? `${formatBytes(snapshot.remaining)} frei von ${formatBytes(snapshot.limit)}` : 'UNKNOWN'}</strong>
+          <strong>{snapshot.type === 'worker-session' ? (snapshot.remaining != null ? `noch ${formatDuration(snapshot.remaining)}` : 'unbekannt') : snapshot.type === 'cpu' ? `${snapshot.used?.toFixed(2)} / ${snapshot.limit}` : snapshot.limit != null ? `${formatBytes(snapshot.remaining)} frei von ${formatBytes(snapshot.limit)}` : 'unbekannt'}</strong>
           <QualityBadge quality={snapshot.quality} />
           {snapshot.ratio != null ? <Meter ratio={snapshot.ratio} /> : null}
         </div>
@@ -655,7 +655,7 @@ export function ModelSwitchCard({ run }: { run: Run }) {
         <div class="switch-option" key={proposal.modelKey}>
           <div class="grow"><strong class="clamp1">{proposal.label}</strong> <Pill tone={RATING_TONE[proposal.rating]}>{RATING_LABEL[proposal.rating]} · {proposal.score}</Pill>
             <p class="small muted clamp2">{[...proposal.warnings.slice(0, 2), ...proposal.reasons.slice(0, 2)].join(' · ')}</p>
-            <small class="muted">Restkontingent: {proposal.remaining ? proposal.remaining.text : 'UNKNOWN'}{proposal.contextWindow ? ` · Kontext ${proposal.contextWindow.toLocaleString('de-DE')}` : ''}</small></div>
+            <small class="muted">Restkontingent: {proposal.remaining ? proposal.remaining.text : 'unbekannt'}{proposal.contextWindow ? ` · Kontext ${proposal.contextWindow.toLocaleString('de-DE')}` : ''}</small></div>
           <Button size="sm" variant={proposal.rating === 'full' || proposal.rating === 'mostly' ? 'primary' : 'secondary'} loading={busy === proposal.modelKey} onClick={async () => { setBusy(proposal.modelKey); try { await chooseModelSwitch(run, proposal.modelKey); } finally { setBusy(null); } }}>Übernehmen</Button>
         </div>
       ))}</div>
@@ -847,7 +847,7 @@ export function WorkspacePanel({ run, tab, onTab, deckColumn = false }: { run: R
       <SteerBox run={run} />
       <Tabs compact value={deckColumn && tab === 'live' ? 'activity' : tab} onChange={onTab} tabs={[
         ...(deckColumn ? [] : [{ id: 'live' as const, label: 'Live', icon: 'code' }]),
-        { id: 'activity', label: 'Aktivität', icon: 'sparkle', count: errors || null },
+        { id: 'activity', label: 'Aktivität', icon: 'clock', count: errors || null },
         { id: 'tasks', label: 'Aufgaben', icon: 'tasks', count: data.tasks.length - 1 > 0 ? data.tasks.length - 1 : null },
         { id: 'agents', label: 'Agenten', icon: 'agent', count: data.agents.length || null },
         { id: 'models', label: 'Modelle', icon: 'repeat', count: run.supervisor?.handoffSeq || null },

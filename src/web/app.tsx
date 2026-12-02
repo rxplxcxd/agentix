@@ -93,7 +93,7 @@ function AccountMenu({ onNavigate, onLogin, onVault, compact }: { onNavigate: ()
         <MenuItem icon="user" onSelect={() => { close(); go('settings', 'personal'); }}>Personalisierung</MenuItem>
         <MenuItem icon="brain" onSelect={() => { close(); go('hub'); }}>Modelle</MenuItem>
         <MenuItem icon="gauge" onSelect={() => { close(); go('resources'); }}>Ressourcen & Limits</MenuItem>
-        <MenuItem icon="sparkle" onSelect={() => { close(); go('setup'); }}>Einrichtung</MenuItem>
+        <MenuItem icon="tool" onSelect={() => { close(); go('setup'); }}>Einrichtung</MenuItem>
         <div class="menu-sep" />
         <div class="menu-theme" role="radiogroup" aria-label="Farbschema">{(['system', 'light', 'dark'] as const).map((theme) => <button type="button" key={theme} role="radio" aria-checked={settings.theme === theme} class={settings.theme === theme ? 'active' : ''} onClick={() => void saveSettings({ theme })}>{theme === 'system' ? 'System' : theme === 'light' ? 'Hell' : 'Dunkel'}</button>)}</div>
         {vaultBlob.value || cloud.value ? <MenuItem icon={secrets.value ? 'lock' : 'unlock'} onSelect={() => { close(); if (secrets.value) { lockVault(); toast('Tresor gesperrt.', 'success'); } else onVault(); }}>{secrets.value ? 'Tresor sperren' : 'Tresor entsperren'}</MenuItem> : null}
@@ -141,8 +141,8 @@ function Sidebar({ onNavigate, onSearch, onLogin, onVault, rail = false, onToggl
   return (
     <nav class={`sidebar ${rail ? 'rail' : ''}`} aria-label="Hauptnavigation">
       <div class="side-head">
-        {rail ? <button type="button" class="brand-mark as-btn" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden" onClick={onToggleRail}><Icon name="sparkle" size={18} /></button>
-          : <button type="button" class="brand" onClick={() => go('chat')} aria-label="Agentix – neuer Chat"><span class="brand-mark"><Icon name="sparkle" size={18} /></span><span class="brand-name">Agentix</span></button>}
+        {rail ? <button type="button" class="brand-mark as-btn" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden" onClick={onToggleRail}><Icon name="logo" size={18} /></button>
+          : <button type="button" class="brand" onClick={() => go('chat')} aria-label="Agentix – neuer Chat"><span class="brand-mark"><Icon name="logo" size={18} /></span><span class="brand-name">Agentix</span></button>}
         {onToggleRail && !rail ? <button type="button" class="icon-btn side-toggle" aria-label="Seitenleiste ausblenden" title="Seitenleiste ausblenden" onClick={onToggleRail}><Icon name="sidebar" size={18} /></button> : null}
       </div>
       <div class="nav-list">
@@ -267,7 +267,7 @@ export function App() {
           <Suspense fallback={<div class="content"><div class="page-skeleton"><i /><i /><i /></div></div>}>{inSettings ? <SettingsShell section={section}>{page}</SettingsShell> : page}</Suspense>
         </div>
       </main>
-      <div class="toasts" role="status" aria-live="polite">{toasts.value.map((item) => <div key={item.id} class={`toast toast-${item.tone}`}>{item.text}</div>)}</div>
+      <div class="toasts" role="status" aria-live="polite">{toasts.value.slice(-2).map((item) => <div key={item.id} class={`toast toast-${item.tone}`}><Icon name={item.tone === 'error' ? 'alert' : item.tone === 'success' ? 'check' : 'info'} size={15} /><span>{item.text}</span></div>)}</div>
       <AuthSheet open={auth} onClose={() => setAuth(false)} />
       {palette ? <Suspense fallback={null}><CommandPalette open={palette} onClose={() => setPalette(false)} onVault={() => setVault(true)} /></Suspense> : null}
       <Sheet open={vault} title="Schlüsseltresor" onClose={() => setVault(false)}><VaultUnlock onDone={() => setVault(false)} /></Sheet>

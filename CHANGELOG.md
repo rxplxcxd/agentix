@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10.0 – 02.12.2026
+- **Ruhigeres Erscheinungsbild:** augenschonende Salbei-Palette (hell: warmes Grau-Grün, dunkel: tiefes Waldgrün) statt reinem Schwarz/Weiß; Serifenschrift der Startseite bleibt.
+- **Startseite lebendig, aber dezent:** Zeile mit Schreibmaschinen-Effekt zeigt wechselnde Beispielaufträge (antippen übernimmt den Auftrag), langsam rotierender Logo-Ring, sanft wandernder Farbschleier; bei „Bewegung reduzieren“ statisch.
+- **Neues Logo** (Sechseck) in App, Startanimation (zeichnet sich ein und dreht), Favicon, App-Icons und Desktop-Fenster.
+- **Natives Gefühl:** Buttons mit iOS-Federkurve und Drückeffekt, Karten und Listen mit Haarlinien statt Schatten, Mitteilungen als kompakte Kapsel oben (höchstens zwei), Glas-Effekt für Kopfzeile, Blätter mit Federanimation; Eingabefelder ohne iOS-Zoom.
+- **Weniger Technik-Jargon:** „unbekannt“ statt UNKNOWN, „nur kostenlos“ statt FREE_ONLY, Verbindungsfehler als „Keine Verbindung“; keine Avatare und kein Funkel-Symbol mehr im Chat.
+- Windows/macOS/Linux-Desktop: Fensterhintergrund passend zur App (kein weißes Aufblitzen), Version 2.10.0.
+
 ## 2.9.0 – 02.12.2026
 - **Agentenverlauf im Stil von Claude Code:** im Chat erklärender Text, dazwischen aufklappbare Arbeitsschritte („2 Dateien erstellt, 1 Befehl ausgeführt +126 −4 ›“), Aufgaben-Checkliste, ruhige Zeile „Wird ausgeführt: … · 9 min“; doppelte Fortschrittsnachrichten entfallen. Desktop-Live-Spalte mit Kontextnutzung, Ausgaben (+/−) und Hintergrundaufgaben.
 - **Erweiterungen (Einstellungen → Erweiterungen)** mit Checklisten:

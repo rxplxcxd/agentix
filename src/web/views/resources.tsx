@@ -31,7 +31,7 @@ function SnapshotRow({ snapshot, now }: { snapshot: ResourceSnapshot; now: numbe
       <div class="snap-values"><strong>{snapshot.limit != null ? `${formatNumber(snapshot.used)} / ${formatNumber(snapshot.limit)}` : `${formatNumber(snapshot.used)} genutzt`}</strong><span>{snapshot.remaining != null ? `${formatNumber(snapshot.remaining)} übrig` : 'Rest: UNKNOWN'}</span></div>
       <Meter ratio={snapshot.ratio} label={snapshot.label} />
       <small class="muted">{snapshot.resetAt ? `Reset ${relTime(snapshot.resetAt, now)} (${snapshot.resetKind === 'rolling' ? 'rollierend' : snapshot.resetKind === 'provider' ? 'laut Anbieter' : snapshot.resetKind})` : snapshot.resetKind === 'rolling' ? 'rollierendes 24-h-Fenster (Reset-Zeitpunkt nicht dokumentiert)' : 'Reset: UNKNOWN'} · {snapshot.source}</small>
-      {snapshot.forecast?.timeToLimitMs ? <small>Prognose bis zum Limit: {formatRange(snapshot.forecast.timeToLimitMs, formatDuration)} <span class="muted">({snapshot.forecast.basis})</span></small> : snapshot.forecast ? <small class="muted">Prognose: {snapshot.forecast.quality === 'UNKNOWN' ? 'UNKNOWN' : '–'} – {snapshot.forecast.basis}</small> : null}
+      {snapshot.forecast?.timeToLimitMs ? <small>Prognose bis zum Limit: {formatRange(snapshot.forecast.timeToLimitMs, formatDuration)} <span class="muted">({snapshot.forecast.basis})</span></small> : snapshot.forecast ? <small class="muted">Prognose: {snapshot.forecast.quality === 'UNKNOWN' ? 'unbekannt' : '–'} – {snapshot.forecast.basis}</small> : null}
     </div>
   );
 }
@@ -55,7 +55,7 @@ function RunForecast({ runId, now }: { runId: string; now: number }) {
       <dl class="kv small">
         <dt>Fortschritt</dt><dd>{progress.total ? `${progress.done}/${progress.total} Aufgaben` : 'noch kein Plan'}</dd>
         <dt>Geschätzte Restarbeitszeit</dt><dd>{taskRange ? `${formatRange(taskRange, formatDuration)} (aus bisheriger Dauer je Aufgabe)` : 'UNKNOWN (zu wenige abgeschlossene Aufgaben)'}</dd>
-        <dt>Verfügbare Worker-Zeit</dt><dd>{runtime ? formatRange(runtime, formatDuration) : 'UNKNOWN'}</dd>
+        <dt>Verfügbare Worker-Zeit</dt><dd>{runtime ? formatRange(runtime, formatDuration) : 'unbekannt'}</dd>
         <dt>Unterbrechungsrisiko</dt><dd>{risk}</dd>
         <dt>Empfehlung</dt><dd>{run.status === 'waiting' ? run.waitingReason ?? 'wartet auf Ressource' : run.status === 'paused' ? 'Fortsetzen, sobald Kontingente zurückgesetzt sind' : 'keine Aktion nötig'}</dd>
       </dl>
@@ -66,7 +66,7 @@ function RunForecast({ runId, now }: { runId: string; now: number }) {
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // Übersicht: zuerst die Antwort auf „Wer kann gerade arbeiten, was ist limitiert und wann wird es wieder frei?“,
 // danach Details auf Wunsch. Alle Werte stammen aus Messung, Anbieter-Antworten oder dem Sperrbuch – Unbekanntes
-// bleibt UNKNOWN.
+// bleibt unbekannt.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 type Level = 'blocked' | 'critical' | 'warn' | 'ok' | 'unknown';
@@ -109,7 +109,7 @@ function Ring({ ratio, size = 56, label, center }: { ratio: number | null; size?
   const value = ratio == null ? 0 : Math.max(0, Math.min(1, ratio));
   const tone = ratio == null ? 'unknown' : value >= 0.9 ? 'critical' : value >= 0.8 ? 'warn' : 'ok';
   return (
-    <svg class={`ring ring-${tone}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${label}: ${ratio == null ? 'UNKNOWN' : `${Math.round(value * 100)} % genutzt`}`}>
+    <svg class={`ring ring-${tone}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${label}: ${ratio == null ? 'unbekannt' : `${Math.round(value * 100)} % genutzt`}`}>
       <circle cx={size / 2} cy={size / 2} r={r} class="ring-track" />
       {ratio != null ? <circle cx={size / 2} cy={size / 2} r={r} class="ring-value" stroke-dasharray={`${c * value} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} /> : null}
       <text x="50%" y="50%" dominant-baseline="central" text-anchor="middle">{center ?? (ratio == null ? '?' : `${Math.round(value * 100)}%`)}</text>
@@ -196,7 +196,7 @@ function ModelBoard({ states, now }: { states: ModelState[]; now: number }) {
             {open === state.key ? (
               <div class="mrow-detail">
                 <small class="muted">{formatNumber(state.tokens)} Tokens heute{state.lastAt ? ` · zuletzt ${relTime(state.lastAt, now)}` : ''}</small>
-                {state.snapshots.length ? <div class="snap-grid">{state.snapshots.map((snap) => <SnapshotRow key={snap.resourceId} snapshot={snap} now={now} />)}</div> : <p class="muted small">Keine Kontingentdaten – der Anbieter meldet keine Limits und es wurde noch nicht gemessen (UNKNOWN).</p>}
+                {state.snapshots.length ? <div class="snap-grid">{state.snapshots.map((snap) => <SnapshotRow key={snap.resourceId} snapshot={snap} now={now} />)}</div> : <p class="muted small">Keine Kontingentdaten – der Anbieter meldet keine Limits und es wurde noch nicht gemessen (unbekannt).</p>}
               </div>
             ) : null}
           </div>
@@ -210,7 +210,7 @@ function ProviderTiles({ states, now }: { states: ModelState[]; now: number }) {
   const [account, setAccount] = useState<string | null>(null);
   useEffect(() => {
     const key = secrets.value?.OPENROUTER_API_KEY;
-    if (key && providers.value.some((provider) => provider.templateId === 'openrouter')) void openRouterKeyStatus(key).then((data) => setAccount(`${data.isFreeTier ? 'Free-Tier' : 'Guthaben gekauft'} · Verbrauch ${data.usage ?? 'UNKNOWN'} $`), (error) => setAccount(`nicht abrufbar: ${errorMessage(error)}`));
+    if (key && providers.value.some((provider) => provider.templateId === 'openrouter')) void openRouterKeyStatus(key).then((data) => setAccount(`${data.isFreeTier ? 'Free-Tier' : 'Guthaben gekauft'} · Verbrauch ${data.usage ?? 'unbekannt'} $`), (error) => setAccount(`nicht abrufbar: ${errorMessage(error)}`));
   }, [secrets.value?.OPENROUTER_API_KEY]);
   if (!providers.value.length) return <Empty icon="cloud" title="Keine Anbieter eingerichtet">Unter Einrichtung → KI-Provider kostenlose Anbieter hinzufügen.</Empty>;
   const book = new HealthBook(providerHealth.value);
@@ -241,7 +241,7 @@ function ProviderTiles({ states, now }: { states: ModelState[]; now: number }) {
             <details class="ptile-more"><summary>Details</summary>
               <dl class="kv small">
                 <dt>Kostenmodell</dt><dd>{template?.defaultCostClass === 'paid' ? 'kostenpflichtig (blockiert)' : template?.freeTierSummary}</dd>
-                <dt>Dokumentierte Limits</dt><dd>{template?.limits.length ? template.limits.map((limit) => `${limit.value} ${limit.metric === 'requests' ? 'Anfr.' : 'Tok.'}/${limit.window === 'day' ? 'Tag' : limit.window === 'minute' ? 'Min.' : 'Anfrage'}${limit.tier ? ` (${limit.tier})` : ''}`).join(' · ') : 'UNKNOWN'}</dd>
+                <dt>Dokumentierte Limits</dt><dd>{template?.limits.length ? template.limits.map((limit) => `${limit.value} ${limit.metric === 'requests' ? 'Anfr.' : 'Tok.'}/${limit.window === 'day' ? 'Tag' : limit.window === 'minute' ? 'Min.' : 'Anfrage'}${limit.tier ? ` (${limit.tier})` : ''}`).join(' · ') : 'unbekannt'}</dd>
                 <dt>Modelle</dt><dd>{own.length} ({blocked} pausiert)</dd>
                 {provider.templateId === 'openrouter' && account ? <><dt>Konto</dt><dd>{account} <QualityBadge quality="PROVIDER_CONFIRMED" /></dd></> : null}
                 {template?.limitsVerifiedAt ? <><dt>Datenstand</dt><dd>{template.limitsVerifiedAt}</dd></> : null}
@@ -264,9 +264,9 @@ export function ResourcesView() {
   const onlineWorkers = workers.value.filter((worker) => worker.status !== 'offline' && now - Date.parse(worker.heartbeatAt) < 5 * 60_000);
   const runtimeBudget = settings.workerBudget.maxRuntimeMinPerDay * 60_000;
   const platform = [
-    { label: 'Firestore-Schreibvorgänge', ratio: quota.value ? quota.value.writes / 20_000 : null, value: quota.value ? `${formatNumber(quota.value.writes)} / 20.000` : 'UNKNOWN', note: 'Worker heute · Reset 00:00 Pacific' },
-    { label: 'Firestore-Lesevorgänge', ratio: quota.value ? quota.value.reads / 50_000 : null, value: quota.value ? `${formatNumber(quota.value.reads)} / 50.000` : 'UNKNOWN', note: 'Worker heute · Reset 00:00 Pacific' },
-    { label: 'Worker-Laufzeit', ratio: workerRuntimeToday.value != null ? workerRuntimeToday.value / runtimeBudget : null, value: workerRuntimeToday.value != null ? `${formatDuration(workerRuntimeToday.value)} / ${formatDuration(runtimeBudget)}` : 'UNKNOWN', note: 'eigenes Tagesbudget' },
+    { label: 'Firestore-Schreibvorgänge', ratio: quota.value ? quota.value.writes / 20_000 : null, value: quota.value ? `${formatNumber(quota.value.writes)} / 20.000` : 'unbekannt', note: 'Worker heute · Reset 00:00 Pacific' },
+    { label: 'Firestore-Lesevorgänge', ratio: quota.value ? quota.value.reads / 50_000 : null, value: quota.value ? `${formatNumber(quota.value.reads)} / 50.000` : 'unbekannt', note: 'Worker heute · Reset 00:00 Pacific' },
+    { label: 'Worker-Laufzeit', ratio: workerRuntimeToday.value != null ? workerRuntimeToday.value / runtimeBudget : null, value: workerRuntimeToday.value != null ? `${formatDuration(workerRuntimeToday.value)} / ${formatDuration(runtimeBudget)}` : 'unbekannt', note: 'eigenes Tagesbudget' },
     { label: 'GitHub Actions', ratio: null, value: settings.github?.private ? '2.000 min/Monat' : settings.github ? 'öffentlich: kostenlos' : 'kein Repository', note: 'Restminuten nicht abrufbar' },
   ];
   return (

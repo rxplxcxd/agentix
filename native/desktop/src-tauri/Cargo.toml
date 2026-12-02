@@ -1,6 +1,6 @@
 [package]
 name = "agentix"
-version = "2.3.0"
+version = "2.10.0"
 description = "Agentix – kostenlose Agentic- und Vibe-Coding-Plattform"
 edition = "2021"
 

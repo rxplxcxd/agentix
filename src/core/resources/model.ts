@@ -43,7 +43,7 @@ export const QUALITY_LABEL: Record<DataQuality, string> = {
   PROVIDER_CONFIRMED: 'vom Anbieter bestätigt',
   DIRECTLY_MEASURED: 'direkt gemessen',
   LOCALLY_ESTIMATED: 'geschätzt',
-  UNKNOWN: 'UNKNOWN',
+  UNKNOWN: 'unbekannt',
   STALE: 'veraltet',
 };
 

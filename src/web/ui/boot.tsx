@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
  * leichtem Nachfedern ein, eine Welle läuft nach außen, dann steigt der Schriftzug auf. Läuft nur so lange, wie die
  * App ohnehin lädt (beim ersten Start einer Sitzung mindestens ~1 s), danach blendet sie weich aus.
  */
-const RAYS = ['M12 8V3', 'M15 9l2.5-2.5', 'M16 12h5', 'M15 15l2.5 2.5', 'M12 16v5', 'M9 15l-2.5 2.5', 'M8 12H3', 'M9 9L6.5 6.5'];
+/** Logo-Kanten (äußeres und inneres Sechseck) – werden nacheinander gezeichnet, danach dreht sich das Zeichen einmal. */
+const RAYS = ['M12 3.2l7.6 4.4', 'M19.6 7.6v8.8', 'M19.6 16.4L12 20.8', 'M12 20.8l-7.6-4.4', 'M4.4 16.4V7.6', 'M4.4 7.6L12 3.2', 'M12 8.4l3.2 1.8v3.6L12 15.6l-3.2-1.8v-3.6z'];
 const SEEN_KEY = 'agentix-booted';
 
 function minimumDuration() {

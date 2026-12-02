@@ -227,12 +227,12 @@ export function SettingsView({ onLogin, section = 'general' }: { onLogin: () => 
       </Card>
       </> : null}
       {section === 'limits' ? <>
-      <Card title={<span>Kostenkontrolle <Pill tone={settings.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{settings.costPolicy.zeroCostMode ? 'ZERO_COST_MODE' : 'Kostenpflichtig erlaubt'}</Pill></span>}>
+      <Card title={<span>Kostenkontrolle <Pill tone={settings.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{settings.costPolicy.zeroCostMode ? 'Null-Euro-Modus' : 'Kostenpflichtig erlaubt'}</Pill></span>}>
         <dl class="kv">
-          <dt>ZERO_COST_MODE</dt><dd>{String(settings.costPolicy.zeroCostMode).toUpperCase()}</dd>
-          <dt>COST_POLICY</dt><dd>{settings.costPolicy.policy}</dd>
-          <dt>PAID_SERVICES_ALLOWED</dt><dd>{String(settings.costPolicy.paidServicesAllowed).toUpperCase()}</dd>
-          <dt>AUTOMATIC_PAID_FALLBACK</dt><dd>{String(settings.costPolicy.automaticPaidFallback).toUpperCase()}</dd>
+          <dt>Null-Euro-Modus</dt><dd>{settings.costPolicy.zeroCostMode ? 'an' : 'aus'}</dd>
+          <dt>Kostenregel</dt><dd>{settings.costPolicy.policy === 'FREE_ONLY' ? 'nur kostenlos' : settings.costPolicy.policy}</dd>
+          <dt>Kostenpflichtige Dienste</dt><dd>{settings.costPolicy.paidServicesAllowed ? 'erlaubt' : 'gesperrt'}</dd>
+          <dt>Automatischer bezahlter Ersatz</dt><dd>{settings.costPolicy.automaticPaidFallback ? 'erlaubt' : 'gesperrt'}</dd>
         </dl>
         <p class="muted small">Im Zero-Cost-Modus blockiert der Resource Manager jeden kostenpflichtigen Modellaufruf vor dem Netzwerkzugriff – im Browser und im Cloud-Worker. Ein automatischer kostenpflichtiger Ersatz ist nie aktiv.</p>
         <Toggle checked={settings.costPolicy.zeroCostMode} label="Zero-Cost-Modus" description="Ausschalten erlaubt kostenpflichtige Modelle nur nach ausdrücklicher Bestätigung." onChange={async (value) => {

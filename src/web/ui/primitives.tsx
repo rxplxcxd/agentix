@@ -35,7 +35,7 @@ export function QualityBadge({ quality }: { quality: DataQuality }) {
 
 /** Fortschrittsbalken ausschließlich für echte Werte; ohne Wert wird nichts vorgetäuscht. */
 export function Meter({ ratio, tone, label }: { ratio: number | null; tone?: 'ok' | 'warn' | 'critical'; label?: string }) {
-  if (ratio == null) return <div class="meter meter-unknown" role="img" aria-label={`${label ?? 'Wert'}: UNKNOWN`}><span>UNKNOWN</span></div>;
+  if (ratio == null) return <div class="meter meter-unknown" role="img" aria-label={`${label ?? 'Wert'}: unbekannt`}><span>unbekannt</span></div>;
   const value = Math.max(0, Math.min(1, ratio));
   const computed = tone ?? (value >= 0.9 ? 'critical' : value >= 0.8 ? 'warn' : 'ok');
   return <div class={`meter meter-${computed}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-label={label}><i style={{ width: `${value * 100}%` }} /></div>;

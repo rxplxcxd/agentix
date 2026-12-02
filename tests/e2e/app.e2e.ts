@@ -439,7 +439,7 @@ describe('Agentix im Browser (iPhone)', () => {
     expect(await page.getByLabel('Modellgruppe Hauptagent').inputValue()).not.toBe('');
     await shot('17b-sammlungen');
     await page.goto(`${BASE}#/settings/limits`);
-    await page.locator('.kv', { hasText: 'FREE_ONLY' }).first().waitFor();
+    await page.locator('.kv', { hasText: 'nur kostenlos' }).first().waitFor();
     expect(errors.join('\n')).toBe('');
   }, 60_000);
 

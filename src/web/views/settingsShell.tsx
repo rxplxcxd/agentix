@@ -22,7 +22,7 @@ export const SECTIONS: SectionDef[] = [
   { id: 'resources', label: 'Ressourcen', icon: 'gauge', route: ['resources'], group: 'Betrieb' },
   { id: 'workers', label: 'Worker', icon: 'cloud', route: ['settings', 'workers'], group: 'Betrieb', hint: () => (effectiveSettings.value.github?.installedAt ? 'eingerichtet' : cloud.value ? 'nicht eingerichtet' : null) },
   { id: 'extensions', label: 'Erweiterungen', icon: 'bell', route: ['settings', 'extensions'], group: 'Betrieb', hint: () => { const done = [effectiveSettings.value.push?.serviceAccount, effectiveSettings.value.githubApp?.installedAt].filter(Boolean).length; return `${done}/2 eingerichtet`; } },
-  { id: 'setup', label: 'Einrichtung', icon: 'sparkle', route: ['setup'], group: 'Betrieb' },
+  { id: 'setup', label: 'Einrichtung', icon: 'tool', route: ['setup'], group: 'Betrieb' },
 ];
 export const SECTION_BY_PAGE: Record<string, SettingsSection> = { hub: 'models', tools: 'tools', automations: 'automations', resources: 'resources', setup: 'setup' };
 

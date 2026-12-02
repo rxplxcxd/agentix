@@ -1,3 +1,4 @@
+import { humanizeError } from '../state';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { evaluateCost } from '../../core/costPolicy';
 import { providerTemplate } from '../../core/providers/registry';
@@ -27,7 +28,7 @@ function EntryCard({ entry, onOpen, compare, onCompare }: { entry: CatalogEntry;
         <div class="model-card-top"><strong class="clamp1">{entry.name}</strong>{registered ? <Pill tone="blue" dot>registriert</Pill> : null}</div>
         <small class="muted clamp1">{entry.vendor} · {entry.sourceLabel}{entry.version ? ` · ${entry.version}` : ''}</small>
         <div class="tag-row"><CostPill entry={entry} />{entry.capabilities.filter((cap) => cap !== 'chat').map((cap) => <Pill key={cap}>{CAP_LABEL[cap] ?? cap}</Pill>)}</div>
-        <small class="muted">Kontext {entry.contextWindow ? formatNumber(entry.contextWindow) : 'UNKNOWN'}{entry.parameters ? ` · ${entry.parameters}` : ''}{entry.downloads != null ? ` · ${formatNumber(entry.downloads)} Downloads` : ''}</small>
+        <small class="muted">Kontext {entry.contextWindow ? formatNumber(entry.contextWindow) : 'unbekannt'}{entry.parameters ? ` · ${entry.parameters}` : ''}{entry.downloads != null ? ` · ${formatNumber(entry.downloads)} Downloads` : ''}</small>
       </button>
       <label class="compare-check"><input type="checkbox" checked={compare} onChange={onCompare} /> vergleichen</label>
     </article>
@@ -70,11 +71,11 @@ function EntryDetail({ entry, onClose }: { entry: CatalogEntry; onClose: () => v
       <dl class="kv">
         <dt>Modell-ID</dt><dd><code>{entry.modelId}</code></dd>
         <dt>Anbieter / Quelle</dt><dd>{entry.vendor} · {entry.sourceLabel}</dd>
-        <dt>Version</dt><dd>{entry.version ?? 'UNKNOWN'}</dd>
-        <dt>Lizenz</dt><dd>{entry.license ?? 'UNKNOWN'}</dd>
-        <dt>Kontextfenster</dt><dd>{entry.contextWindow ? `${formatNumber(entry.contextWindow)} Tokens (technisch, kein Kontingent)` : 'UNKNOWN'}</dd>
-        <dt>Modellgröße</dt><dd>{entry.parameters ?? (entry.sizeBytes ? formatBytes(entry.sizeBytes) : 'UNKNOWN')}</dd>
-        <dt>Laufzeiten</dt><dd>{entry.runtimes.map((runtime) => ({ hosted: 'gehostet beim Anbieter', 'runner-ollama': 'Cloud-Runner (Ollama, CPU)', 'local-ollama': 'eigener PC (Ollama)' })[runtime]).join(' · ') || 'UNKNOWN'}</dd>
+        <dt>Version</dt><dd>{entry.version ?? 'unbekannt'}</dd>
+        <dt>Lizenz</dt><dd>{entry.license ?? 'unbekannt'}</dd>
+        <dt>Kontextfenster</dt><dd>{entry.contextWindow ? `${formatNumber(entry.contextWindow)} Tokens (technisch, kein Kontingent)` : 'unbekannt'}</dd>
+        <dt>Modellgröße</dt><dd>{entry.parameters ?? (entry.sizeBytes ? formatBytes(entry.sizeBytes) : 'unbekannt')}</dd>
+        <dt>Laufzeiten</dt><dd>{entry.runtimes.map((runtime) => ({ hosted: 'gehostet beim Anbieter', 'runner-ollama': 'Cloud-Runner (Ollama, CPU)', 'local-ollama': 'eigener PC (Ollama)' })[runtime]).join(' · ') || 'unbekannt'}</dd>
         <dt>Hardware</dt><dd>{entry.hardware}</dd>
         <dt>Kosten</dt><dd>{entry.costNote}</dd>
         {entry.pricing ? <><dt>Preis</dt><dd>{entry.pricing.inputPerMTok ?? '?'} $ / {entry.pricing.outputPerMTok ?? '?'} $ pro 1 M Tokens (Ein/Aus)</dd></> : null}
@@ -129,7 +130,7 @@ export function HubView() {
       if (source === 'installed' || source === 'collections') { setEntries([]); return; }
       if (source === 'huggingface') { setEntries(query.trim().length >= 2 ? await huggingFaceSearch(query.trim(), { ggufOnly: true }) : []); return; }
       const lists: CatalogEntry[][] = [];
-      if (source === 'openrouter' || source === 'free') lists.push(await openRouterCatalog().catch((err) => { setError(`OpenRouter: ${errorMessage(err)}`); return []; }));
+      if (source === 'openrouter' || source === 'free') lists.push(await openRouterCatalog().catch((err) => { setError(`OpenRouter-Katalog gerade nicht erreichbar (${humanizeError(errorMessage(err))}). Später erneut versuchen.`); return []; }));
       if (source === 'free' && secrets.value) for (const provider of providers.value.filter((item) => !['openrouter', 'github-models', 'ollama-runner'].includes(item.templateId))) lists.push(await providerCatalog(provider).catch(() => []));
       setEntries(lists.flat());
     } finally { setLoading(false); }
@@ -142,7 +143,7 @@ export function HubView() {
   const installed = models.value;
   return (
     <div class="content">
-      <PageHeader title="Modelle" actions={<Pill tone={effectiveSettings.value.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{effectiveSettings.value.costPolicy.zeroCostMode ? 'FREE_ONLY' : 'Kosten erlaubt'}</Pill>}>Kostenlose Modelle finden, testen und verwalten.</PageHeader>
+      <PageHeader title="Modelle" actions={<Pill tone={effectiveSettings.value.costPolicy.zeroCostMode ? 'green' : 'red'} dot>{effectiveSettings.value.costPolicy.zeroCostMode ? 'nur kostenlos' : 'Kosten erlaubt'}</Pill>}>Kostenlose Modelle finden, testen und verwalten.</PageHeader>
       <Tabs value={source} onChange={(value) => { setSource(value); setCompare([]); }} tabs={[{ id: 'installed', label: 'Meine Modelle', count: installed.length || null }, { id: 'collections', label: 'Sammlungen', count: collections.value?.items.length || null }, { id: 'free', label: 'Kostenlos entdecken', icon: 'bolt' }, { id: 'openrouter', label: 'OpenRouter' }, { id: 'huggingface', label: 'Open Weights (HF)' }]} />
       {source !== 'installed' && source !== 'collections' ? (
         <div class="hub-filters">
@@ -158,7 +159,7 @@ export function HubView() {
       {comparing.length >= 2 ? (
         <Card title={`Vergleich (${comparing.length})`} actions={<Button size="sm" variant="ghost" onClick={() => setCompare([])}>Leeren</Button>}>
           <div class="table-wrap"><table class="compare-table"><thead><tr><th /> {comparing.map((entry) => <th key={entry.key}>{entry.name}</th>)}</tr></thead><tbody>
-            {([['Quelle', (e: CatalogEntry) => e.sourceLabel], ['Kosten', (e: CatalogEntry) => e.costNote], ['Kontext', (e: CatalogEntry) => (e.contextWindow ? formatNumber(e.contextWindow) : 'UNKNOWN')], ['Tool Calling', (e: CatalogEntry) => (e.capabilities.includes('tools') ? 'ja' : 'nein')], ['Vision', (e: CatalogEntry) => (e.capabilities.includes('vision') ? 'ja' : 'nein')], ['Reasoning', (e: CatalogEntry) => (e.capabilities.includes('reasoning') ? 'ja' : 'nein')], ['Lizenz', (e: CatalogEntry) => e.license ?? 'UNKNOWN'], ['Laufzeit', (e: CatalogEntry) => e.runtimes.join(', ')]] as const).map(([label, get]) => <tr key={label}><th>{label}</th>{comparing.map((entry) => <td key={entry.key}>{get(entry)}</td>)}</tr>)}
+            {([['Quelle', (e: CatalogEntry) => e.sourceLabel], ['Kosten', (e: CatalogEntry) => e.costNote], ['Kontext', (e: CatalogEntry) => (e.contextWindow ? formatNumber(e.contextWindow) : 'unbekannt')], ['Tool Calling', (e: CatalogEntry) => (e.capabilities.includes('tools') ? 'ja' : 'nein')], ['Vision', (e: CatalogEntry) => (e.capabilities.includes('vision') ? 'ja' : 'nein')], ['Reasoning', (e: CatalogEntry) => (e.capabilities.includes('reasoning') ? 'ja' : 'nein')], ['Lizenz', (e: CatalogEntry) => e.license ?? 'unbekannt'], ['Laufzeit', (e: CatalogEntry) => e.runtimes.join(', ')]] as const).map(([label, get]) => <tr key={label}><th>{label}</th>{comparing.map((entry) => <td key={entry.key}>{get(entry)}</td>)}</tr>)}
           </tbody></table></div>
         </Card>
       ) : null}

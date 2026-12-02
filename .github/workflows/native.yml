@@ -30,7 +30,7 @@ jobs:
           cp ../../public/icons/icon-512.png assets/splash.png
           printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=https://rxplxcxd.github.io/agentix/">' > www/index.html
           npx cap add android
-          npx capacitor-assets generate --android --iconBackgroundColor '#f7f6f2' --iconBackgroundColorDark '#131513' --splashBackgroundColor '#f7f6f2' --splashBackgroundColorDark '#131513'
+          npx capacitor-assets generate --android --iconBackgroundColor '#f3f5f1' --iconBackgroundColorDark '#111715' --splashBackgroundColor '#f3f5f1' --splashBackgroundColorDark '#111715'
           npx cap sync android
       - name: APK bauen
         working-directory: native/mobile/android

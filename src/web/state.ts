@@ -46,7 +46,15 @@ export const cloud = computed(() => db.value?.kind === 'firestore');
 
 export interface Toast { id: number; text: string; tone: 'info' | 'success' | 'error' }
 export const toasts = signal<Toast[]>([]);
+/** Technische Browser-Meldungen in verständliches Deutsch übersetzen (Inhalt bleibt ehrlich, nur lesbar). */
+export function humanizeError(text: string) {
+  return text
+    .replace(/\b(TypeError: )?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)/gi, 'Keine Verbindung')
+    .replace(/\bAbortError\b:?/g, 'Abgebrochen');
+}
+
 export function toast(text: string, tone: Toast['tone'] = 'info') {
+  text = humanizeError(text);
   const id = Date.now() + Math.random();
   toasts.value = [...toasts.value, { id, text, tone }];
   setTimeout(() => { toasts.value = toasts.value.filter((item) => item.id !== id); }, tone === 'error' ? 7000 : 4000);
@@ -245,7 +253,7 @@ export function applyTheme(theme: Settings['theme']) {
   const root = document.documentElement;
   if (theme === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', theme);
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#141614' : '#f7f6f2');
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', dark ? '#111715' : '#f3f5f1'));
   try { localStorage.setItem('agentix-theme', theme); } catch { /* privater Modus */ }
 }
 effect(() => { if (typeof document !== 'undefined') applyTheme(settings.value.theme ?? 'system'); });
