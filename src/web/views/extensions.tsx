@@ -6,9 +6,11 @@ import { finishAppCreation, installUrl, pendingCode, startAppCreation, APP_PERMI
 import { firebaseConfig } from '../services/firebase';
 import { disablePush, enablePush, pushStatus, saveVapidKey, sendTestPush, thisDeviceRegistered, uploadServiceAccount } from '../services/push';
 import { dispatchWorkerTask, githubClient } from '../services/runs';
-import { cloud, db, effectiveSettings, models, secrets, toast, workers } from '../state';
+import { cloud, db, effectiveSettings, models, projects, secrets, toast, workers } from '../state';
+import { CATEGORIES, categoryEnabled, type NotificationRecord, type NotifyCategory, type NotifyPrefs } from '../../core/notifications';
+import { errorMessage } from '../../core/util';
 import { Icon } from '../ui/icons';
-import { Button, Card, PageHeader, Pill } from '../ui/primitives';
+import { Button, Card, Field, PageHeader, Pill, Toggle } from '../ui/primitives';
 import { VaultUnlock } from './settings';
 
 type StepState = 'done' | 'todo' | 'blocked' | 'info';
@@ -33,7 +35,6 @@ function PushCard() {
   const [registered, setRegistered] = useState(thisDeviceRegistered());
   const devices = Object.values(doc?.tokens ?? {}).filter(Boolean).length;
   const project = firebaseConfig.projectId || '<projekt>';
-  const prefs = doc?.prefs ?? {};
   const ready = status.supported && Boolean(settings.push?.vapidKey && settings.push?.serviceAccount && registered);
   return (
     <Card title={<span class="row-gap"><Icon name="bell" size={16} />Web-Push</span>} actions={<Pill tone={ready ? 'green' : 'amber'} dot>{ready ? 'eingerichtet' : 'Einrichtung offen'}</Pill>}>
@@ -63,9 +64,6 @@ function PushCard() {
           {doc?.lastTest ? `Letzter Test ${relTime(doc.lastTest.at)}: ${doc.lastTest.sent} gesendet${doc.lastTest.note ? ` – ${doc.lastTest.note}` : ''}.` : 'Startet einen Worker, der eine Testnachricht an alle angemeldeten Geräte sendet.'}
         </Step>
       </ol>
-      <div class="ext-prefs"><span class="small muted">Benachrichtigen bei:</span>{([['completed', 'fertig'], ['approval', 'Freigabe nötig'], ['failed', 'Fehler'], ['paused', 'Pause/Wartezeit']] as const).map(([key, label]) => (
-        <label key={key} class="chip-check"><input type="checkbox" checked={prefs[key] !== false} disabled={!cloud.value} onChange={(event) => void db.value?.increment('meta/push', { [`prefs.${key}`]: (event.target as HTMLInputElement).checked }, {})} />{label}</label>
-      ))}</div>
     </Card>
   );
 }
@@ -134,8 +132,56 @@ export function ExtensionsView() {
       <PageHeader title="Erweiterungen">Web-Push, GitHub App und Desktop-Steuerung – mit allem, was noch fehlt, Schritt für Schritt.</PageHeader>
       {!cloud.value ? <div class="run-note"><Icon name="cloud" size={15} /> Bitte anmelden – diese Funktionen brauchen die Cloud-Datenbank.</div> : null}
       <PushCard />
+      <NotificationSettings />
       <GitHubAppCard />
       <DesktopCard />
     </div>
+  );
+}
+
+// ───────────── Benachrichtigungen: Kategorien, Ruhezeit, Projekte, Verlauf ─────────────
+function NotificationSettings() {
+  const doc = useDoc<{ prefs?: NotifyPrefs & Record<string, unknown> }>(cloud.value ? 'meta/push' : null);
+  const history = useDoc<{ items?: NotificationRecord[] }>(cloud.value ? 'meta/notifications' : null);
+  const prefs = (doc?.prefs ?? {}) as NotifyPrefs;
+  const save = (patch: Record<string, unknown>) => void db.value?.increment('meta/push', Object.fromEntries(Object.entries(patch).map(([key, value]) => [`prefs.${key}`, value])), {}).catch((error) => toast(errorMessage(error), 'error'));
+  const quiet = prefs.quiet ?? null;
+  const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'; } catch { return 'Europe/Berlin'; } })();
+  const [showAll, setShowAll] = useState(false);
+  const items = history?.items ?? [];
+  return (
+    <Card title={<span class="row-gap"><Icon name="bell" size={16} />Benachrichtigungen</span>}>
+      <p class="small muted">Was dich erreichen soll. Gilt für Web-Push vom Cloud-Worker; jede Meldung landet zusätzlich im Verlauf unten.</p>
+      <div class="notify-cats">
+        {(Object.keys(CATEGORIES) as NotifyCategory[]).map((category) => (
+          <Toggle key={category} checked={categoryEnabled(prefs, category)} disabled={!cloud.value} onChange={(value) => save({ [`categories.${category}`]: value })} label={CATEGORIES[category].label} description={`${CATEGORIES[category].description}${CATEGORIES[category].priority === 'high' ? ' · dringend' : ''}`} />
+        ))}
+      </div>
+      <h3 class="notify-h">Ruhezeit</h3>
+      <Toggle checked={Boolean(quiet)} disabled={!cloud.value} onChange={(value) => save({ quiet: value ? { from: '22:00', to: '07:00', timeZone: zone, allowUrgent: true } : null })} label="Nachts nicht stören" description={quiet ? `${quiet.from}–${quiet.to} (${quiet.timeZone})` : 'Aus'} />
+      {quiet ? (
+        <div class="row-wrap notify-quiet">
+          <Field label="Von"><input type="time" value={quiet.from} onChange={(event) => save({ quiet: { ...quiet, from: (event.target as HTMLInputElement).value } })} /></Field>
+          <Field label="Bis"><input type="time" value={quiet.to} onChange={(event) => save({ quiet: { ...quiet, to: (event.target as HTMLInputElement).value } })} /></Field>
+          <Toggle checked={quiet.allowUrgent} onChange={(value) => save({ quiet: { ...quiet, allowUrgent: value } })} label="Dringendes trotzdem" description="Freigaben, Fehler, fehlende Schlüssel" />
+        </div>
+      ) : null}
+      {projects.value.length ? <>
+        <h3 class="notify-h">Projekte stummschalten</h3>
+        <div class="ext-prefs">{projects.value.map((project) => {
+          const muted = prefs.mutedProjects?.includes(project.id) ?? false;
+          return <label key={project.id} class="chip-check"><input type="checkbox" checked={muted} onChange={(event) => { const on = (event.target as HTMLInputElement).checked; save({ mutedProjects: on ? [...(prefs.mutedProjects ?? []), project.id] : (prefs.mutedProjects ?? []).filter((id) => id !== project.id) }); }} />{project.name}</label>;
+        })}</div>
+      </> : null}
+      <h3 class="notify-h">Verlauf</h3>
+      {!items.length ? <p class="muted small">Noch keine Benachrichtigungen.</p> : (
+        <ul class="notify-log">
+          {(showAll ? items : items.slice(0, 5)).map((item) => (
+            <li key={item.at + item.title}><strong>{item.title}</strong><span>{item.body}</span><small class="muted">{relTime(item.at)} · {CATEGORIES[item.category]?.label ?? item.category} · {item.sent ? `an ${item.sent} Gerät${item.sent === 1 ? '' : 'e'} gesendet` : `nicht gesendet: ${item.skipped ?? 'unbekannt'}`}</small></li>
+          ))}
+        </ul>
+      )}
+      {items.length > 5 ? <button type="button" class="link small" onClick={() => setShowAll(!showAll)}>{showAll ? 'Weniger' : `Alle ${items.length} zeigen`}</button> : null}
+    </Card>
   );
 }

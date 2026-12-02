@@ -11,6 +11,7 @@ import { gitTools } from './git';
 import { artifactTools, mediaTools } from './media';
 import { unrealTools } from './unreal';
 import { webTools } from './web';
+import { devTools } from './devtools';
 
 const planningTools: ToolImplementation[] = [
   { name: 'plan_tasks', permission: 'read', available: () => null, run: (args, ctx) => ctx.planning.planTasks({ parentId: (args.parentId as string) || null, tasks: Array.isArray(args.tasks) ? (args.tasks as never) : [] }, ctx.agentId) },
@@ -23,7 +24,7 @@ const planningTools: ToolImplementation[] = [
   { name: 'spawn_subagent', permission: 'execute', available: () => null, run: (args, ctx) => ctx.spawnSubagent({ role: str(args, 'role', { max: 40 }), taskId: str(args, 'taskId', { optional: true }) || undefined, instructions: str(args, 'instructions', { max: 20_000 }), files: strList(args, 'files') }) },
 ];
 
-export const IMPLEMENTATIONS = new Map<string, ToolImplementation>([...planningTools, ...fileTools, ...archiveTools, ...codeTools, ...gitTools, ...webTools, ...browserTools, ...blenderTools, ...unrealTools, ...mediaTools, ...artifactTools].map((tool) => [tool.name, tool]));
+export const IMPLEMENTATIONS = new Map<string, ToolImplementation>([...planningTools, ...fileTools, ...archiveTools, ...codeTools, ...gitTools, ...webTools, ...browserTools, ...blenderTools, ...unrealTools, ...mediaTools, ...artifactTools, ...devTools].map((tool) => [tool.name, tool]));
 
 // Jede Spezifikation braucht eine Implementierung – und umgekehrt (keine Tools, die nur im Menü stehen).
 for (const spec of TOOL_SPECS) if (!IMPLEMENTATIONS.has(spec.name)) throw new Error(`Tool ${spec.name} ist spezifiziert, aber nicht implementiert.`);

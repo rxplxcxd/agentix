@@ -1,4 +1,5 @@
 import { gatherWebSources } from './tools/web';
+import { CATEGORIES, composeRunNotification, shouldNotify, type NotificationRecord, type NotifyPrefs, type RunOutcomeContext } from '../src/core/notifications';
 import { bottleneckReport, preparedContext, prepareTasks, type PreparableTask } from './preparation';
 import { capabilityById, type CapabilityDefinition } from '../src/core/capabilities';
 import { sourceContext } from '../src/core/chatContext';
@@ -30,7 +31,7 @@ import { availableSpecs, IMPLEMENTATIONS } from './tools/index';
 import { Supervisor, type SupervisorHost } from './supervisor';
 import { ActiveToolset, CORE_TOOLS, preloadFor, toolCatalog, validateArgs } from './toolset';
 import { repairPrompt, validateWorkspace, type ValidationReport } from './validation';
-import { parseServiceAccount, sendPush, type PushEvent } from './push';
+import { parseServiceAccount, sendPush, type PushDoc, type PushEvent } from './push';
 import { installationToken } from './githubApp';
 import { IntegrationManager } from './integrations';
 import { LEVEL_LABEL } from '../src/core/integrations/policy';
@@ -193,8 +194,10 @@ export class RunSession implements AgentHost {
       if (resumed) await this.recover();
       else await this.createRootTask();
       if (this.run.pendingApproval) await this.resolvePendingApproval();
+      const resumedAfterLimit = this.run.status === 'waiting' && /modell|kontingent|ressource|limit|keine weiteren aufgaben/i.test(this.run.waitingReason ?? '');
       await this.repo.updateRun(this.runId, { status: 'running', waitingReason: null, nextWakeAt: null, startedAt: this.run.startedAt ?? new Date().toISOString(), error: null });
       this.run.status = 'running';
+      if (resumedAfterLimit) await this.notifyPush('resumed', { title: this.run.title });
       const text = await this.runMainAgent();
       return await this.complete(text);
     } catch (error) {
@@ -1302,22 +1305,35 @@ export class RunSession implements AgentHost {
     await this.checkpoint('Auftrag abgeschlossen');
     const evidence = this.validation && this.validation.verdict !== 'unverifiable' ? `\n\n_Automatische Prüfung: ${this.validation.checks.filter((check) => check.status === 'passed').length}/${this.validation.checks.length} bestanden${this.validation.verdict === 'verified' ? '' : ' – siehe Arbeitsbereich'}._` : '';
     await this.writeChatMessage(text + evidence);
-    await this.notifyPush('completed', 'Auftrag abgeschlossen', `${this.run.title}${this.validation && this.validation.verdict !== 'unverifiable' ? ` – Prüfung ${this.validation.checks.filter((check) => check.status === 'passed').length}/${this.validation.checks.length}` : ''}`);
+    const checks = this.validation && this.validation.verdict !== 'unverifiable' ? { passed: this.validation.checks.filter((check) => check.status === 'passed').length, failed: this.validation.checks.filter((check) => check.status === 'failed').length, total: this.validation.checks.length } : null;
+    await this.notifyPush('completed', { title: this.run.title, checks });
     await this.repo.updateRun(this.runId, { status: 'completed', result: text, endedAt: now, lease: null, currentActivity: 'Abgeschlossen', waitingReason: null });
     await this.updateAgent(this.ensureMainAgent(), { status: 'completed', endedAt: now });
     return { status: 'completed', reason: 'Abgeschlossen', yielded: false, resumeAt: null };
   }
 
-  /** Push an die registrierten Geräte (nur mit hinterlegtem Service-Account; Fehler blockieren nie den Auftrag). */
-  private async notifyPush(event: PushEvent, title: string, body: string) {
-    const account = parseServiceAccount(this.options.secrets?.AGENTIX_FCM_SERVICE_ACCOUNT);
-    if (!account) return;
+  /**
+   * Benachrichtigung aus dem echten Ergebnis (Kategorie + Text), geprüft gegen Kategorien, Ruhezeit und stummgeschaltete
+   * Projekte, mit Verlaufseintrag. Ohne Service-Account wird nur der Verlauf geschrieben. Fehler blockieren nie den Auftrag.
+   */
+  private async notifyPush(kind: 'completed' | 'failed' | 'paused' | 'approval' | 'resumed', context: RunOutcomeContext) {
     try {
-      const doc = await this.repo.store.get<{ appUrl?: string }>(this.repo.path('meta', 'push')).catch(() => null);
-      const link = doc?.data.appUrl && this.run.chatId ? `${doc.data.appUrl.replace(/#.*$/, '')}#/chat/${this.run.chatId}` : doc?.data.appUrl ?? '';
-      const result = await sendPush(this.repo, process.env.AGENTIX_FIREBASE_PROJECT_ID ?? '', account, { event, title, body, link, tag: `run-${this.runId}` });
-      if (result.sent) this.log(`Push gesendet (${event}) an ${result.sent} Gerät(e)${result.removed ? `, ${result.removed} abgemeldete entfernt` : ''}.`);
-    } catch (error) { this.log(`Push nicht gesendet: ${errorMessage(error)}`); }
+      const message = composeRunNotification(kind, context);
+      const doc = (await this.repo.store.get<PushDoc>(this.repo.path('meta', 'push')).catch(() => null))?.data ?? null;
+      const decision = shouldNotify((doc?.prefs ?? null) as NotifyPrefs | null, message.category, { projectId: this.run.projectId });
+      const account = parseServiceAccount(this.options.secrets?.AGENTIX_FCM_SERVICE_ACCOUNT);
+      let sent = 0; let skipped = decision.reason ?? (account ? null : 'Web-Push nicht eingerichtet');
+      if (decision.send && account) {
+        const link = doc?.appUrl && this.run.chatId ? `${doc.appUrl.replace(/#.*$/, '')}#/chat/${this.run.chatId}` : doc?.appUrl ?? '';
+        const event: PushEvent = kind === 'resumed' ? 'completed' : kind;
+        const result = await sendPush(this.repo, process.env.AGENTIX_FIREBASE_PROJECT_ID ?? '', account, { event, title: message.title, body: message.body, link, tag: `run-${this.runId}`, category: message.category, urgent: CATEGORIES[message.category].priority === 'high' });
+        sent = result.sent; skipped = result.skipped;
+        if (result.sent) this.log(`Push gesendet (${message.category}) an ${result.sent} Gerät(e)${result.removed ? `, ${result.removed} abgemeldete entfernt` : ''}.`);
+      }
+      const record: NotificationRecord = { at: new Date().toISOString(), category: message.category, title: message.title, body: message.body, runId: this.runId, sent, skipped };
+      const history = (await this.repo.store.get<{ items?: NotificationRecord[] }>(this.repo.path('meta', 'notifications')).catch(() => null))?.data.items ?? [];
+      await this.repo.store.commit([{ type: 'set', path: this.repo.path('meta', 'notifications'), data: { items: [record, ...history].slice(0, 50), updatedAt: record.at } }]).catch(() => undefined);
+    } catch (error) { this.log(`Benachrichtigung nicht gesendet: ${errorMessage(error)}`); }
   }
 
   private async interrupted(interrupt: Interrupt): Promise<RunOutcome> {
@@ -1354,8 +1370,8 @@ export class RunSession implements AgentHost {
       ...(interrupt.kind === 'pause' ? { 'control.pauseRequested': false } : {}),
       ...(interrupt.kind === 'cancel' ? { endedAt: now } : {}),
     });
-    if (['pause', 'resource', 'no-progress', 'model-switch', 'model-lock'].includes(interrupt.kind)) await this.notifyPush('paused', target.title, `${this.run.title}: ${truncate(interrupt.detail, 200)}`);
-    if (interrupt.kind === 'approval') await this.notifyPush('approval', 'Freigabe erforderlich', `${this.run.title}: ${truncate(this.run.pendingApproval?.reason ?? interrupt.detail, 200)}`);
+    if (['resource', 'no-progress', 'model-switch', 'model-lock'].includes(interrupt.kind)) await this.notifyPush('paused', { title: this.run.title, waitingFor: interrupt.detail, resumeAt });
+    if (interrupt.kind === 'approval') await this.notifyPush('approval', { title: this.run.title, waitingFor: this.run.pendingApproval?.reason ?? interrupt.detail });
     return { status: target.status, reason: interrupt.detail, yielded: interrupt.kind === 'yield' || interrupt.kind === 'turn-limit', resumeAt };
   }
 
@@ -1363,7 +1379,7 @@ export class RunSession implements AgentHost {
     const message = errorMessage(error);
     this.log(`Fehler: ${message}`);
     this.events.emit({ kind: 'error', status: 'error', title: `Auftrag fehlgeschlagen: ${truncate(message, 300)}`, detail: error instanceof Error ? error.stack ?? message : message });
-    await this.notifyPush('failed', 'Auftrag fehlgeschlagen', `${this.run.title}: ${truncate(message, 200)}`);
+    await this.notifyPush('failed', { title: this.run.title, error: message });
     await this.reporter?.close();
     try { await this.checkpoint(`Fehler: ${truncate(message, 120)}`); } catch { /* bereits gemeldet */ }
     await this.events.flush();

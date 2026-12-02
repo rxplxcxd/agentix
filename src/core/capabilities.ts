@@ -128,7 +128,22 @@ export const CAPABILITIES: CapabilityDefinition[] = [
     requires: { chatModel: [], agentModel: ['tools'], tools: ['browser_open', 'browser_act'], access: ['worker'] }, limitedModels: false, risk: 'execute', supersedes: [] },
   { id: 'media', mention: 'Medien', aliases: ['ffmpeg', 'video', 'audio', 'bild', 'bilder'], label: 'Bilder & Videos', icon: 'file', tier: 'agent', modes: [],
     description: 'Bilder bearbeiten, Videos und Audio mit FFmpeg umwandeln.', chat: null,
-    requires: { chatModel: [], agentModel: ['tools'], tools: ['image_process', 'ffmpeg'], access: ['worker'] }, limitedModels: false, risk: 'execute', supersedes: [] },
+    requires: { chatModel: [], agentModel: ['tools'], tools: ['image_process', 'ffmpeg', 'dependencies'], access: ['worker'] }, limitedModels: false, risk: 'execute', supersedes: [] },
+  { id: 'pdf', mention: 'PDF', aliases: ['pdfs', 'formular', 'dokument-pdf'], label: 'PDF bearbeiten', icon: 'file', tier: 'agent', modes: ['document-analysis'],
+    description: 'PDFs lesen, zusammenführen, teilen, drehen, Formulare ausfüllen, Seiten als Bild, Texterkennung.', chat: null,
+    requires: { chatModel: [], agentModel: ['tools'], tools: ['pdf_tool'], access: ['worker'] }, limitedModels: false, risk: 'write', supersedes: [] },
+  { id: 'database', mention: 'Datenbank', aliases: ['database', 'sql', 'sqlite', 'postgres', 'mysql', 'db'], label: 'Datenbank', icon: 'layers', tier: 'agent', modes: [],
+    description: 'Schema ansehen, lesend abfragen, exportieren; Änderungen nur mit deiner Freigabe.', chat: null,
+    requires: { chatModel: [], agentModel: ['tools'], tools: ['db_inspect', 'db_query', 'db_execute'], access: ['worker'] }, limitedModels: false, risk: 'write', supersedes: [] },
+  { id: 'dotnet', mention: 'DotNet', aliases: ['.net', 'csharp', 'c#', 'dotnet'], label: 'C#/.NET', icon: 'code', tier: 'agent', modes: ['coding'],
+    description: '.NET-Projekte bauen, testen und veröffentlichen mit ausgewerteten Fehlern.', chat: null,
+    requires: { chatModel: [], agentModel: ['tools'], tools: ['dotnet_run', 'read_file', 'edit_file'], access: ['worker'] }, limitedModels: false, risk: 'execute', supersedes: [] },
+  { id: 'godot', mention: 'Godot', aliases: ['gdscript', 'godot4'], label: 'Godot', icon: 'cube', tier: 'agent', modes: ['coding'],
+    description: 'Godot-Projekte prüfen, ohne Bildschirm ausführen, testen und exportieren.', chat: null,
+    requires: { chatModel: [], agentModel: ['tools'], tools: ['godot_project', 'read_file', 'edit_file'], access: ['worker'] }, limitedModels: false, risk: 'execute', supersedes: [] },
+  { id: 'unity', mention: 'Unity', aliases: ['unity3d'], label: 'Unity', icon: 'cube', tier: 'agent', modes: ['coding'],
+    description: 'Unity-Projekte analysieren und prüfen; Build und Tests mit Editor und Lizenz im Worker.', chat: null,
+    requires: { chatModel: [], agentModel: ['tools'], tools: ['unity_project', 'read_file', 'edit_file'], access: ['worker'] }, limitedModels: false, risk: 'execute', supersedes: [] },
 ];
 
 let dynamic: CapabilityDefinition[] = [];

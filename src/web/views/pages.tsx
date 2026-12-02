@@ -173,7 +173,7 @@ export function ToolsView() {
           })}</div>
         </Card>
       ))}
-      <Card title="Geplant (noch nicht verfügbar)"><div class="tag-row">{PLANNED_TOOLS.map((name) => <Pill key={name}>{name}</Pill>)}</div><p class="muted small">Diese Werkzeuge sind in der Architektur vorgesehen, aber nicht implementiert und werden Agenten daher nicht angeboten.</p></Card>
+      {PLANNED_TOOLS.length ? <Card title="Geplant (noch nicht verfügbar)"><div class="tag-row">{PLANNED_TOOLS.map((name) => <Pill key={name}>{name}</Pill>)}</div><p class="muted small">Diese Werkzeuge sind in der Architektur vorgesehen, aber nicht implementiert und werden Agenten daher nicht angeboten.</p></Card> : null}
     </div>
   );
 }

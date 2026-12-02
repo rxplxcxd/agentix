@@ -43,8 +43,12 @@ describe('Erweiterungen im Worker', () => {
     expect(((await env.repo.run(run.id))!.data as Run).status).toBe('completed');
     expect(fcm.calls).toHaveLength(1);
     const message = JSON.parse(fcm.calls[0].body).message;
-    expect(message).toMatchObject({ token: 'geraet-1', data: { title: 'Auftrag abgeschlossen', event: 'completed', link: 'https://app.example/agentix/#/chat/c9' } });
-    expect(result.output).toContain('Push gesendet (completed) an 1 Gerät(e)');
+    expect(message).toMatchObject({ token: 'geraet-1', data: { title: 'Auftrag fertig', event: 'completed', category: 'run-completed', link: 'https://app.example/agentix/#/chat/c9' } });
+    expect(message.data.body).toMatch(/ist abgeschlossen\. (\d+ Prüfung(en)? bestanden, keine Fehler|Keine automatische Prüfung möglich)/);
+    expect(result.output).toContain('Push gesendet (run-completed) an 1 Gerät(e)');
+    // Verlauf: jede Benachrichtigung wird festgehalten (auch für die Anzeige in der App)
+    const history = (await env.repo.store.get<{ items: Array<{ category: string; sent: number }> }>(env.repo.path('meta', 'notifications')))!.data.items;
+    expect(history[0]).toMatchObject({ category: 'run-completed', sent: 1 });
     expect(result.output).not.toContain('PRIVATE KEY');
     await model.close();
   }, 90_000);
@@ -74,7 +78,8 @@ describe('Erweiterungen im Worker', () => {
 
   it('Desktop-Prüfung meldet ehrlich, was die Umgebung kann, und speichert den Bericht', async () => {
     const env = await makeEnv('desktop'); cleanups.push(env.cleanup);
-    const result = await runRunner(env, { AGENTIX_TASK: 'desktop-probe' });
+    // Ohne Paketinstallation (apt-get auf CI-Runnern dauert länger als der Test); die echte Installation prüft der Online-Job.
+    const result = await runRunner(env, { AGENTIX_TASK: 'desktop-probe', AGENTIX_DESKTOP_INSTALL: '0' });
     expect(result.code, result.output).toBe(0);
     const report = (await env.repo.store.get<{ capabilities: { ready: boolean; missing: string[] }; test: { ok: boolean; error: string | null } }>(env.repo.path('meta', 'desktop')))!.data;
     expect(typeof report.capabilities.ready).toBe('boolean');

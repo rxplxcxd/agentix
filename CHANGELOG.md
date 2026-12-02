@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.12.0 – 02.12.2026 (Runner 1.11.0)
+- **Neue Werkzeuge statt „Geplant“:**
+  - **PDF Manager:** Infos, Text, Seite als Bild (mit Texterkennung), zusammenführen, teilen, Seiten entnehmen/entfernen/drehen/umsortieren, Formulare lesen und ausfüllen, PDF aus Text. Jede Ergebnisdatei wird geprüft.
+  - **Datenbanken:** SQLite, PostgreSQL und MySQL. Schema ansehen, lesend abfragen und exportieren. Änderungen nur mit deiner Freigabe; zerstörende Anweisungen zusätzlich mit Bestätigung, SQLite wird vorher automatisch gesichert. Zugangsdaten nur über Secret-Namen, nie im Text.
+  - **C#/.NET:** bauen, testen und veröffentlichen, mit Fehlern nach Datei, Zeile und Code sowie Testergebnissen.
+  - **Godot:** Projekt-Infos mit Versionsprüfung, Import, Syntaxprüfung aller Skripte, Lauf ohne Bildschirm, Tests (GUT/gdUnit4), Export. Die Engine wird bei Bedarf mit SHA-512-Prüfung geladen.
+  - **Unity:** Analyse und Prüfung ohne Editor (fehlende .meta-Dateien u. a.). Build und Tests nur mit Editor und Lizenz im Worker, sonst ehrlicher Hinweis.
+- **Abhängigkeitsmanager:** erkennt ffmpeg (inkl. Codecs), Godot, .NET, pypdf, poppler, Tesseract und Datenbank-Clients mit Version und Lizenz. Installiert wird nur über signierte Pakete oder mit Prüfsumme; ffmpeg wird bei Bedarf automatisch nachinstalliert.
+- **@-Fähigkeiten:** @PDF, @Datenbank, @DotNet, @Godot, @Unity.
+- **Neues Repository direkt im Auswahldialog:** Name mit Prüfung, privat/öffentlich, README, .gitignore, Lizenz, Startbranch. Danach wird es sofort ausgewählt.
+- **Benachrichtigungen neu:** 13 Kategorien, Texte aus dem echten Ergebnis (kein „fertig“ bei fehlgeschlagenen Prüfungen), Ruhezeit mit Ausnahme für Dringendes, Projekte stummschalten, Verlauf in der App.
+- CI: Desktop-Prüftest installiert keine Pakete mehr (behebt Zeitüberschreitung auf Runnern).
+
 ## 2.11.0 – 02.12.2026 (Runner 1.10.0)
 - **Fähigkeiten statt Zwang zum Agentenmodus:** zentrale Registry; Websuche, Deep Research, Repository lesen, Modelle vergleichen, exakt rechnen, Dateien analysieren, Visualisieren, Planen, Übersetzen und Zusammenfassen laufen direkt im Chat mit dem gewählten Modell – auch ohne Tool Calling. Agentix sammelt die Daten vorher selbst; Quellen erscheinen unter der Antwort.
 - **@-Erwähnungen:** „@“ im Eingabefeld öffnet die Fähigkeiten (Suche, Tastatur, Touch). Coding, Debugging, Blender & Co. schalten den Agentenmodus automatisch ein („Agentenmodus wurde aktiviert, da diese Funktion autonome Werkzeugausführung benötigt.“) und beim Entfernen wieder aus. Das gewählte Modell bleibt, wenn es Werkzeuge kann.

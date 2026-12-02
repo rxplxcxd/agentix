@@ -183,3 +183,53 @@ describe('Echter Agentenlauf im Cloud-Worker mit kostenlosem Open-Weights-Modell
 });
 
 void ROOT; void probeCapabilities; void parseRateLimitHeaders;
+
+describe('Entwicklerwerkzeuge auf echtem Runner (.NET, Godot, FFmpeg, PDF-Vorschau)', () => {
+  const run = async (ctx: ToolContext, name: string, args: Record<string, unknown>) => { try { return await IMPLEMENTATIONS.get(name)!.run(args, { ...ctx, callId: `o_${name}` }); } catch (error) { return { content: `Fehler: ${(error as Error).message}`, isError: true }; } };
+
+  it('Abhängigkeiten: ffmpeg (mit Codecs), pypdf, poppler werden erkannt oder geprüft installiert', async () => {
+    const ws = await fs.mkdtemp(path.join(tmp, 'deps-'));
+    const result = await run(toolContext(ws, []), 'dependencies', { names: ['ffmpeg', 'pypdf', 'poppler', 'dotnet', 'sqlite'], install: true });
+    report.dependencies = result.content;
+    expect(result.content).toMatch(/- ffmpeg: (?!FEHLT).*Encoder:/);
+    expect(result.content).toMatch(/- pypdf: (?!FEHLT)/);
+  }, 600_000);
+
+  it('.NET: Konsolenprojekt bauen, Compilerfehler mit Datei/Zeile/Code auswerten', async () => {
+    const ws = await fs.mkdtemp(path.join(tmp, 'dotnet-'));
+    const ctx = toolContext(ws, []);
+    const created = await runProcess('dotnet', ['new', 'console', '-o', 'app', '--force'], { cwd: ws, timeoutMs: 300_000, keepEnv: true, env: { DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' } });
+    expect(created.exitCode, created.stderr).toBe(0);
+    const ok = await run(ctx, 'dotnet_run', { action: 'build', project: 'app' });
+    expect(ok.isError, ok.content).toBeFalsy();
+    await fs.writeFile(path.join(ws, 'app', 'Program.cs'), 'Console.WriteLine("x")\n');
+    const broken = await run(ctx, 'dotnet_run', { action: 'build', project: 'app' });
+    report.dotnet = broken.content.slice(0, 400);
+    expect(broken.isError).toBe(true);
+    expect(broken.content).toMatch(/Program\.cs:1:\d+ CS1002/);
+  }, 900_000);
+
+  it('Godot: Engine geprüft laden (SHA-512), Syntaxfehler finden, ohne Bildschirm laufen', async () => {
+    const ws = await fs.mkdtemp(path.join(tmp, 'godot-'));
+    const ctx = toolContext(ws, []);
+    await fs.writeFile(path.join(ws, 'project.godot'), 'config_version=5\n\n[application]\nconfig/name="Online-Test"\nconfig/features=PackedStringArray("4.4")\n');
+    await fs.writeFile(path.join(ws, 'ok.gd'), 'extends Node\nfunc _ready():\n\tprint("hallo")\n');
+    await fs.writeFile(path.join(ws, 'kaputt.gd'), 'extends Node\nfunc _ready(:\n\tprint("x")\n');
+    const check = await run(ctx, 'godot_project', { action: 'check' });
+    report.godot = check.content.slice(0, 600);
+    expect(check.content).toContain('1/2 ohne Fehler');
+    expect(check.content).toContain('kaputt.gd');
+    await fs.rm(path.join(ws, 'kaputt.gd'));
+    const started = await run(ctx, 'godot_project', { action: 'run', frames: 30 });
+    expect(started.content).toMatch(/Exit-Code 0/);
+  }, 900_000);
+
+  it('PDF: Seite als Bild rendern (poppler)', async () => {
+    const ws = await fs.mkdtemp(path.join(tmp, 'pdf-'));
+    const ctx = toolContext(ws, []);
+    await run(ctx, 'pdf_tool', { action: 'create', output: 'a.pdf', text: 'Vorschau-Test' });
+    const rendered = await run(ctx, 'pdf_tool', { action: 'render', input: 'a.pdf', page: 1 });
+    expect(rendered.isError, rendered.content).toBeFalsy();
+    expect((await fs.stat(path.join(ws, '.agentix', 'pdf', 'seite-1.png'))).size).toBeGreaterThan(500);
+  }, 600_000);
+});

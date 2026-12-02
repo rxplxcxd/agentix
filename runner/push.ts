@@ -8,7 +8,7 @@ import { createHash, createSign } from 'node:crypto';
 import type { Repo } from './repo';
 
 export interface ServiceAccount { client_email: string; private_key: string; project_id?: string; token_uri?: string }
-export interface PushDoc { tokens?: Record<string, { token: string; createdAt: string; platform?: string }>; prefs?: Partial<Record<PushEvent, boolean>> }
+export interface PushDoc { tokens?: Record<string, { token: string; createdAt: string; platform?: string }>; prefs?: Partial<Record<PushEvent, boolean>> & Record<string, unknown>; appUrl?: string }
 export type PushEvent = 'completed' | 'approval' | 'failed' | 'paused';
 export const PUSH_EVENTS: PushEvent[] = ['completed', 'approval', 'failed', 'paused'];
 
@@ -43,7 +43,7 @@ export async function googleAccessToken(account: ServiceAccount, fetcher: typeof
 
 export const tokenKey = (token: string) => createHash('sha256').update(token).digest('hex').slice(0, 32);
 
-export interface PushMessage { event: PushEvent; title: string; body: string; link?: string; tag?: string }
+export interface PushMessage { event: PushEvent; title: string; body: string; link?: string; tag?: string; category?: string; urgent?: boolean }
 
 /**
  * Sendet an alle registrierten Geräte des Nutzers. Ungültige Tokens (Gerät abgemeldet) werden entfernt.
@@ -54,14 +54,15 @@ export async function sendPush(repo: Repo, projectId: string, account: ServiceAc
   const doc = (await repo.store.get<PushDoc>(repo.path('meta', 'push')).catch(() => null))?.data;
   const tokens = Object.entries(doc?.tokens ?? {}).filter(([, entry]) => entry?.token);
   if (!tokens.length) return { sent: 0, removed: 0, skipped: 'Kein Gerät registriert' };
-  if (doc?.prefs?.[message.event] === false) return { sent: 0, removed: 0, skipped: `Ereignis ${message.event} abgeschaltet` };
+  // Mit Kategorie hat der Aufrufer bereits entschieden (Kategorien, Ruhezeit, Projekte); sonst ältere Einstellung.
+  if (!message.category && doc?.prefs?.[message.event] === false) return { sent: 0, removed: 0, skipped: `Ereignis ${message.event} abgeschaltet` };
   const access = await googleAccessToken(account, fetcher);
   const endpoint = (process.env.AGENTIX_FCM_ENDPOINT || 'https://fcm.googleapis.com').replace(/\/$/, '');
   let sent = 0; const invalid: string[] = [];
   for (const [key, entry] of tokens.slice(0, 20)) {
     const response = await fetcher(`${endpoint}/v1/projects/${encodeURIComponent(account.project_id || projectId)}/messages:send`, {
       method: 'POST', headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: { token: entry.token, data: { title: message.title.slice(0, 120), body: message.body.slice(0, 400), link: message.link ?? '', tag: message.tag ?? message.event, event: message.event }, webpush: { headers: { Urgency: message.event === 'approval' ? 'high' : 'normal', TTL: '86400' } } } }),
+      body: JSON.stringify({ message: { token: entry.token, data: { title: message.title.slice(0, 120), body: message.body.slice(0, 400), link: message.link ?? '', tag: message.tag ?? message.event, event: message.event, category: message.category ?? message.event }, webpush: { headers: { Urgency: message.urgent || message.event === 'approval' ? 'high' : 'normal', TTL: '86400' } } } }),
     }).catch(() => null);
     if (response?.ok) sent += 1;
     else if (response && (response.status === 404 || response.status === 400)) {

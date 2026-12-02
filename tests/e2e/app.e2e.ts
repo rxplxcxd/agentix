@@ -31,7 +31,7 @@ const BASE = `http://127.0.0.1:${PORT}/`;
 let tmp: string; let preview: ChildProcess; let model: Awaited<ReturnType<typeof startScriptedModel>>;
 let browser: any; let page: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const errors: string[] = [];
-const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>>, runs: [] as Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string; event: string; run_started_at: string }>, breakWorker: false, conversions: 0 };
+const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>>, runs: [] as Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string; event: string; run_started_at: string }>, breakWorker: false, conversions: 0, created: [] as Array<Record<string, unknown>> };
 const runners: ChildProcess[] = [];
 let keypair: { publicKey: Uint8Array; privateKey: Uint8Array };
 let cloneCount = 0;
@@ -102,7 +102,14 @@ beforeAll(async () => {
     if (p === '/user') return json(200, { login: 'testuser', id: 1, name: 'Test', avatar_url: '' });
     // GitHub-App-Manifest: einmaliger Code → App-Daten (privater Schlüssel nur in dieser Antwort)
     if (p === '/app-manifests/einmal-code/conversions' && method === 'POST') { github.conversions = (github.conversions ?? 0) + 1; return json(201, { id: 4242, slug: 'agentix-testuser', name: 'Agentix testuser', owner: { login: 'testuser' }, html_url: 'https://github.com/apps/agentix-testuser', pem: '-----BEGIN RSA PRIVATE KEY-----\nE2E\n-----END RSA PRIVATE KEY-----', client_secret: 'nicht-gebraucht', webhook_secret: null }); }
-    if (p === '/user/repos') return json(200, [{ full_name: 'testuser/agentix-workspace', name: 'agentix-workspace', owner: { login: 'testuser' }, private: false, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() }, { full_name: 'testuser/andere-app', name: 'andere-app', owner: { login: 'testuser' }, private: true, default_branch: 'develop', permissions: { admin: false, push: true }, pushed_at: new Date(Date.now() - 86_400_000).toISOString() }]);
+    if (p === '/user/repos' && method === 'POST') {
+      const body = JSON.parse(request.postData() ?? '{}');
+      if (github.created.some((repo) => repo.name === body.name)) return json(422, { message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] });
+      github.created.push(body);
+      return json(201, { full_name: `testuser/${body.name}`, name: body.name, owner: { login: 'testuser' }, private: body.private, default_branch: 'main', permissions: { admin: true, push: true } });
+    }
+    if (/^\/repos\/testuser\/[^/]+\/branches\/main\/rename$/.test(p) && method === 'POST') return json(201, { name: JSON.parse(request.postData() ?? '{}').new_name });
+    if (p === '/user/repos') return json(200, [...github.created.map((repo) => ({ full_name: `testuser/${repo.name}`, name: repo.name, owner: { login: 'testuser' }, private: repo.private, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() })), { full_name: 'testuser/agentix-workspace', name: 'agentix-workspace', owner: { login: 'testuser' }, private: false, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() }, { full_name: 'testuser/andere-app', name: 'andere-app', owner: { login: 'testuser' }, private: true, default_branch: 'develop', permissions: { admin: false, push: true }, pushed_at: new Date(Date.now() - 86_400_000).toISOString() }]);
     if (p === '/repos/testuser/agentix-workspace') return json(200, { full_name: 'testuser/agentix-workspace', private: false, default_branch: 'main', visibility: 'public', permissions: { admin: true, push: true } });
     if (p === '/repos/testuser/agentix-workspace/actions/secrets/public-key') return json(200, { key_id: 'key-1', key: Buffer.from(keypair.publicKey).toString('base64') });
     const secret = p.match(/^\/repos\/testuser\/agentix-workspace\/actions\/secrets\/([A-Z0-9_]+)$/);
@@ -588,8 +595,24 @@ describe('Agentix im Browser (iPhone)', () => {
     }
     await chip.waitFor();
     // Mit gewähltem Repository fragt der Chat nicht erneut
-    await page.getByLabel('Nachricht').fill('');
+    await page.getByLabel('Nachricht', { exact: true }).fill('');
     expect(await page.locator('.sheet', { hasText: 'Repository wählen' }).count()).toBe(0);
+    // Neues Repository direkt im Auswahldialog anlegen
+    await chip.click();
+    await picker.getByRole('button', { name: /Neues Repository erstellen/ }).click();
+    const create = picker.locator('.repo-create');
+    await create.getByLabel('Name').fill('Mein Spiel');
+    expect(await create.getByLabel('Name').inputValue()).toBe('Mein-Spiel'); // Leerzeichen → Bindestrich
+    await create.getByLabel('Name').fill('spiel-ä');
+    await create.getByText(/Nur Buchstaben, Ziffern/).waitFor();
+    await create.getByLabel('Name').fill('mein-spiel');
+    await create.getByLabel('.gitignore').selectOption('Godot');
+    await create.getByLabel('Startbranch').fill('develop');
+    await create.getByText(/als privates Repository/).waitFor();
+    await create.getByRole('button', { name: 'Repository erstellen' }).click();
+    await page.locator('.repo-chip', { hasText: 'mein-spiel' }).waitFor({ timeout: 10_000 });
+    expect(github.created).toEqual([expect.objectContaining({ name: 'mein-spiel', private: true, auto_init: true, gitignore_template: 'Godot' })]);
+    await page.locator('.toast', { hasText: 'Repository testuser/mein-spiel angelegt' }).waitFor();
     expect(errors.join('\n')).toBe('');
   }, 60_000);
 
@@ -597,6 +620,11 @@ describe('Agentix im Browser (iPhone)', () => {
     await page.goto(`${BASE}#/settings/extensions`);
     await page.locator('.page-header h1', { hasText: 'Erweiterungen' }).waitFor();
     for (const title of ['Web-Push', 'GitHub App', 'Desktop-Steuerung']) await page.locator('.card', { hasText: title }).first().waitFor();
+    // Benachrichtigungen: Kategorien mit Standardwerten, Ruhezeit einschalten → wird gespeichert
+    const notify = page.locator('.card', { hasText: 'Ruhezeit' });
+    await notify.getByText('Prüfung fehlgeschlagen').waitFor();
+    await notify.getByText('Nachts nicht stören').click();
+    await notify.getByLabel('Von').waitFor();
     // VAPID: falsches Format wird abgelehnt, richtiges gespeichert
     const push = page.locator('.card', { hasText: 'Web-Push' }).first();
     await push.getByLabel('VAPID-Schlüssel').fill('kein-schluessel');

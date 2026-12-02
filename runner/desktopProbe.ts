@@ -12,7 +12,8 @@ export async function runDesktopProbe(cacheDir: string, log: (line: string) => v
   const exec = (command: string, args: string[], options?: { env?: Record<string, string>; timeoutMs?: number }) => runProcess(command, args, { cwd: cacheDir, timeoutMs: options?.timeoutMs ?? 10_000, env: options?.env ? { ...(process.env as Record<string, string>), ...options.env } : undefined, keepEnv: true });
   let capabilities = await probeDesktop(exec);
   const installed: string[] = [];
-  if (!capabilities.ready && process.platform === 'linux' && (await exec('sudo', ['-n', 'true']).catch(() => ({ exitCode: 1 }))).exitCode === 0) {
+  // AGENTIX_DESKTOP_INSTALL=0: nur prüfen, nichts installieren (Tests, Umgebungen ohne Paketinstallation).
+  if (!capabilities.ready && process.platform === 'linux' && process.env.AGENTIX_DESKTOP_INSTALL !== '0' && (await exec('sudo', ['-n', 'true']).catch(() => ({ exitCode: 1 }))).exitCode === 0) {
     const packages = [!capabilities.xvfb && 'xvfb', !capabilities.xdotool && 'xdotool', !capabilities.screenshot && 'imagemagick'].filter(Boolean) as string[];
     log(`Desktop: installiere ${packages.join(', ')} im Wegwerf-Runner …`);
     await exec('sudo', ['apt-get', 'update', '-qq'], { timeoutMs: 180_000 });

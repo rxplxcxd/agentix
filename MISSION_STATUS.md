@@ -1,4 +1,4 @@
-# MISSION_STATUS – Master Evolution Mission (Stand 02.12.2026, Version 2.11.0)
+# MISSION_STATUS – Master Evolution Mission (Stand 02.12.2026, Version 2.12.0)
 
 Legende: ✅ umgesetzt und getestet · 🟡 teilweise · ⛔ offen · 🔒 braucht externe Voraussetzung. Testebenen: L = Unit/Integration (echter Worker-Prozess, Test-Doppelgänger als Modell), E = Firebase-Emulator + Browser-E2E (Chromium, iPhone-Viewport), O = CI mit Internet, P = Produktion auf echten Geräten/Konten (**noch nicht durchgeführt**, wenn nicht genannt).
 
@@ -13,12 +13,12 @@ Legende: ✅ umgesetzt und getestet · 🟡 teilweise · ⛔ offen · 🔒 brauc
 | 7 | Automationen + Home Assistant | ⛔ | – | Phase 4. |
 | 8 | Interaktive Rückfragen | 🟡 | Bestehend: Freigaben, Modellwahl, Repository-Auswahl. | Allgemeine Formular-Rückfragen des Agenten mit Pause am Checkpoint. |
 | 9 | Spracheingabe iOS-PWA | ✅ (L/E) | Ursache: nur Web Speech API, die in iOS-Home-Bildschirm-Apps gesperrt ist/nichts liefert, kein Ersatz. Neu: echte Aufnahme (MediaRecorder, iOS-Format audio/mp4), Pegel aus dem Mikrofonsignal, Transkription über Groq Whisper oder Gemini (kostenlos, im Browser erlaubt – CORS in CI gemessen), Text bearbeitbar im Feld, Aufnahme bleibt bei Netzfehler erhalten, Meldungen für Berechtigung, leere/stumme Aufnahme, Format, Netz, Limit, Zeitüberschreitung; ohne Dienst kein „funktionierendes“ Mikrofon, sondern Hinweis. · E: simuliertes Mikrofon, Fehler + Wiederholung, Berechtigung verweigert | **Auf echtem iPhone (Safari + Home-Bildschirm) noch nicht geprüft (P).** Braucht Groq- oder Gemini-Schlüssel. |
-| 10 | Repository anlegen | ⛔ | – | Phase 6. |
+| 10 | Repository anlegen | ✅ | Im Auswahldialog: Name (GitHub-Regeln), Beschreibung, privat (Standard)/öffentlich mit Warnung, README, .gitignore, Lizenz, Startbranch, Besitzer; Liste neu laden, auswählen; verständliche Fehler bei fehlenden Token-Rechten. · E | Organisation-Repos nur mit Token-Rechten (P). |
 | 11 | Chats löschen, Long-Press, Profil | ✅ | Löschen mit Bestätigung (Nachrichten + Chat, Aufträge bleiben), langes Drücken/Rechtsklick öffnet das Menü ohne Scrollen zu stören, Profil bleibt unten fixiert, nur die Chatliste scrollt. · E (Layout-Test) | Long-Press für Projekte/Dateien. |
 | 12 | Dark Mode, Meldungen | ✅ | Matte, tiefe Flächen, gedämpftes Grün-Türkis, Leuchteffekte reduziert. Meldungen: Titel + kurze Erklärung, Technisches aufklappbar und kopierbar, Fehler mit Schließen, Verlauf der letzten 30. · L: toast.test.ts | Verlauf in der Oberfläche anzeigen. |
-| 13 | Push-Überarbeitung | ⛔ | Bestehend: FCM-Versand für Abschluss/Freigabe/Fehler/Pause. | Kategorien, Ruhezeiten, Verlauf (Phase 6). |
-| 14 | Godot, Unity, .NET, PDF, Datenbank | ⛔ | – | Phase 5. |
-| 15 | FFmpeg/Abhängigkeiten | ⛔ | Bestehend: ffmpeg-Werkzeug (falls installiert). | Abhängigkeitsmanager mit Prüfsummen (Phase 5). |
+| 13 | Push-Überarbeitung | ✅ | `src/core/notifications.ts`: 13 Kategorien mit Priorität, Texte aus echtem Ergebnis (Prüfungen fehlgeschlagen ≠ fertig; Limits statt „Error 429“; fehlender Schlüssel/Berechtigung erkannt), Ruhezeit (Zeitzone, Dringendes optional), Projekte stummschalten, Verlauf (Worker schreibt, App zeigt); alte Einstellungen übernommen. · L: notifications.test.ts, extensions.test.ts (echter Worker) · E | Gruppierte Zustellung; Automation-Kategorien werden mit Phase 4 genutzt. Zustellung auf echtem iPhone (P). |
+| 14 | Godot, Unity, .NET, PDF, Datenbank | ✅ | `runner/tools/devtools.ts`: pdf_tool, db_inspect/db_query/db_execute (Freigabe), dotnet_run, godot_project, unity_project; „Geplant“-Liste ist leer. · L: devtools.test.ts (PDF + SQLite echt, Parser) · O: .NET-Build mit Fehlerauswertung, Godot laden/prüfen/laufen, PDF-Vorschau (Online-CI) | Unity Build/Test braucht Editor + Lizenz (🔒, nicht kostenlos automatisierbar). Godot-Export braucht Exportvorlagen (~1 GB, nicht automatisch). MongoDB/Firestore-Adapter offen. |
+| 15 | FFmpeg/Abhängigkeiten | ✅ | `runner/deps.ts`: Erkennung mit Version, Codecs, Lizenz; Installation nur über apt (signiert), Downloads mit Prüfsumme derselben Veröffentlichung (ffmpeg SHA-256, Godot SHA-512), pip nur mit Hash; ffmpeg-Werkzeuge installieren bei Bedarf selbst. Windows/macOS: Anleitung statt Installation. · L, O | Windows-/macOS-Worker nicht getestet (keine solchen Worker im Einsatz). |
 
 
 ---

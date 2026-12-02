@@ -105,6 +105,12 @@ export function preloadFor(text: string, available: Set<string>): string[] {
     [/bild|image|foto|video|audio|ffmpeg|konvertier/i, ['image_process', 'ffmpeg']],
     [/pull request|\bpr\b|issue|github/i, ['github_search', 'github_create_pr', 'github_issue']],
     [/download|herunterladen/i, ['download_file']],
+    [/\bpdf\b|formular/i, ['pdf_tool']],
+    [/datenbank|database|\bsql\b|sqlite|postgres|mysql|tabelle.*abfrag/i, ['db_inspect', 'db_query', 'db_execute']],
+    [/\.net\b|dotnet|c#|csharp|\.csproj|\.sln\b/i, ['dotnet_run']],
+    [/godot|gdscript|project\.godot/i, ['godot_project']],
+    [/\bunity\b/i, ['unity_project']],
+    [/installier|abhängigkeit|dependency|ffmpeg fehlt/i, ['dependencies']],
   ];
   const names = new Set<string>();
   for (const [pattern, tools] of rules) if (pattern.test(text)) for (const tool of tools) if (available.has(tool)) names.add(tool);

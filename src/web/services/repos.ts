@@ -63,3 +63,48 @@ export async function grantWorkerAccess() {
   // Sofort als verschlüsseltes Repository-Secret hinterlegen (und Workflow um den Namen ergänzen) – nicht erst beim nächsten Start.
   await ensureWorkerSecrets(true).catch(() => undefined);
 }
+
+// ── Neues Repository anlegen ────────────────────────────────────────────────────────────────────────────────────
+export interface NewRepoInput { owner: string | null; name: string; description: string; private: boolean; readme: boolean; gitignore: string | null; license: string | null; branch: string }
+export const GITIGNORE_TEMPLATES = ['Node', 'Python', 'Godot', 'Unity', 'UnrealEngine', 'VisualStudio', 'C++', 'Java', 'Go', 'Rust'];
+export const LICENSE_TEMPLATES: Array<[string, string]> = [['mit', 'MIT'], ['apache-2.0', 'Apache 2.0'], ['gpl-3.0', 'GPL 3.0'], ['bsd-3-clause', 'BSD 3-Clause'], ['unlicense', 'Unlicense']];
+
+/** GitHub-Regeln für Repository-Namen (Buchstaben, Ziffern, . _ -; max. 100). */
+export function validateRepoName(name: string): string | null {
+  const value = name.trim();
+  if (!value) return 'Bitte einen Namen eingeben.';
+  if (value.length > 100) return 'Höchstens 100 Zeichen.';
+  if (!/^[A-Za-z0-9._-]+$/.test(value)) return 'Nur Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich (keine Leerzeichen/Umlaute).';
+  if (value === '.' || value === '..' || value.endsWith('.git')) return 'Dieser Name ist bei GitHub nicht erlaubt.';
+  if (repoList.value?.items.some((repo) => repo.name.toLowerCase() === value.toLowerCase())) return 'Ein Repository mit diesem Namen gibt es schon.';
+  return null;
+}
+export function validateBranch(name: string): string | null {
+  return /^(?!\/|.*\/\/|.*\.\.|.*\.lock$|.*\/$)[A-Za-z0-9._\/-]{1,100}$/.test(name.trim()) ? null : 'Ungültiger Branch-Name.';
+}
+
+/** Legt das Repository über die GitHub-API an (Token bleibt im Browser-Tresor), lädt die Liste neu und liefert es zurück. */
+export async function createRepository(input: NewRepoInput): Promise<RepoItem> {
+  const client = githubClient();
+  if (!client) throw new Error('Kein GitHub-Token im entsperrten Tresor – unter Einrichtung → GitHub verbinden.');
+  const problem = validateRepoName(input.name) ?? validateBranch(input.branch);
+  if (problem) throw new Error(problem);
+  const login = (await client.user()).login;
+  const owner = input.owner && input.owner.toLowerCase() !== login.toLowerCase() ? input.owner : null;
+  const body = { name: input.name.trim(), description: input.description.trim().slice(0, 350), private: input.private, auto_init: input.readme || Boolean(input.gitignore) || Boolean(input.license), ...(input.gitignore ? { gitignore_template: input.gitignore } : {}), ...(input.license ? { license_template: input.license } : {}) };
+  let created: { name: string; owner: { login: string }; default_branch: string; private: boolean };
+  try {
+    created = await client.request('POST', owner ? `/orgs/${encodeURIComponent(owner)}/repos` : '/user/repos', body);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/\b(403|401)\b|not accessible|permission|Resource not accessible/i.test(message)) throw new Error('Dein GitHub-Token darf keine Repositories anlegen. Bei GitHub den Token um „Administration: Lesen und Schreiben“ für alle Repositories erweitern (oder einen klassischen Token mit „repo“ nutzen).');
+    if (/\b422\b|already exists|name already/i.test(message)) throw new Error('GitHub lehnt den Namen ab – vermutlich gibt es ihn schon in diesem Konto.');
+    throw error;
+  }
+  let branch = created.default_branch;
+  if (body.auto_init && input.branch.trim() && input.branch.trim() !== branch) {
+    await client.request('POST', `/repos/${created.owner.login}/${created.name}/branches/${encodeURIComponent(branch)}/rename`, { new_name: input.branch.trim() }).then(() => { branch = input.branch.trim(); }).catch(() => undefined);
+  }
+  await loadRepos(true);
+  return { owner: created.owner.login, name: created.name, defaultBranch: branch, private: created.private, canPush: true, admin: true, pushedAt: new Date().toISOString() };
+}
