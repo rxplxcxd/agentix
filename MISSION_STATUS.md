@@ -21,6 +21,8 @@ Legende: ✅ umgesetzt und getestet · 🟡 teilweise · ⛔ offen · 🔒 brauc
 | 15 | FFmpeg/Abhängigkeiten | ✅ | `runner/deps.ts`: Erkennung mit Version, Codecs, Lizenz; Installation nur über apt (signiert), Downloads mit Prüfsumme derselben Veröffentlichung (ffmpeg SHA-256, Godot SHA-512), pip nur mit Hash; ffmpeg-Werkzeuge installieren bei Bedarf selbst. Windows/macOS: Anleitung statt Installation. · L, O | Windows-/macOS-Worker nicht getestet (keine solchen Worker im Einsatz). |
 
 
+**Online-Nachweise (CI auf echtem GitHub-Runner, 02.12.2026, Commit 7fd82f6):** ffmpeg automatisch aus geprüftem Build installiert (SHA-256, Encoder libx264/libx265/vp9/aac/mp3/opus) · pypdf 4.3.1 per Hash installiert · poppler per apt · .NET SDK 11.0.100 erkannt, Compilerfehler `Program.cs:1:23 CS1002` korrekt ausgewertet · Godot geladen (SHA-512), Syntaxfehler in `kaputt.gd` gefunden, Lauf ohne Bildschirm ok · CORS gemessen: Groq-Transkription **JA** (Diktat im Browser möglich), Tavily **JA**, Wikipedia **JA**, Jina Reader **JA**, Brave **NEIN** (wird im Browser nicht genutzt), GitHub-API **JA**.
+
 ---
 
 # MISSION_STATUS – Master Development + Master Expansion (Stand 02.12.2026, Version 2.8.0)
