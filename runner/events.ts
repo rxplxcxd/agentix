@@ -33,6 +33,8 @@ export class EventBus {
 
   /** Bekannte Secret-Werte (Schlüssel, Tokens) – werden aus Titeln, Details und Logs entfernt. */
   private secretValues: string[] = [];
+  /** Weitere Geheimwerte ergänzen (z. B. erneuerte Tokens), ohne die bestehende Liste zu verlieren. */
+  addSecrets(values: Iterable<string>) { this.setSecrets([...this.secretValues, ...values]); }
   setSecrets(values: Iterable<string>) { this.secretValues = [...values].filter((value) => typeof value === 'string' && value.length >= 8).sort((a, b) => b.length - a.length); }
   redact(text: string): string {
     let out = text;

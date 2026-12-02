@@ -7,7 +7,7 @@ import { Icon } from '../ui/icons';
  * Einstellungs-Hub wie bei großen Plattformen: links die Bereiche (Desktop), auf dem iPhone eine gruppierte Liste mit
  * Unterseiten. Modelle, Werkzeuge, Automatisierungen, Ressourcen und Einrichtung sind eigene Seiten im Hub.
  */
-export type SettingsSection = 'general' | 'personal' | 'models' | 'tools' | 'automations' | 'limits' | 'resources' | 'workers' | 'security' | 'setup';
+export type SettingsSection = 'general' | 'personal' | 'models' | 'tools' | 'automations' | 'limits' | 'resources' | 'workers' | 'security' | 'setup' | 'extensions';
 
 interface SectionDef { id: SettingsSection; label: string; icon: string; route: [string, string?]; group: string; hint?: () => string | null }
 
@@ -21,6 +21,7 @@ export const SECTIONS: SectionDef[] = [
   { id: 'limits', label: 'Kosten & Limits', icon: 'shield', route: ['settings', 'limits'], group: 'Betrieb', hint: () => (effectiveSettings.value.costPolicy.zeroCostMode ? 'nur kostenlos' : 'Kosten erlaubt') },
   { id: 'resources', label: 'Ressourcen', icon: 'gauge', route: ['resources'], group: 'Betrieb' },
   { id: 'workers', label: 'Worker', icon: 'cloud', route: ['settings', 'workers'], group: 'Betrieb', hint: () => (effectiveSettings.value.github?.installedAt ? 'eingerichtet' : cloud.value ? 'nicht eingerichtet' : null) },
+  { id: 'extensions', label: 'Erweiterungen', icon: 'bell', route: ['settings', 'extensions'], group: 'Betrieb', hint: () => { const done = [effectiveSettings.value.push?.serviceAccount, effectiveSettings.value.githubApp?.installedAt].filter(Boolean).length; return `${done}/2 eingerichtet`; } },
   { id: 'setup', label: 'Einrichtung', icon: 'sparkle', route: ['setup'], group: 'Betrieb' },
 ];
 export const SECTION_BY_PAGE: Record<string, SettingsSection> = { hub: 'models', tools: 'tools', automations: 'automations', resources: 'resources', setup: 'setup' };

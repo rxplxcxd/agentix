@@ -40,7 +40,10 @@ export async function probeCapabilities(cacheDir: string, options: { githubToken
   const [python, git, ffmpeg] = await Promise.all([version('python3', ['--version']), version('git', ['--version']), version('ffmpeg', ['-version'])]);
   const blender = await findBlender(cacheDir);
   const playwright = await loadPlaywrightIfPresent(cacheDir).catch(() => null);
-  return { python, node: process.version, git, ffmpeg, blender, playwright, unreal: process.env.UE_ROOT ?? null, githubToken: options.githubToken, sandboxUser: options.sandboxUser, os: process.platform, arch: process.arch };
+  const { probeDesktop } = await import('../desktop');
+  const { runProcess } = await import('../sandbox');
+  const desktop = await probeDesktop((command, args, opts) => runProcess(command, args, { cwd: cacheDir, timeoutMs: opts?.timeoutMs ?? 5000, env: opts?.env })).catch(() => null);
+  return { python, node: process.version, git, ffmpeg, blender, playwright, unreal: process.env.UE_ROOT ?? null, githubToken: options.githubToken, sandboxUser: options.sandboxUser, os: process.platform, arch: process.arch, desktop };
 }
 
 async function loadPlaywrightIfPresent(cacheDir: string): Promise<string | null> {

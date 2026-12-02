@@ -1607,3 +1607,71 @@ body { font-size: 14.5px; letter-spacing: -0.003em; }
   .viz-table td::before { content: attr(data-label); color: var(--muted); text-align: left; }
 }
 @media (prefers-reduced-motion: reduce) { .viz-card, .viz-bar, .viz-line, .viz-tip { animation: none !important; } .viz-arc, .viz-option { transition: none; } }
+
+/* Erweiterungen: Checklisten */
+.ext-steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ext-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.ext-step:first-child { border-top: 0; }
+.ext-step-mark { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--muted); }
+.s-done .ext-step-mark { background: var(--green-soft); color: var(--green); }
+.s-todo .ext-step-mark { background: var(--amber-soft); color: var(--amber); }
+.s-blocked .ext-step-mark { background: var(--red-soft); color: var(--red); }
+.s-info .ext-step-mark { background: var(--blue-soft); color: var(--blue); }
+.ext-step-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ext-step-body strong { font-size: 14.5px; }
+.ext-step-text { font-size: 13.5px; color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; }
+.ext-step-action { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; }
+.ext-sub { margin: 4px 0 6px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.ext-inline { display: flex; gap: 8px; width: 100%; flex-wrap: wrap; }
+.ext-inline input { flex: 1 1 220px; min-width: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
+.ext-prefs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.chip-check { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
+.btn.disabled { opacity: .5; pointer-events: none; }
+.ext-caps { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; margin: 4px 0 12px; }
+.ext-cap { display: grid; grid-template-columns: 10px auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font-size: 13.5px; }
+.ext-cap small { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.ext-dot.y { background: var(--green); } .ext-dot.n { background: var(--red); } .ext-dot.u { background: var(--border-strong); }
+.ext-envs { margin-top: 12px; } .ext-envs summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+.ext-env-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 8px; }
+.ext-env { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); font-size: 13px; }
+
+/* ───────────── Agentenverlauf (Prosa + Schrittgruppen, angelehnt an Claude Code) ───────────── */
+.thread { display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 14px; }
+.thread-prose .prose { font-size: 15px; line-height: 1.6; color: var(--text); }
+.thread-prose .prose > :first-child { margin-top: 0; } .thread-prose .prose > :last-child { margin-bottom: 0; }
+.step-group { border-radius: 14px; animation: rise .3s var(--ease) both; }
+.step-line { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; text-align: left; color: var(--text-2); transition: background .15s, color .15s; }
+.step-line:hover { background: var(--surface-2); color: var(--text); }
+.step-icon { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 7px; color: var(--muted); }
+.s-error .step-icon { color: var(--red); }
+.step-summary { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-stat { display: inline-flex; gap: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.step-stat .add { color: var(--green); } .step-stat .del { color: var(--red); }
+.step-chev { flex: none; color: var(--muted); transition: transform .2s var(--ease); }
+.step-chev.open { transform: rotate(90deg); }
+.step-group .group-events { margin: 2px 0 6px 32px; padding-left: 12px; border-left: 2px solid var(--border); }
+.step-spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent-2); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.thread-notice { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-2); padding: 6px 10px; border-radius: 10px; background: var(--surface-2); }
+.thread-notice .icon { flex: none; margin-top: 2px; }
+.thread-notice.n-error { background: var(--red-soft); color: var(--red); } .thread-notice.n-warning { background: var(--amber-soft); }
+.thread-visual { list-style: none; margin: 0; padding: 0; }
+.thread-more { align-self: flex-start; }
+.thread-running { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--text-2); padding: 4px 10px; }
+.thread-running > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-dots { display: inline-grid; grid-template-columns: repeat(3, 5px); gap: 3px; }
+.thread-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent-2); animation: dot 1.2s ease-in-out infinite; }
+.thread-dots i:nth-child(2) { animation-delay: .15s; } .thread-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+.thread .checklist { margin: 0 0 4px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }
+@media (prefers-reduced-motion: reduce) { .step-spin, .thread-dots i, .step-group { animation: none; } }
+.deck-ctx { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.deck-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.deck-list li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 4px; border-radius: 8px; }
+.deck-list li:hover { background: var(--surface-2); }
+.deck-legend { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--text-2); }
+.deck-legend li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; }
+.deck-legend i { width: 8px; height: 8px; border-radius: 3px; display: inline-block; background: var(--border-strong); }
+.deck-legend b { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ext-unlock { padding: 12px; border-radius: 14px; background: var(--surface-2); margin: 4px 0; }

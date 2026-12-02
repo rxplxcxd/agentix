@@ -85,8 +85,14 @@ export interface SupervisorState {
 /** Gespeicherte Arbeitsabläufe (Vorlagen) für wiederkehrende Aufträge. */
 export interface WorkflowTemplate { id: string; title: string; prompt: string; agent: boolean; modes: ModeId[]; projectId: string | null; modelPolicy: ModelPolicy | null; createdAt: string }
 
+/** Web-Push (keine Geheimwerte: VAPID-Schlüssel ist öffentlich; Service-Account liegt nur als Actions-Secret vor). */
+export interface PushSettings { vapidKey?: string | null; serviceAccount?: { clientEmail: string; projectId: string; uploadedAt: string } | null; testedAt?: string | null }
+/** GitHub App (nur öffentliche Angaben; privater Schlüssel liegt ausschließlich als Actions-Secret vor). */
+export interface GitHubAppSettings { appId: number; slug: string; name: string; owner: string; htmlUrl: string; createdAt: string; keyStoredAt: string | null; installationId?: number | null; installedAt?: string | null }
 export interface Settings {
   github?: GitHubSetup | null;
+  push?: PushSettings | null;
+  githubApp?: GitHubAppSettings | null;
   modelSwitch?: ModelPolicy;
   templates?: WorkflowTemplate[];
   notifications?: { enabled: boolean; system: boolean };

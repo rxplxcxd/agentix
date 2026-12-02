@@ -62,6 +62,8 @@ jobs:
           path: ~/.cache/agentix
           key: agentix-ci-tools-${{ github.run_id }}
           restore-keys: agentix-ci-tools-
+      - name: Desktop-Pakete für den Desktop-Test
+        run: sudo apt-get install -y -qq xvfb xdotool imagemagick
       - name: CORS-Prüfung der Anbieter (nur Preflight, ohne Schlüssel)
         run: node scripts/cors-probe.mjs
         continue-on-error: true

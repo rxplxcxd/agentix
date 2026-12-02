@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.9.0 – 02.12.2026
+- **Agentenverlauf im Stil von Claude Code:** im Chat erklärender Text, dazwischen aufklappbare Arbeitsschritte („2 Dateien erstellt, 1 Befehl ausgeführt +126 −4 ›“), Aufgaben-Checkliste, ruhige Zeile „Wird ausgeführt: … · 9 min“; doppelte Fortschrittsnachrichten entfallen. Desktop-Live-Spalte mit Kontextnutzung, Ausgaben (+/−) und Hintergrundaufgaben.
+- **Erweiterungen (Einstellungen → Erweiterungen)** mit Checklisten:
+  - Web-Push über Firebase Cloud Messaging, Versand durch den Cloud-Worker (kostenlos, kein Server); Service Worker zeigt Benachrichtigungen auch bei geschlossener App; Ende-zu-Ende-Test.
+  - GitHub App per Manifest-Ablauf (1 Klick), Schlüssel nur als Actions-Secret, kurzlebige Installations-Tokens je Repository im Worker.
+  - Desktop-Steuerung: Backend-Schnittstelle, virtueller Bildschirm (Xvfb), Fähigkeitserkennung, Worker-Praxistest, Umgebungsvergleich.
+- Secrets: erneuerte Tokens werden zusätzlich aus Logs entfernt (`addSecrets`).
+
 ## 2.8.0 – 02.12.2026
 - **Interaktive Darstellungen im Chat:** Diagramme (Balken, Linie, Kreis, Donut), sortier-/filterbare Tabellen mit Summen (mobil als Karten), Kennzahlen, Rechner mit Reglern, Verlauf und Aufteilung, Zeitachsen, Vergleichskarten. Sicher: nur geprüftes JSON, eigener Formel-Auswerter ohne eval, eigenes SVG; Datenherkunft gekennzeichnet; Zurücksetzen; reduzierte Bewegung unterstützt.
 - **Evidenzbasierter Abschluss:** Prüfung ohne KI vor „fertig“ (JSON, JS/Python-Syntax, HTML inkl. Inline-Skripte, ZIP, Bilder, Projektskripte) mit bis zu zwei Reparaturrunden; Prüfbadge in der Auftragskarte.

@@ -12,6 +12,7 @@ import { SECTION_BY_PAGE, SettingsHome, SettingsShell, type SettingsSection } fr
 import { ChatView } from './views/chat';
 import { lazy, Suspense } from 'preact/compat';
 import { SettingsView, VaultUnlock } from './views/settings';
+import { ExtensionsView } from './views/extensions';
 
 // Selten genutzte Bereiche werden erst bei Bedarf geladen (schnellerer Start auf dem iPhone).
 const pages = () => import('./views/pages');
@@ -225,7 +226,7 @@ export function App() {
       case 'files': return <FilesView />;
       case 'resources': return <ResourcesView />;
       case 'automations': return <AutomationsView />;
-      case 'settings': return section ? <SettingsView onLogin={() => setAuth(true)} section={section} /> : <SettingsHome />;
+      case 'settings': return section === 'extensions' ? <ExtensionsView /> : section ? <SettingsView onLogin={() => setAuth(true)} section={section} /> : <SettingsHome />;
       case 'setup': return <SetupView onLogin={() => setAuth(true)} />;
       case 'welcome': return <WelcomeView onLogin={() => setAuth(true)} />;
       default: return <ChatView chatId={current.id} />;
@@ -235,7 +236,7 @@ export function App() {
   // Gleiche Baumstruktur vor und nach dem Laden, damit die Startanimation nicht neu beginnt.
   const boot = booted ? null : <BootScreen ready={ready} onDone={() => setBooted(true)} />;
   if (!ready) return <>{boot}{null}</>;
-  const sectionTitle = inSettings && section ? { general: 'Allgemein', personal: 'Personalisierung', security: 'Sicherheit', limits: 'Kosten & Limits', workers: 'Worker' }[section as string] : null;
+  const sectionTitle = inSettings && section ? { general: 'Allgemein', personal: 'Personalisierung', security: 'Sicherheit', limits: 'Kosten & Limits', workers: 'Worker', extensions: 'Erweiterungen' }[section as string] : null;
   const title = chat?.title ?? sectionTitle ?? TITLES[current.page] ?? 'Agentix';
   // Großer Seitentitel im Inhalt; in der Kopfzeile erscheint er erst beim Scrollen (wie in iOS). Chats zeigen ihren Titel immer.
   const showTitle = Boolean(chat) || scrolled || (!desktop && current.page === 'chat');

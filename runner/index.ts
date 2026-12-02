@@ -21,16 +21,17 @@ import path from 'node:path';
 import { FileStore } from './store/fileStore';
 import { FirestoreRestStore } from './store/firestoreRest';
 import { Repo } from './repo';
+import { errorMessage } from '../src/core/util';
 import { runProcess, which, type ProcessResult } from './sandbox';
 import { probeCapabilities } from './tools/index';
 import type { GitHubContext } from './tools/context';
 import { WorkerHost } from './worker';
 import type { WorkerKind } from '../src/core/types';
 
-export const RUNNER_VERSION = '1.8.0';
+export const RUNNER_VERSION = '1.9.0';
 const SANDBOX_USER = 'agentix-tool';
 
-const SECRET_NAMES = ['GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY', 'NVIDIA_API_KEY', 'ZAI_API_KEY', 'CLOUDFLARE_API_TOKEN', 'SAMBANOVA_API_KEY', 'COHERE_API_KEY'];
+const SECRET_NAMES = ['AGENTIX_FCM_SERVICE_ACCOUNT', 'AGENTIX_GH_APP_ID', 'AGENTIX_GH_APP_KEY', 'GITHUB_TOKEN', 'GITHUB_MODELS_TOKEN', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'HF_TOKEN', 'OLLAMA_API_KEY', 'TAVILY_API_KEY', 'BRAVE_API_KEY', 'SEARXNG_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'TOGETHER_API_KEY', 'CEREBRAS_API_KEY', 'NVIDIA_API_KEY', 'ZAI_API_KEY', 'CLOUDFLARE_API_TOKEN', 'SAMBANOVA_API_KEY', 'COHERE_API_KEY'];
 
 function log(message: string) { process.stdout.write(`[agentix ${new Date().toISOString()}] ${message}\n`); }
 
@@ -119,6 +120,20 @@ export async function main() {
     await hub.load();
     log(await hub.syncAndTest(task.slice('model-tests:'.length)));
     await hub.saveHealth();
+    return { outcomes: [], chained: false };
+  }
+  if (task === 'push-test') {
+    const { parseServiceAccount, sendPush } = await import('./push');
+    const appUrl = (await repo.store.get<{ appUrl?: string }>(repo.path('meta', 'push')).catch(() => null))?.data.appUrl ?? '';
+    const result = await sendPush(repo, process.env.AGENTIX_FIREBASE_PROJECT_ID ?? '', parseServiceAccount(secrets.AGENTIX_FCM_SERVICE_ACCOUNT), { event: 'completed', title: 'Agentix: Test-Benachrichtigung', body: 'Web-Push funktioniert – diese Nachricht kam vom Cloud-Worker.', link: appUrl, tag: 'push-test' }).catch((error) => ({ sent: 0, removed: 0, skipped: errorMessage(error) }));
+    log(`Push-Test: ${result.sent} gesendet${result.skipped ? ` – ${result.skipped}` : ''}`);
+    await repo.store.commit([{ type: 'update', path: repo.path('meta', 'push'), data: { lastTest: { at: new Date().toISOString(), sent: result.sent, removed: result.removed, note: result.skipped } } }]).catch(() => undefined);
+    return { outcomes: [], chained: false };
+  }
+  if (task === 'desktop-probe') {
+    const { runDesktopProbe } = await import('./desktopProbe');
+    const report = await runDesktopProbe(cacheDir, log);
+    await repo.store.commit([{ type: 'set', path: repo.path('meta', 'desktop'), data: report as unknown as Record<string, unknown> }]).catch(() => undefined);
     return { outcomes: [], chained: false };
   }
   // Dauerbetrieb (eigener Server, Docker, Hugging Face Space, PC): wartet auf Aufträge, statt sich zu beenden.

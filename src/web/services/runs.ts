@@ -304,3 +304,27 @@ export async function resumeStalledRuns() {
   const result = await dispatchWorker(null);
   toast(result.ok ? `${stalled.length} unterbrochene Aufträge erkannt – ein Worker setzt sie fort.` : result.reason, result.ok ? 'success' : 'error');
 }
+
+/**
+ * Legt ein Secret verschlüsselt (libsodium, öffentlicher Repository-Schlüssel) als GitHub-Actions-Secret an, nimmt den
+ * Namen in die ausdrückliche Secret-Liste des Workflows auf und schreibt den Workflow neu. Der Wert wird nicht im
+ * Tresor oder in Firestore gespeichert.
+ */
+export async function addWorkerSecret(name: string, value: string) {
+  const setup = effectiveSettings.value.github; const client = githubClient();
+  if (!setup?.installedAt) throw new Error('Zuerst den Cloud-Worker einrichten (Einrichtung → GitHub).');
+  if (!client) throw new Error('Tresor entsperren – der GitHub-Token wird zum Hinterlegen gebraucht.');
+  await client.setSecret(setup.owner, setup.repo, name, value);
+  const names = [...new Set([...(setup.secrets ?? []), name])];
+  await saveSettings({ github: { ...setup, secrets: names } });
+  await ensureWorkflowCurrent(client, names);
+}
+
+/** Sonderaufgabe im Worker starten (z. B. push-test, desktop-probe). */
+export async function dispatchWorkerTask(task: string) {
+  const setup = effectiveSettings.value.github; const client = githubClient();
+  if (!setup?.installedAt) throw new Error('Kein Cloud-Worker eingerichtet.');
+  if (!client) throw new Error('Tresor entsperren, um einen Worker zu starten.');
+  await ensureRunnerCurrent(client).catch(() => null);
+  await client.dispatch(setup.owner, setup.repo, WORKFLOW_FILE, setup.defaultBranch, { run_id: '', chain: '0', task });
+}

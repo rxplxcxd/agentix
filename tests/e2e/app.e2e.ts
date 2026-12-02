@@ -31,7 +31,7 @@ const BASE = `http://127.0.0.1:${PORT}/`;
 let tmp: string; let preview: ChildProcess; let model: Awaited<ReturnType<typeof startScriptedModel>>;
 let browser: any; let page: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const errors: string[] = [];
-const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>>, runs: [] as Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string; event: string; run_started_at: string }>, breakWorker: false };
+const github = { files: new Map<string, Buffer>(), secrets: new Map<string, string>(), dispatches: [] as Array<Record<string, string>>, runs: [] as Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string; event: string; run_started_at: string }>, breakWorker: false, conversions: 0 };
 const runners: ChildProcess[] = [];
 let keypair: { publicKey: Uint8Array; privateKey: Uint8Array };
 let cloneCount = 0;
@@ -99,6 +99,8 @@ beforeAll(async () => {
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     const p = url.pathname;
     if (p === '/user') return json(200, { login: 'testuser', id: 1, name: 'Test', avatar_url: '' });
+    // GitHub-App-Manifest: einmaliger Code → App-Daten (privater Schlüssel nur in dieser Antwort)
+    if (p === '/app-manifests/einmal-code/conversions' && method === 'POST') { github.conversions = (github.conversions ?? 0) + 1; return json(201, { id: 4242, slug: 'agentix-testuser', name: 'Agentix testuser', owner: { login: 'testuser' }, html_url: 'https://github.com/apps/agentix-testuser', pem: '-----BEGIN RSA PRIVATE KEY-----\nE2E\n-----END RSA PRIVATE KEY-----', client_secret: 'nicht-gebraucht', webhook_secret: null }); }
     if (p === '/user/repos') return json(200, [{ full_name: 'testuser/agentix-workspace', name: 'agentix-workspace', owner: { login: 'testuser' }, private: false, default_branch: 'main', permissions: { admin: true, push: true }, pushed_at: new Date().toISOString() }, { full_name: 'testuser/andere-app', name: 'andere-app', owner: { login: 'testuser' }, private: true, default_branch: 'develop', permissions: { admin: false, push: true }, pushed_at: new Date(Date.now() - 86_400_000).toISOString() }]);
     if (p === '/repos/testuser/agentix-workspace') return json(200, { full_name: 'testuser/agentix-workspace', private: false, default_branch: 'main', visibility: 'public', permissions: { admin: true, push: true } });
     if (p === '/repos/testuser/agentix-workspace/actions/secrets/public-key') return json(200, { key_id: 'key-1', key: Buffer.from(keypair.publicKey).toString('base64') });
@@ -329,7 +331,7 @@ describe('Agentix im Browser (iPhone)', () => {
       await shot('06d-worker-startet');
       expect(await page.locator('.run-card').getByRole('button', { name: 'Worker starten' }).count()).toBe(0);
     }
-    await page.getByText('Aufgabenplan erstellt').waitFor({ timeout: 45_000 });
+    await page.locator('.run-card .checklist', { hasText: 'Notiz schreiben' }).waitFor({ timeout: 45_000 }); // Aufgabenplan als Checkliste im Verlauf
     await shot('07-live-timeline');
     // Worker hart beenden, sobald die erste Aufgabe gesichert ist
     const runs = await until(async () => { const list = await adminQuery(`users/${uidValue}`, 'runs'); return list.find((run) => (run.checkpointSeq as number) >= 1) ?? null; }, 60_000, 'erster Checkpoint');
@@ -469,6 +471,47 @@ describe('Agentix im Browser (iPhone)', () => {
     // Mit gewähltem Repository fragt der Chat nicht erneut
     await page.getByLabel('Nachricht').fill('');
     expect(await page.locator('.sheet', { hasText: 'Repository wählen' }).count()).toBe(0);
+    expect(errors.join('\n')).toBe('');
+  }, 60_000);
+
+  it('Erweiterungen: Checklisten, VAPID-Prüfung, GitHub App über Manifest-Rücksprung, Installation', async () => {
+    await page.goto(`${BASE}#/settings/extensions`);
+    await page.locator('.page-header h1', { hasText: 'Erweiterungen' }).waitFor();
+    for (const title of ['Web-Push', 'GitHub App', 'Desktop-Steuerung']) await page.locator('.card', { hasText: title }).first().waitFor();
+    // VAPID: falsches Format wird abgelehnt, richtiges gespeichert
+    const push = page.locator('.card', { hasText: 'Web-Push' }).first();
+    await push.getByLabel('VAPID-Schlüssel').fill('kein-schluessel');
+    await push.getByRole('button', { name: 'Speichern' }).click();
+    await page.getByText(/sieht nicht wie ein VAPID-Schlüssel aus/).waitFor();
+    await push.getByLabel('VAPID-Schlüssel').fill('B' + 'x'.repeat(86));
+    await push.getByRole('button', { name: 'Speichern' }).click();
+    await page.getByText('Schlüssel gespeichert.').waitFor();
+    await shot('19-erweiterungen');
+    // GitHub App: Rücksprung mit Code (wie nach „Create GitHub App“) – Schlüssel landet nur als Actions-Secret
+    await page.evaluate(() => sessionStorage.setItem('agentix.ghAppFlow', JSON.stringify({ state: 's-123', at: Date.now() })));
+    await page.goto(`${BASE}?code=einmal-code&state=s-123#/chat`);
+    const appCard = page.locator('.card', { hasText: 'GitHub App' }).first();
+    // Neu geladene Seite: Tresor ist gesperrt – der Schlüssel wird erst nach dem Entsperren hinterlegt (nie im Klartext gespeichert)
+    await appCard.getByText(/GitHub hat die App erstellt/).waitFor({ timeout: 20_000 });
+    expect(github.conversions).toBe(0);
+    await appCard.getByLabel('Passphrase', { exact: true }).fill('meine-tresor-passphrase');
+    await appCard.getByRole('button', { name: 'Entsperren' }).click();
+    await appCard.getByText(/App-ID 4242/).waitFor({ timeout: 20_000 });
+    expect(github.conversions).toBe(1);
+    expect(github.secrets.get('AGENTIX_GH_APP_ID')).toBe('4242');
+    expect(github.secrets.get('AGENTIX_GH_APP_KEY')).toContain('PRIVATE KEY');
+    expect(String(github.files.get('.github/workflows/agentix-worker.yml') ?? '')).toContain('AGENTIX_GH_APP_KEY: ${{ secrets.AGENTIX_GH_APP_KEY }}');
+    expect(page.url()).not.toContain('einmal-code');
+    // Installation: Rücksprung mit installation_id
+    await page.goto(`${BASE}?installation_id=99&setup_action=install`);
+    await appCard.getByText(/Installiert/).waitFor({ timeout: 15_000 }).catch(async (error: unknown) => { await shot('19x-fehler'); throw error; });
+    await shot('19b-github-app');
+    // Für die folgenden Tests den Tresor wieder entsperren (Neuladen sperrt ihn)
+    await page.getByRole('button', { name: 'Tresor entsperren' }).click();
+    const vaultSheet = page.locator('.sheet', { hasText: 'Schlüsseltresor' });
+    await vaultSheet.getByLabel('Passphrase', { exact: true }).fill('meine-tresor-passphrase');
+    await vaultSheet.getByRole('button', { name: 'Entsperren' }).click();
+    await vaultSheet.waitFor({ state: 'detached' });
     expect(errors.join('\n')).toBe('');
   }, 60_000);
 

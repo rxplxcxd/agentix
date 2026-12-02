@@ -16,6 +16,8 @@ const targets = {
   cloudflare: 'https://api.cloudflare.com/client/v4/accounts/x/ai/v1/chat/completions',
   sambanova: 'https://api.sambanova.ai/v1/chat/completions',
   cohere: 'https://api.cohere.ai/compatibility/v1/chat/completions',
+  'github-app-manifest': 'https://api.github.com/app-manifests/test/conversions',
+  'fcm-registration': 'https://fcmregistrations.googleapis.com/v1/projects/x/registrations',
 };
 const rows = [];
 for (const [id, url] of Object.entries(targets)) {

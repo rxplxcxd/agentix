@@ -26,6 +26,8 @@ import { availableSpecs, IMPLEMENTATIONS } from './tools/index';
 import { Supervisor, type SupervisorHost } from './supervisor';
 import { ActiveToolset, CORE_TOOLS, preloadFor, toolCatalog, validateArgs } from './toolset';
 import { repairPrompt, validateWorkspace, type ValidationReport } from './validation';
+import { parseServiceAccount, sendPush, type PushEvent } from './push';
+import { installationToken } from './githubApp';
 import { IntegrationManager } from './integrations';
 import { LEVEL_LABEL } from '../src/core/integrations/policy';
 import { toToolSpec } from '../src/core/integrations/registry';
@@ -197,6 +199,7 @@ export class RunSession implements AgentHost {
       return this.failed(error);
     } finally {
       this.abort.abort();
+      if (this.appTokenTimer) clearInterval(this.appTokenTimer);
       await closeBrowser();
       await this.integrations?.close().catch(() => undefined);
       await this.events.close().catch(() => undefined);
@@ -207,12 +210,25 @@ export class RunSession implements AgentHost {
    * Auftrag für ein anderes Repository als das Worker-Repository (im Chat gewählt): dort klonen und darin arbeiten.
    * Zugriff über den vom Nutzer freigegebenen GitHub-Token (Integrations-Secret); Pushes nur auf agentix/*-Branches.
    */
+  private appTokenTimer: ReturnType<typeof setInterval> | null = null;
   private async useTargetRepository() {
     const target = this.run.repo; const own = this.options.github;
     if (!target?.owner || !target.name || !own) return;
     if (target.owner.toLowerCase() === own.owner.toLowerCase() && target.name.toLowerCase() === own.repo.toLowerCase()) return;
     const secrets = this.options.secrets ?? {};
-    const token = secrets.INT_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN ?? Object.entries(secrets).find(([name]) => /^INT_.*GITHUB_PERSONAL_ACCESS_TOKEN$/.test(name))?.[1] ?? null;
+    // Bevorzugt: GitHub App (Installations-Token nur für dieses Repository, minimale Rechte, 1 h gültig).
+    let token: string | null = null;
+    if (secrets.AGENTIX_GH_APP_ID && secrets.AGENTIX_GH_APP_KEY) {
+      const app = { apiUrl: own.apiUrl, appId: secrets.AGENTIX_GH_APP_ID, privateKey: secrets.AGENTIX_GH_APP_KEY, owner: target.owner, repo: target.name };
+      const minted = await installationToken(app);
+      token = minted.token;
+      this.events.emit({ kind: 'status', title: `GitHub App: Zugriff auf ${target.owner}/${target.name} (Inhalte, Pull Requests, Issues; 1 h gültig)` });
+      // Lange Aufträge: Token rechtzeitig erneuern (gleiches Objekt, damit alle Werkzeuge den neuen Wert sehen).
+      this.appTokenTimer = setInterval(() => { void installationToken(app).then((next) => { if (this.options.github) this.options.github.token = next.token; this.events.addSecrets([next.token]); }).catch((error) => this.log(`GitHub-App-Token nicht erneuert: ${errorMessage(error)}`)); }, 45 * 60_000);
+      this.appTokenTimer.unref?.();
+      this.events.addSecrets([token]);
+    }
+    token ??= secrets.INT_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN ?? Object.entries(secrets).find(([name]) => /^INT_.*GITHUB_PERSONAL_ACCESS_TOKEN$/.test(name))?.[1] ?? null;
     if (!token) throw new Error(`Für ${target.owner}/${target.name} fehlt dem Worker die Freigabe deines GitHub-Tokens. In Agentix das Repository erneut auswählen und „Erlauben“ bestätigen (oder die GitHub-Integration installieren), dann den Auftrag fortsetzen.`);
     const base = this.options.workspace;
     const dir = path.join(base, '.agentix-repos', `${target.owner}__${target.name}`.replace(/[^A-Za-z0-9_.-]/g, '_'));
@@ -1230,9 +1246,22 @@ export class RunSession implements AgentHost {
     await this.checkpoint('Auftrag abgeschlossen');
     const evidence = this.validation && this.validation.verdict !== 'unverifiable' ? `\n\n_Automatische Prüfung: ${this.validation.checks.filter((check) => check.status === 'passed').length}/${this.validation.checks.length} bestanden${this.validation.verdict === 'verified' ? '' : ' – siehe Arbeitsbereich'}._` : '';
     await this.writeChatMessage(text + evidence);
+    await this.notifyPush('completed', 'Auftrag abgeschlossen', `${this.run.title}${this.validation && this.validation.verdict !== 'unverifiable' ? ` – Prüfung ${this.validation.checks.filter((check) => check.status === 'passed').length}/${this.validation.checks.length}` : ''}`);
     await this.repo.updateRun(this.runId, { status: 'completed', result: text, endedAt: now, lease: null, currentActivity: 'Abgeschlossen', waitingReason: null });
     await this.updateAgent(this.ensureMainAgent(), { status: 'completed', endedAt: now });
     return { status: 'completed', reason: 'Abgeschlossen', yielded: false, resumeAt: null };
+  }
+
+  /** Push an die registrierten Geräte (nur mit hinterlegtem Service-Account; Fehler blockieren nie den Auftrag). */
+  private async notifyPush(event: PushEvent, title: string, body: string) {
+    const account = parseServiceAccount(this.options.secrets?.AGENTIX_FCM_SERVICE_ACCOUNT);
+    if (!account) return;
+    try {
+      const doc = await this.repo.store.get<{ appUrl?: string }>(this.repo.path('meta', 'push')).catch(() => null);
+      const link = doc?.data.appUrl && this.run.chatId ? `${doc.data.appUrl.replace(/#.*$/, '')}#/chat/${this.run.chatId}` : doc?.data.appUrl ?? '';
+      const result = await sendPush(this.repo, process.env.AGENTIX_FIREBASE_PROJECT_ID ?? '', account, { event, title, body, link, tag: `run-${this.runId}` });
+      if (result.sent) this.log(`Push gesendet (${event}) an ${result.sent} Gerät(e)${result.removed ? `, ${result.removed} abgemeldete entfernt` : ''}.`);
+    } catch (error) { this.log(`Push nicht gesendet: ${errorMessage(error)}`); }
   }
 
   private async interrupted(interrupt: Interrupt): Promise<RunOutcome> {
@@ -1269,6 +1298,8 @@ export class RunSession implements AgentHost {
       ...(interrupt.kind === 'pause' ? { 'control.pauseRequested': false } : {}),
       ...(interrupt.kind === 'cancel' ? { endedAt: now } : {}),
     });
+    if (['pause', 'resource', 'no-progress', 'model-switch', 'model-lock'].includes(interrupt.kind)) await this.notifyPush('paused', target.title, `${this.run.title}: ${truncate(interrupt.detail, 200)}`);
+    if (interrupt.kind === 'approval') await this.notifyPush('approval', 'Freigabe erforderlich', `${this.run.title}: ${truncate(this.run.pendingApproval?.reason ?? interrupt.detail, 200)}`);
     return { status: target.status, reason: interrupt.detail, yielded: interrupt.kind === 'yield' || interrupt.kind === 'turn-limit', resumeAt };
   }
 
@@ -1276,6 +1307,7 @@ export class RunSession implements AgentHost {
     const message = errorMessage(error);
     this.log(`Fehler: ${message}`);
     this.events.emit({ kind: 'error', status: 'error', title: `Auftrag fehlgeschlagen: ${truncate(message, 300)}`, detail: error instanceof Error ? error.stack ?? message : message });
+    await this.notifyPush('failed', 'Auftrag fehlgeschlagen', `${this.run.title}: ${truncate(message, 200)}`);
     await this.reporter?.close();
     try { await this.checkpoint(`Fehler: ${truncate(message, 120)}`); } catch { /* bereits gemeldet */ }
     await this.events.flush();

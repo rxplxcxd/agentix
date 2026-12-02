@@ -333,7 +333,7 @@ export function ChatView({ chatId }: { chatId: string | null }) {
   useLayoutEffect(() => { const el = input.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 220)}px`; } }, [text]);
   const activeRun = chatRuns.find((run) => run.id === workspaceRun) ?? [...chatRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
   // Agentenergebnis erst nach Abschluss zeigen – aber nur ausblenden, wenn der Auftrag bekannt und noch offen ist.
-  const visibleMessages = (messages ?? []).filter((message) => { if (!(message.runId && message.role === 'assistant') || message.kind === 'progress' || message.relay) return true; const run = chatRuns.find((item) => item.id === message.runId); return !run || run.status === 'completed'; });
+  const visibleMessages = (messages ?? []).filter((message) => { if (message.kind === 'progress' && message.runId && chatRuns.some((run) => run.id === message.runId)) return false; if (!(message.runId && message.role === 'assistant') || message.kind === 'progress' || message.relay) return true; const run = chatRuns.find((item) => item.id === message.runId); return !run || run.status === 'completed'; });
 
   const agentModel = useMemo(() => models.value.filter((model) => model.enabled && model.capabilities.includes('tools')).sort((a, b) => b.qualityTier - a.qualityTier)[0] ?? null, [models.value]);
   const modeIssues = agent && modes.length ? checkModeSupport(modes, agentModel, TOOL_SPECS.map((tool) => tool.name), { reasoningSupported: Boolean(agentModel?.capabilities.includes('reasoning')) }) : [];

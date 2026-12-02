@@ -47,6 +47,8 @@ const TOKEN_SECRET = runnerSecretName('github', 'GITHUB_PERSONAL_ACCESS_TOKEN');
 export function needsWorkerGrant(repo: RepoChoice | null): boolean {
   if (!repo) return false;
   if (repoKey(repo) === workerRepo()) return false;
+  // Mit installierter GitHub App holt der Worker sich je Repository ein eigenes, kurzlebiges Token.
+  if (effectiveSettings.value.githubApp?.installedAt) return false;
   return !secrets.value?.[TOKEN_SECRET];
 }
 

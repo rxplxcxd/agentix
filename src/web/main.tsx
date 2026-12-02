@@ -33,6 +33,8 @@ function trackViewport() {
 }
 
 trackViewport();
+// Rücksprung von GitHub (App erstellt bzw. installiert): auswerten, Adresse bereinigen, zur Erweiterungen-Seite.
+void import('./services/githubApp').then(({ readCallback, githubCallback, recordWhenReady }) => { const callback = readCallback(); if (callback) { githubCallback.value = callback; location.hash = '#/settings/extensions'; if (callback.kind === 'installed') recordWhenReady(callback.installationId); } });
 render(<App />, document.getElementById('app')!);
 void startSession();
 void import('./services/notify').then((module) => module.startNotifications());

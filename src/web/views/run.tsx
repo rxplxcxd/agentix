@@ -212,6 +212,85 @@ function liveStatuses(run: Run, events: AgentEvent[], agents: AgentInstance[]): 
   return [...new Set([...running.reverse(), ...agentLines, run.currentActivity ?? ''].filter(Boolean))].slice(0, 5);
 }
 
+// ───────────── Agentenverlauf im Chat (Prosa + Schrittgruppen + Aufgabenliste) ─────────────
+
+/** +/− Zeilen eines Unified Diffs. */
+export function diffStat(events: AgentEvent[]) {
+  let added = 0; let removed = 0;
+  for (const event of events) for (const line of (event.file?.diff ?? '').split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
+    else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
+  }
+  return { added, removed };
+}
+
+type ThreadItem = { kind: 'prose'; event: AgentEvent } | { kind: 'steps'; group: ActivityGroup } | { kind: 'notice'; event: AgentEvent } | { kind: 'visual'; event: AgentEvent };
+const PROSE_SOURCES = new Set(['agent', 'narrator']);
+const BOOKKEEPING_TOOLS = new Set(['plan_tasks', 'start_task', 'complete_task', 'report_status', 'save_note', 'discover_tools']);
+
+/** Verdichtet die Ereignisse zu einem ruhigen Verlauf: was der Agent sagt, dazwischen gebündelte Arbeitsschritte. */
+export function threadItems(events: AgentEvent[]): ThreadItem[] {
+  const relevant = events.filter((event) => {
+    // Planungswerkzeuge erscheinen als Aufgabenliste bzw. Prosa – nicht zusätzlich als Arbeitsschritt.
+    if (event.kind === 'tool' && event.tool && BOOKKEEPING_TOOLS.has(event.tool) && event.status !== 'error') return false;
+    if (event.kind === 'message') return !event.data?.final;
+    if (event.kind === 'status') return PROSE_SOURCES.has(String(event.data?.source ?? '')) || event.status === 'error' || event.status === 'warning';
+    if (event.kind === 'model') return event.status === 'error' || event.status === 'warning' || event.status === 'blocked';
+    return !['worker', 'plan', 'checkpoint', 'resource', 'task'].includes(event.kind) || event.status === 'error';
+  });
+  return groupEvents(relevant).map((group): ThreadItem => {
+    const first = group.events[0];
+    if (group.kind === 'single' && (first.kind === 'message' || (first.kind === 'status' && PROSE_SOURCES.has(String(first.data?.source ?? ''))))) return { kind: 'prose', event: first };
+    if (group.kind === 'single' && isVisualEvent(first)) return { kind: 'visual', event: first };
+    if (['tool', 'file', 'integration', 'artifact'].includes(first.kind)) return { kind: 'steps', group };
+    return { kind: 'notice', event: first };
+  });
+}
+
+function StepGroup({ group, agents, onOpenFile, live }: { group: ActivityGroup; agents: Map<string, AgentInstance>; onOpenFile: (path: string) => void; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const stat = diffStat(group.events);
+  const agent = group.agentId !== 'main' ? agents.get(group.agentId) : null;
+  return (
+    <div class={`step-group s-${group.status}`}>
+      <button type="button" class="step-line" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span class="step-icon" aria-hidden="true">{group.status === 'running' && live ? <span class="step-spin" /> : <Icon name={group.status === 'error' ? 'alert' : group.events.some((event) => event.kind === 'file' && event.file?.op !== 'read') ? 'file' : 'code'} size={14} />}</span>
+        <span class="step-summary">{group.summary}</span>
+        {agent ? <span class="ev-agent">{agent.name}</span> : null}
+        {stat.added || stat.removed ? <span class="step-stat">{stat.added ? <b class="add">+{stat.added}</b> : null}{stat.removed ? <b class="del">−{stat.removed}</b> : null}</span> : null}
+        <Icon name="chevron" size={14} class={`step-chev ${open ? 'open' : ''}`} />
+      </button>
+      <Collapse open={open}><ol class="group-events">{group.events.map((event) => <EventRow key={event.id} event={event} agents={agents} onOpenFile={onOpenFile} />)}</ol></Collapse>
+    </div>
+  );
+}
+
+export function AgentThread({ run, data, onOpenFile }: { run: Run; data: ReturnType<typeof useRunData>; onOpenFile: (path: string) => void }) {
+  const now = useNow();
+  const items = useMemo(() => threadItems(data.events), [data.events]);
+  const agents = useMemo(() => new Map(data.agents.map((agent) => [agent.id, agent])), [data.agents]);
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(-24);
+  const live = run.status === 'running' && Boolean(run.lease && Date.parse(run.lease.expiresAt) > now);
+  const tasks = data.tasks.filter((task) => task.parentId !== null);
+  const runningTool = [...data.events].reverse().find((event) => event.status === 'started' && event.callId && !data.events.some((other) => other.callId === event.callId && other.status !== 'started'));
+  const time = elapsed(run, now);
+  if (!items.length && !tasks.length && !live) return null;
+  return (
+    <div class="thread">
+      {tasks.length ? <TaskChecklist tasks={tasks} /> : null}
+      {items.length > shown.length ? <button type="button" class="link small thread-more" onClick={() => setAll(true)}>{items.length - shown.length} frühere Schritte anzeigen</button> : null}
+      {shown.map((item, index) => {
+        if (item.kind === 'prose') return <div key={item.event.id} class="thread-prose"><Markdown text={item.event.detail ?? item.event.title} /></div>;
+        if (item.kind === 'steps') return <StepGroup key={item.group.id} group={item.group} agents={agents} onOpenFile={onOpenFile} live={live && index === shown.length - 1} />;
+        if (item.kind === 'visual') return <ol key={item.event.id} class="thread-visual"><VisualEvent event={item.event} artifact={data.artifacts.find((artifact) => artifact.id === item.event.data?.artifactId) ?? null} agent={item.event.agentId !== 'main' ? agents.get(item.event.agentId) ?? null : null} /></ol>;
+        return <div key={item.event.id} class={`thread-notice n-${item.event.status}`}><Icon name={item.event.status === 'error' ? 'alert' : item.event.kind === 'handoff' || item.event.kind === 'model' ? 'repeat' : item.event.kind === 'subagent' ? 'agent' : 'info'} size={13} /><span>{item.event.title}</span></div>;
+      })}
+      {live ? <div class="thread-running"><span class="thread-dots" aria-hidden="true"><i /><i /><i /></span><span>Wird ausgeführt: {runningTool ? runningTool.title : run.currentActivity ?? 'denkt nach'}</span>{time != null ? <span class="muted">{formatDuration(time)}</span> : null}</div> : null}
+    </div>
+  );
+}
+
 /** Kompakte Auftragskarte direkt im Chat. */
 export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpenWorkspace: () => void; onOpenFile: (path: string) => void }) {
   const now = useNow();
@@ -237,7 +316,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
         <div class="run-head-actions"><RunControls run={run} compact now={now} onOpenWorkspace={onOpenWorkspace} data={data} /></div>
       </header>
       {progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}
-      {run.status === 'running' && run.lease && Date.parse(run.lease.expiresAt) > now ? <Thinker size="sm" class="run-thinker" statuses={liveStatuses(run, data.events, data.agents)} meta={time != null ? formatDuration(time) : null} /> : null}
+      {!expanded && run.status === 'running' && run.lease && Date.parse(run.lease.expiresAt) > now ? <Thinker size="sm" class="run-thinker" statuses={liveStatuses(run, data.events, data.agents)} meta={time != null ? formatDuration(time) : null} /> : null}
       {run.pendingApproval ? (
         <div class="approval">
           <Icon name="shield" size={18} />
@@ -253,7 +332,7 @@ export function RunCard({ run, onOpenWorkspace, onOpenFile }: { run: Run; onOpen
       {started ? (
         <Collapse open={expanded}>
           {run.status !== 'failed' || run.repo ? <SteerBox run={run} /> : null}
-          <Timeline events={data.events} agents={data.agents} artifacts={data.artifacts} onOpenFile={onOpenFile} limit={6} />
+          <AgentThread run={run} data={data} onOpenFile={onOpenFile} />
         </Collapse>
       ) : null}
       {!expanded && images.length ? <div class="run-thumbs">{images.map((artifact) => <ArtifactThumb key={artifact.id} artifact={artifact} onOpen={onOpenWorkspace} />)}</div> : null}
@@ -699,6 +778,35 @@ function TaskChecklist({ tasks }: { tasks: TaskNode[] }) {
   );
 }
 
+/** Kontextnutzung des letzten Modellaufrufs (geschätzt) und Aufschlüsselung des Auftrags – wie die Kontextanzeige in Claude Code. */
+function DeckContext({ run, data }: { run: Run; data: ReturnType<typeof useRunData> }) {
+  const last = [...data.events].reverse().find((event) => event.kind === 'model' && event.status === 'ok' && event.data?.tokens);
+  if (!last) return null;
+  const tokens = last.data!.tokens as Record<string, number | null>;
+  const model = models.value.find((item) => item.providerId === last.data?.providerId && item.modelId === last.data?.model);
+  const window = model?.contextWindow ?? null;
+  const used = Number(tokens.estimatedInput ?? 0);
+  const parts = [{ key: 'system', label: 'System', value: Number(tokens.system ?? 0) }, { key: 'tools', label: 'Werkzeuge', value: Number(tokens.toolSchemas ?? 0) }, { key: 'context', label: 'Verlauf', value: Number(tokens.context ?? 0) }];
+  return (
+    <section class="deck-card"><header><Icon name="gauge" size={14} /> Kontext</header>
+      <div class="deck-ctx"><strong>{window ? `${Math.round((used / window) * 100)} % genutzt` : `≈ ${formatNumber(used)} Tokens`}</strong><small class="muted">{window ? `${formatNumber(used)} / ${formatNumber(window)}` : 'Kontextfenster unbekannt'} · geschätzt</small></div>
+      <div class="token-bar" role="img" aria-label="Kontextaufteilung">{parts.map((part) => <i key={part.key} class={`tb-${part.key}`} style={{ width: `${window ? (part.value / window) * 100 : (part.value / (used || 1)) * 100}%` }} />)}</div>
+      <ul class="deck-legend">{parts.map((part) => <li key={part.key}><i class={`tb-${part.key}`} />{part.label}<b>{formatNumber(part.value)}</b></li>)}{run.tokenStats?.cached ? <li><i />Aus Cache (gemeldet)<b>{formatNumber(run.tokenStats.cached)}</b></li> : null}</ul>
+    </section>
+  );
+}
+
+/** Geänderte Dateien mit +/− (Ausgaben). */
+function DeckOutputs({ data }: { data: ReturnType<typeof useRunData> }) {
+  const files = fileActivity(data.events).filter((entry) => entry.ops.some((op) => op !== 'read' && op !== 'check')).slice(0, 12);
+  if (!files.length) return null;
+  return (
+    <section class="deck-card"><header><Icon name="file" size={14} /> Ausgaben</header>
+      <ul class="deck-list">{files.map((entry) => { const stat = diffStat(entry.events); return <li key={entry.path}><Icon name="code" size={13} /><span class="clamp1">{entry.path.split('/').pop()}</span><small class="step-stat">{stat.added ? <b class="add">+{stat.added}</b> : null}{stat.removed ? <b class="del">−{stat.removed}</b> : null}{!stat.added && !stat.removed ? <span class="muted">{entry.ops.includes('create') ? 'neu' : entry.ops.at(-1)}</span> : null}</small></li>; })}</ul>
+    </section>
+  );
+}
+
 /** Mehrere Live-Ansichten zugleich – auf großen Bildschirmen als eigene Spalte. */
 export function LiveDeck({ run, column = false }: { run: Run; column?: boolean }) {
   const data = useRunData(run.id);
@@ -719,6 +827,9 @@ export function LiveDeck({ run, column = false }: { run: Run; column?: boolean }
       </div>
       <section class="deck-card deck-terminal"><header><Icon name="code" size={14} /> Terminal{run.status === 'running' ? <span class="live-dot" aria-label="live" /> : null}</header><TerminalView events={data.events} /></section>
       <section class="deck-card"><header><Icon name="tasks" size={14} /> Aufgaben</header>{progress.ratio != null ? <Meter ratio={progress.ratio} tone="ok" label="Aufgabenfortschritt" /> : null}<TaskChecklist tasks={data.tasks} /></section>
+      <DeckContext run={run} data={data} />
+      <DeckOutputs data={data} />
+      {data.agents.some((agent) => agent.parentId) ? <section class="deck-card"><header><Icon name="agent" size={14} /> Hintergrundaufgaben</header><ul class="deck-list">{data.agents.filter((agent) => agent.parentId).map((agent) => <li key={agent.id}><span class={`run-orb ${agent.status === 'running' ? 'running' : agent.status === 'failed' ? 'failed' : 'completed'}`} /><span class="clamp1">{agent.name}</span><small class="muted clamp1">{agent.status === 'running' ? agent.currentActivity ?? 'arbeitet' : agent.status === 'completed' ? 'fertig' : agent.status}</small></li>)}</ul></section> : null}
       {latest ? <section class="deck-card"><header><Icon name="image" size={14} /> Letzte Vorschau</header><VisualPreview artifact={latest} onOpen={() => setPreview(true)} /><small class="muted clamp1">{latest.name}</small><Sheet open={preview} title={latest.name} onClose={() => setPreview(false)} wide><ArtifactViewer artifact={latest} /></Sheet></section> : null}
     </div>
   );

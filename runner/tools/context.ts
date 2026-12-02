@@ -6,6 +6,8 @@ export interface Capabilities {
   python: string | null; node: string | null; git: string | null; ffmpeg: string | null;
   blender: string | null; playwright: string | null; unreal: string | null; githubToken: boolean;
   sandboxUser: string | null; os: string; arch: string;
+  /** Desktop-Steuerung (virtueller Bildschirm, Maus/Tastatur, Bildschirmfoto) – erkannt, nicht angenommen. */
+  desktop?: import('../desktop').DesktopCapabilities | null;
 }
 
 export interface GitHubContext { owner: string; repo: string; token: string; baseBranch: string; workBranch: string; apiUrl: string; serverUrl: string }

@@ -199,7 +199,7 @@ const SECTION_TITLE: Record<SettingsSection, { title: string; lede: string }> = 
   security: { title: 'Sicherheit & Tresor', lede: 'Schlüssel bleiben verschlüsselt auf deinem Gerät.' },
   limits: { title: 'Kosten & Limits', lede: 'Agentix nutzt nur kostenlose Kontingente – und schützt sie automatisch.' },
   workers: { title: 'Worker', lede: 'Wo und wie lange deine Agenten arbeiten.' },
-  models: { title: 'Modelle', lede: '' }, tools: { title: 'Werkzeuge', lede: '' }, automations: { title: 'Automatisierungen', lede: '' }, resources: { title: 'Ressourcen', lede: '' }, setup: { title: 'Einrichtung', lede: '' },
+  extensions: { title: 'Erweiterungen', lede: '' }, models: { title: 'Modelle', lede: '' }, tools: { title: 'Werkzeuge', lede: '' }, automations: { title: 'Automatisierungen', lede: '' }, resources: { title: 'Ressourcen', lede: '' }, setup: { title: 'Einrichtung', lede: '' },
 };
 
 export function SettingsView({ onLogin, section = 'general' }: { onLogin: () => void; section?: SettingsSection }) {
