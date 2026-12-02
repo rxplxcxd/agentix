@@ -10,6 +10,8 @@ import { errorMessage, formatBytes, formatDuration, formatNumber } from '../../c
 import { relTime, useNow, useQuery } from '../hooks';
 import { effectiveSettings, models, providerHealth, providers, quota, resources, runs, secrets, usage, workerRuntimeToday, workers } from '../state';
 import { HealthBook } from '../../core/providers/health';
+import { describeAvailability, freeShare, type Availability } from '../../core/resources/availability';
+import { AvailabilityView } from '../ui/availability';
 import { Icon } from '../ui/icons';
 import { Card, Empty, Meter, PageHeader, Pill, QualityBadge } from '../ui/primitives';
 
@@ -22,18 +24,6 @@ function useModelSnapshots() {
     return () => { alive = false; };
   }, [usage.value, models.value.length]);
   return map;
-}
-
-function SnapshotRow({ snapshot, now }: { snapshot: ResourceSnapshot; now: number }) {
-  return (
-    <div class={`snap snap-${snapshot.status}`}>
-      <div class="snap-top"><span>{snapshot.label}</span><QualityBadge quality={snapshot.quality} /></div>
-      <div class="snap-values"><strong>{snapshot.limit != null ? `${formatNumber(snapshot.used)} / ${formatNumber(snapshot.limit)}` : `${formatNumber(snapshot.used)} genutzt`}</strong><span>{snapshot.remaining != null ? `${formatNumber(snapshot.remaining)} übrig` : 'Rest: UNKNOWN'}</span></div>
-      <Meter ratio={snapshot.ratio} label={snapshot.label} />
-      <small class="muted">{snapshot.resetAt ? `Reset ${relTime(snapshot.resetAt, now)} (${snapshot.resetKind === 'rolling' ? 'rollierend' : snapshot.resetKind === 'provider' ? 'laut Anbieter' : snapshot.resetKind})` : snapshot.resetKind === 'rolling' ? 'rollierendes 24-h-Fenster (Reset-Zeitpunkt nicht dokumentiert)' : 'Reset: UNKNOWN'} · {snapshot.source}</small>
-      {snapshot.forecast?.timeToLimitMs ? <small>Prognose bis zum Limit: {formatRange(snapshot.forecast.timeToLimitMs, formatDuration)} <span class="muted">({snapshot.forecast.basis})</span></small> : snapshot.forecast ? <small class="muted">Prognose: {snapshot.forecast.quality === 'UNKNOWN' ? 'unbekannt' : '–'} – {snapshot.forecast.basis}</small> : null}
-    </div>
-  );
 }
 
 function RunForecast({ runId, now }: { runId: string; now: number }) {
@@ -70,7 +60,7 @@ function RunForecast({ runId, now }: { runId: string; now: number }) {
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 type Level = 'blocked' | 'critical' | 'warn' | 'ok' | 'unknown';
-interface ModelState { key: string; providerId: string; name: string; level: Level; ratio: number | null; reason: string | null; until: string | null; resetAt: string | null; snapshots: ResourceSnapshot[]; requests: number; tokens: number; lastAt: string | null; quality: ResourceSnapshot['quality'] | null }
+interface ModelState { key: string; providerId: string; name: string; level: Level; ratio: number | null; reason: string | null; until: string | null; resetAt: string | null; availability: Availability; snapshots: ResourceSnapshot[]; requests: number; tokens: number; lastAt: string | null; quality: ResourceSnapshot['quality'] | null }
 
 const LEVEL_ORDER: Record<Level, number> = { blocked: 0, critical: 1, warn: 2, ok: 3, unknown: 4 };
 const LEVEL_LABEL: Record<Level, string> = { blocked: 'pausiert', critical: 'fast erschöpft', warn: 'knapp', ok: 'verfügbar', unknown: 'verfügbar' };
@@ -86,17 +76,20 @@ function useModelStates(snapshots: Record<string, ResourceSnapshot[]>, now: numb
     const modelId = model?.modelId ?? key.slice(key.indexOf('::') + 2);
     const rows = usage.value.filter((row) => row.providerId === providerId && row.model === modelId);
     const list = snapshots[key] ?? [];
-    const ratio = list.reduce<number | null>((max, snap) => (snap.ratio != null ? Math.max(max ?? 0, snap.ratio) : max), null);
     const health = book.entry(providerId, key, now);
+    const availability = describeAvailability(list, health, now);
+    const free = freeShare(availability);
+    const ratio = free == null ? null : 1 - free;
     const usageBlock = rows.map((row) => row.blockedUntil).filter((value): value is string => Boolean(value && Date.parse(value) > now)).sort().at(-1) ?? null;
     const exhausted = list.find((snap) => snap.status === 'blocked' || snap.status === 'exhausted');
-    const level: Level = health || usageBlock || exhausted ? 'blocked' : list.some((snap) => snap.status === 'critical') ? 'critical' : list.some((snap) => snap.status === 'warn') ? 'warn' : ratio != null ? 'ok' : 'unknown';
-    const reason = health?.reason ?? (usageBlock ? 'Limit erreicht (HTTP 429)' : exhausted ? `${exhausted.label} erschöpft` : null);
-    const until = health?.until ?? usageBlock ?? exhausted?.resetAt ?? null;
-    const resetAt = list.map((snap) => snap.resetAt).filter((value): value is string => Boolean(value && Date.parse(value) > now)).sort()[0] ?? null;
+    const level: Level = availability.state === 'blocked' || usageBlock || exhausted ? 'blocked' : list.some((snap) => snap.status === 'critical') ? 'critical' : list.some((snap) => snap.status === 'warn') ? 'warn' : ratio != null ? 'ok' : 'unknown';
+    const reason = availability.blockedBy ?? (usageBlock ? 'Limit erreicht (HTTP 429)' : exhausted ? `${exhausted.label} erschöpft` : null);
+    const until = availability.until ?? usageBlock ?? exhausted?.resetAt ?? null;
+    // Nur der Tagesreset gilt als „Reset“ – Minutenfenster und Agentix-Wartezeiten sind etwas anderes.
+    const resetAt = availability.lines.find((line) => line.kind === 'requests-day' && line.reset?.at)?.reset?.at ?? null;
     const worst = list.filter((snap) => snap.ratio != null).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0))[0] ?? null;
     return {
-      key, providerId, name: model?.label.split('/').pop() ?? modelId, level, ratio, reason, until, resetAt, snapshots: list,
+      key, providerId, name: model?.label.split('/').pop() ?? modelId, level, ratio, reason, until, resetAt, availability, snapshots: list,
       requests: rows.reduce((sum, row) => sum + row.requests, 0), tokens: rows.reduce((sum, row) => sum + row.inputTokens + row.outputTokens, 0),
       lastAt: rows.map((row) => row.lastAt).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null, quality: worst?.quality ?? null,
     };
@@ -186,8 +179,8 @@ function ModelBoard({ states, now }: { states: ModelState[]; now: number }) {
               <span class="mrow-name"><strong class="clamp1">{state.name}</strong><small class="muted clamp1">{providers.value.find((item) => item.id === state.providerId)?.label ?? state.providerId}{state.requests ? ` · ${formatNumber(state.requests)} Anfr. heute` : ''}</small></span>
               <span class="mrow-bar">{state.ratio != null ? <><Meter ratio={state.ratio} label={state.name} /><small>{Math.round(state.ratio * 100)} %</small></> : <small class="muted">Limit unbekannt</small>}{state.quality ? <QualityBadge quality={state.quality} /> : null}</span>
               <span class="mrow-when">
-                {state.level === 'blocked' ? <><strong>{state.until ? `bis ${clock(state.until, now)}` : 'pausiert'}</strong><small>{state.until ? relTime(state.until, now) : 'Zeitpunkt unbekannt'}</small></>
-                  : state.resetAt ? <><strong>{LEVEL_LABEL[state.level]}</strong><small>Reset {relTime(state.resetAt, now)}</small></>
+                {state.level === 'blocked' ? <><strong>{state.availability.untilText ?? (state.until ? `bis ${clock(state.until, now)}` : 'pausiert')}</strong><small>{state.availability.lines[0]?.reset?.origin ?? (state.until ? relTime(state.until, now) : 'Zeitpunkt unbekannt')}</small></>
+                  : state.resetAt ? <><strong>{LEVEL_LABEL[state.level]}</strong><small>Tagesreset {relTime(state.resetAt, now)}</small></>
                   : <><strong>{LEVEL_LABEL[state.level]}</strong><small>{state.lastAt ? `zuletzt ${relTime(state.lastAt, now)}` : 'heute ungenutzt'}</small></>}
               </span>
               <Icon name="chevron" size={14} />
@@ -196,7 +189,7 @@ function ModelBoard({ states, now }: { states: ModelState[]; now: number }) {
             {open === state.key ? (
               <div class="mrow-detail">
                 <small class="muted">{formatNumber(state.tokens)} Tokens heute{state.lastAt ? ` · zuletzt ${relTime(state.lastAt, now)}` : ''}</small>
-                {state.snapshots.length ? <div class="snap-grid">{state.snapshots.map((snap) => <SnapshotRow key={snap.resourceId} snapshot={snap} now={now} />)}</div> : <p class="muted small">Keine Kontingentdaten – der Anbieter meldet keine Limits und es wurde noch nicht gemessen (unbekannt).</p>}
+                <AvailabilityView availability={state.availability} />
               </div>
             ) : null}
           </div>

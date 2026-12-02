@@ -34,7 +34,7 @@ export const workers = signal<WorkerRecord[]>([]);
 export const usage = signal<UsageRow[]>([]);
 export const integrations = signal<InstalledIntegration[]>([]);
 /** Vorbelegung des Eingabefelds (Vorlagen, Befehlspalette). */
-export const composerPreset = signal<{ text: string; agent: boolean; modes: import('../core/types').ModeId[]; projectId?: string | null; autoSend?: boolean; repo?: import('../core/types').RepoChoice | null } | null>(null);
+export const composerPreset = signal<{ text: string; agent: boolean; modes: import('../core/types').ModeId[]; capabilities?: string[]; projectId?: string | null; autoSend?: boolean; repo?: import('../core/types').RepoChoice | null } | null>(null);
 export const quota = signal<{ reads: number; writes: number; day: string } | null>(null);
 export const workerRuntimeToday = signal<number | null>(null);
 export const vaultBlob = signal<VaultBlob | null>(null);
@@ -44,21 +44,23 @@ export const secrets = signal<VaultSecrets | null>(null);
 export const online = signal(typeof navigator === 'undefined' ? true : navigator.onLine);
 export const cloud = computed(() => db.value?.kind === 'firestore');
 
-export interface Toast { id: number; text: string; tone: 'info' | 'success' | 'error' }
+export interface Toast { id: number; tone: 'info' | 'success' | 'error'; title: string; text: string | null; details: string | null; at: string }
 export const toasts = signal<Toast[]>([]);
-/** Technische Browser-Meldungen in verständliches Deutsch übersetzen (Inhalt bleibt ehrlich, nur lesbar). */
-export function humanizeError(text: string) {
-  return text
-    .replace(/\b(TypeError: )?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)/gi, 'Keine Verbindung')
-    .replace(/\bAbortError\b:?/g, 'Abgebrochen');
-}
+/** Verlauf der letzten Meldungen (nur auf diesem Gerät, nicht gespeichert). */
+export const toastLog = signal<Toast[]>([]);
+import { humanizeError, splitMessage } from './messages';
+export { humanizeError, splitMessage };
 
 export function toast(text: string, tone: Toast['tone'] = 'info') {
-  text = humanizeError(text);
   const id = Date.now() + Math.random();
-  toasts.value = [...toasts.value, { id, text, tone }];
-  setTimeout(() => { toasts.value = toasts.value.filter((item) => item.id !== id); }, tone === 'error' ? 7000 : 4000);
+  const parts = splitMessage(text);
+  const item: Toast = { id, tone, ...parts, at: new Date().toISOString() };
+  toasts.value = [...toasts.value, item];
+  toastLog.value = [item, ...toastLog.value].slice(0, 30);
+  setTimeout(() => dismissToast(id), tone === 'error' ? 8000 : parts.text ? 5500 : 4000);
 }
+export function dismissToast(id: number) { toasts.value = toasts.value.filter((item) => item.id !== id); }
+
 
 export const effectiveSettings = computed<Settings>(() => {
   const value = settings.value;
@@ -253,7 +255,7 @@ export function applyTheme(theme: Settings['theme']) {
   const root = document.documentElement;
   if (theme === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', theme);
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', dark ? '#111715' : '#f3f5f1'));
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', dark ? '#0f1312' : '#f3f5f1'));
   try { localStorage.setItem('agentix-theme', theme); } catch { /* privater Modus */ }
 }
 effect(() => { if (typeof document !== 'undefined') applyTheme(settings.value.theme ?? 'system'); });

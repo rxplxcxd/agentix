@@ -432,11 +432,13 @@ function TaskItem({ node, depth, agents }: { node: TaskTreeNode; depth: number; 
       <button type="button" class="tree-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         <StatusPill status={task.status} />
         <span class="tree-title">{task.title}</span>
+        {task.prepared && !task.prepared.reviewed && task.status !== 'completed' ? <span class="pill prep-pill" title={`Von ${task.prepared.by} ohne Werkzeuge vorbereitet – wird von einem Modell mit Werkzeugen geprüft (${task.prepared.file})`}>vorbereitet · ungeprüft</span> : null}
         {progress?.total ? <span class="muted small">{progress.done}/{progress.total}</span> : null}
         <span class="muted small">P{task.priority}</span>
         <Icon name="down" size={14} class={`ev-chev ${open ? 'open' : ''}`} />
       </button>
       <Collapse open={open}>
+        {task.prepared ? <p class="run-note small"><Icon name="info" size={13} /> {task.prepared.kind === 'analysis' ? 'Analyse' : 'Umsetzungsentwurf'} von {task.prepared.by} (ohne Werkzeuge){task.prepared.reviewed ? ', geprüft' : ', noch ungeprüft'}: {task.prepared.summary.slice(0, 280)}</p> : null}
         <dl class="tree-detail">
           {task.description ? <><dt>Beschreibung</dt><dd>{task.description}</dd></> : null}
           <dt>Agent</dt><dd>{task.agentId ? agents.get(task.agentId)?.name ?? task.agentId : '–'}</dd>

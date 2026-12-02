@@ -148,7 +148,7 @@ async function trackDispatch(key: string, since: number, known: Set<number>) {
   }
 }
 
-export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; projectId: string | null; preferredModel: string | null; modelPolicy?: ModelPolicy | null; parentRunId?: string | null; workBranch?: string | null; displayText?: string; repo?: RepoChoice | null }) {
+export async function startAgentRun(input: { chatId: string; prompt: string; modes: ModeId[]; capabilities?: string[]; projectId: string | null; preferredModel: string | null; modelPolicy?: ModelPolicy | null; parentRunId?: string | null; workBranch?: string | null; displayText?: string; repo?: RepoChoice | null }) {
   const store = db.value; if (!store) throw new Error('Keine Datenbank verbunden.');
   if (store.kind !== 'firestore') throw new Error('Agentenaufträge brauchen die Cloud-Datenbank. Melde dich an.');
   const project = projects.value.find((item) => item.id === input.projectId) ?? null;
@@ -161,6 +161,7 @@ export async function startAgentRun(input: { chatId: string; prompt: string; mod
   const policy = input.modelPolicy ?? effectiveSettings.value.modelSwitch ?? null;
   if (policy) run.modelPolicy = policy;
   if (input.parentRunId) run.parentRunId = input.parentRunId;
+  if (input.capabilities?.length) run.capabilities = input.capabilities;
   const now = new Date().toISOString();
   const message: ChatMessage = { id: makeId('msg'), chatId: input.chatId, role: 'user', text: input.displayText ?? input.prompt, createdAt: now, runId: id, status: 'done' };
   await store.batch([

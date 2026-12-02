@@ -8,6 +8,14 @@ import { createRun } from '../../core/runs';
 import { VIZ_PROMPT, wantsViz } from '../../core/viz';
 import { modelDocId, type ChatMessage, type ModelRecord, type ProviderConfig, type RepoChoice } from '../../core/types';
 import { makeId } from '../../core/util';
+import type { ExecutionPlan } from '../../core/capabilities';
+import type { NumberedSource } from '../../core/chatContext';
+import { gatherChatContext, workerReady, type Attachment, type GatherResult } from './chatTools';
+
+/** Fähigkeiten und Anhänge einer Nachricht. */
+export interface ChatExtras { plan: ExecutionPlan | null; capabilities: string[]; attachments: Attachment[] }
+const NO_EXTRAS: ChatExtras = { plan: null, capabilities: [], attachments: [] };
+const userMeta = (extras: ChatExtras) => ({ ...(extras.capabilities.length ? { capabilities: extras.capabilities } : {}), ...(extras.attachments.length ? { attachments: extras.attachments.map((file) => ({ name: file.name, bytes: file.bytes })) } : {}) });
 import { db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
 import { analyzeFailure, HealthBook, type FailureClass } from '../../core/providers/health';
 
@@ -117,7 +125,7 @@ export async function recordChatFailure(model: ModelRecord, provider: ProviderCo
   return analysis;
 }
 
-export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean; phase?: 'routing' | 'waiting' | 'streaming' | 'retrying' | 'relay'; startedAt?: number; notice?: string | null }
+export interface StreamState { text: string; model: ModelRecord | null; error: string | null; done: boolean; phase?: 'routing' | 'gathering' | 'waiting' | 'streaming' | 'retrying' | 'relay'; startedAt?: number; notice?: string | null; steps?: string[]; sources?: NumberedSource[] }
 
 const shortLabel = (model: ModelRecord) => model.label.split('/').pop() ?? model.label;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -141,15 +149,17 @@ async function retireModel(model: ModelRecord) {
   void import('./modelHub').then((hub) => hub.syncModelCatalog()).catch(() => undefined);
 }
 
-function buildMessages(chatId: string, history: ChatMessage[], text: string, repo: RepoChoice | null = null) {
+function buildMessages(chatId: string, history: ChatMessage[], text: string, repo: RepoChoice | null = null, extra: string[] = []) {
   const recall = memoryContext(chatId, [text, ...history.slice(-2).map((message) => message.text.slice(0, 400))].join('\n'));
+  const gathered = extra.length > 0;
   const messages: ChatMsg[] = [
     { role: 'system', content: [
-      'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, Werkzeuge ausgeführt zu haben – im Chatmodus hast du keine Werkzeuge; für Arbeit an Dateien, Code oder Recherche gibt es den Agentenmodus.',
+      'Du bist Agentix, ein hilfreicher Assistent. Antworte präzise, gut strukturiert (Markdown) und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache oder wünscht es anders. Behaupte nie, selbst Werkzeuge ausgeführt, Dateien geändert oder Webseiten geöffnet zu haben.' + (gathered ? ' Agentix hat für diese Anfrage Daten gesammelt (unten) – nutze sie und nenne Lücken offen.' : ' Für Änderungen an Dateien, Code oder Abläufe mit Werkzeugen gibt es den Agentenmodus; für Recherche und Repository-Fragen die Fähigkeiten @Websuche, @DeepResearch und @Repository.'),
       personalizationPrompt(effectiveSettings.value.personalization, 'chat'),
       recall.prompt,
-      wantsViz(text) ? VIZ_PROMPT : '',
-      repo ? `In diesem Chat ist das GitHub-Repository ${repo.owner}/${repo.name} (Standardbranch ${repo.defaultBranch}) ausgewählt. Im Chatmodus kannst du seine Dateien nicht lesen – für Arbeit am Code den Agentenmodus empfehlen.` : '',
+      wantsViz(text) && !extra.includes(VIZ_PROMPT) ? VIZ_PROMPT : '',
+      repo && !gathered ? `In diesem Chat ist das GitHub-Repository ${repo.owner}/${repo.name} (Standardbranch ${repo.defaultBranch}) ausgewählt. Zum Lesen der Dateien im Chat: @Repository; für Änderungen den Agentenmodus.` : '',
+      ...extra,
     ].filter(Boolean).join('\n\n') },
     ...history.filter((message) => message.role !== 'system' && message.text && message.status !== 'blocked' && message.kind !== 'progress').slice(-24).map((message) => ({ role: message.role as 'user' | 'assistant', content: message.text })),
     { role: 'user', content: text },
@@ -161,16 +171,16 @@ function buildMessages(chatId: string, history: ChatMessage[], text: string, rep
  * Antwort über den Cloud-Worker für Anbieter, die keine Browser-Aufrufe erlauben. Die Antwort erscheint als normale
  * Chat-Nachricht, sobald der Worker fertig ist (Start eines GitHub-Workers dauert meist 30–60 s).
  */
-async function sendViaWorker(chatId: string, history: ChatMessage[], text: string, model: ModelRecord, onUpdate: (state: StreamState) => void, repo: RepoChoice | null): Promise<StreamState> {
+async function sendViaWorker(chatId: string, history: ChatMessage[], text: string, model: ModelRecord, onUpdate: (state: StreamState) => void, repo: RepoChoice | null, extras: ChatExtras = NO_EXTRAS, gathered: GatherResult | null = null): Promise<StreamState> {
   const store = db.value!;
   const startedAt = Date.now();
   if (store.kind !== 'firestore') { const state = { text: '', model, error: 'Antworten über den Cloud-Worker brauchen die Cloud-Datenbank – bitte anmelden.', done: true }; onUpdate(state); return state; }
-  const { messages } = buildMessages(chatId, history, text, repo);
+  const { messages } = buildMessages(chatId, history, text, repo, gathered?.system ?? []);
   const id = makeId('run');
   const run = createRun({ id, title: `Chat · ${text.split('\n')[0].slice(0, 70)}`, prompt: text, chatId, modes: [], preferredModel: model.id });
-  run.chatRelay = { modelKey: model.id, messages: messages.map((message) => ({ role: message.role as 'system' | 'user' | 'assistant', content: message.content })) };
+  run.chatRelay = { modelKey: model.id, messages: messages.map((message) => ({ role: message.role as 'system' | 'user' | 'assistant', content: message.content })), gather: gathered?.relay ?? null, capabilities: extras.capabilities };
   const now = new Date().toISOString();
-  const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done', runId: id, relay: true };
+  const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done', runId: id, relay: true, ...userMeta(extras) };
   await store.batch([
     { type: 'set', path: `runs/${id}`, data: run as unknown as Record<string, unknown> },
     { type: 'set', path: `chats/${chatId}/messages/${userMessage.id}`, data: userMessage as unknown as Record<string, unknown> },
@@ -194,23 +204,40 @@ async function sendViaWorker(chatId: string, history: ChatMessage[], text: strin
  * Limit, Störung, Verbindungsabbruch), antwortet automatisch das nächste geeignete kostenlose Modell – mit kurzem
  * Hinweis statt Fehlermeldung. Anbieter ohne Browser-Zugriff antworten über den Cloud-Worker.
  */
-export async function sendDirectMessage(chatId: string, history: ChatMessage[], text: string, preferredKey: string | null, onUpdate: (state: StreamState) => void, signal: AbortSignal, repo: RepoChoice | null = null) {
+export async function sendDirectMessage(chatId: string, history: ChatMessage[], text: string, preferredKey: string | null, onUpdate: (state: StreamState) => void, signal: AbortSignal, repo: RepoChoice | null = null, extras: ChatExtras = NO_EXTRAS) {
   const store = db.value!;
   const options = chatModelOptions();
   const preferredOption = preferredKey ? options.find((option) => option.model.id === preferredKey) ?? null : null;
   const relayTarget = preferredOption?.state === 'relay' ? preferredOption.model : (!options.some((option) => option.state === 'direct') ? options.find((option) => option.state === 'relay')?.model ?? null : null);
-  if (relayTarget) return sendViaWorker(chatId, history, text, relayTarget, onUpdate, repo);
+  // Fähigkeiten: Daten deterministisch sammeln, bevor das Modell gefragt wird (funktioniert auch ohne Tool Calling).
+  let gathered: GatherResult | null = null;
+  if (extras.plan && extras.plan.pipelines.length) {
+    const startedAt = Date.now();
+    onUpdate({ text: '', model: null, error: null, done: false, phase: 'gathering', startedAt, steps: [] });
+    const budgetModel = relayTarget ?? (await chooseChatModel(preferredKey)).chosen;
+    gathered = await gatherChatContext(extras.plan, text, budgetModel, { repo, attachments: extras.attachments, workerReady: workerReady() });
+    onUpdate({ text: '', model: null, error: null, done: false, phase: 'gathering', startedAt, steps: gathered.steps, sources: gathered.sources });
+    if (gathered.relay && !relayTarget) {
+      const relayModel = budgetModel && relayReason(providers.value.find((item) => item.id === budgetModel.providerId)!) === null ? budgetModel : options.find((option) => option.state === 'relay' || option.state === 'direct')?.model ?? null;
+      if (relayModel) return sendViaWorker(chatId, history, text, relayModel, onUpdate, repo, extras, gathered);
+      gathered.relay = null;
+      gathered.notes.push('Suche im Browser gesperrt und kein Cloud-Worker verfügbar.');
+    }
+  }
+  if (relayTarget) return sendViaWorker(chatId, history, text, relayTarget, onUpdate, repo, extras, gathered);
 
   const now = new Date().toISOString();
-  const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done' };
+  const userMessage: ChatMessage = { id: makeId('msg'), chatId, role: 'user', text, createdAt: now, status: 'done', ...userMeta(extras) };
   // Nicht auf die Server-Bestätigung warten: Der lokale Cache zeigt die Nachricht sofort, die Anfrage startet parallel.
   const saving = store.batch([
     { type: 'set', path: `chats/${chatId}/messages/${userMessage.id}`, data: userMessage as unknown as Record<string, unknown> },
     { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: now, updatedAt: now } },
   ]).catch((error) => { console.warn('Nachricht nicht gespeichert', error); });
   const startedAt = Date.now();
-  onUpdate({ text: '', model: null, error: null, done: false, phase: 'routing', startedAt });
-  const { messages, recall } = buildMessages(chatId, history, text, repo);
+  const sources = gathered?.sources ?? [];
+  onUpdate({ text: '', model: null, error: null, done: false, phase: 'routing', startedAt, sources });
+  const { messages, recall } = buildMessages(chatId, history, text, repo, gathered?.system ?? []);
+  const gatherNote = gathered?.notes.length ? gathered.notes.join(' · ') : null;
   const excluded: string[] = [];
   const notes: string[] = [];
   const retried = new Set<string>();
@@ -230,19 +257,19 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
     const provider = providers.value.find((item) => item.id === model.providerId)!;
     const template = providerTemplate(provider.templateId);
     const notice = notes.length ? notes.join(' · ') : null;
-    const state: StreamState = { text: '', model, error: null, done: false, phase: retried.has(model.id) ? 'retrying' : 'waiting', startedAt, notice };
+    const state: StreamState = { text: '', model, error: null, done: false, phase: retried.has(model.id) ? 'retrying' : 'waiting', startedAt, notice, sources };
     onUpdate({ ...state });
     try {
       const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
       const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; state.phase = 'streaming'; onUpdate({ ...state }); } }));
       state.text = response.text || state.text;
       // Eine leere Antwort ist kein Ergebnis – sichtbar melden statt einer leeren Sprechblase.
-      if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge nutzen – im Chatmodus gibt es keine. Für Arbeit mit Werkzeugen den Agentenmodus wählen.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
+      if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge aufrufen statt zu antworten. Für Recherche @Websuche nutzen, für Arbeit mit Dateien den Agentenmodus.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
       if (template && template.browserCors !== true) rememberCors(template.id, 'ok');
       state.done = true;
-      state.notice = notice ? `${notice} – geantwortet hat ${shortLabel(model)}.` : null;
+      state.notice = [notice ? `${notice} – geantwortet hat ${shortLabel(model)}.` : null, gatherNote].filter(Boolean).join(' · ') || null;
       onUpdate({ ...state });
-      const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, ...(recall.ids.length ? { memoryIds: recall.ids } : {}), ...(state.notice ? { notice: state.notice } : {}), status: 'done' };
+      const assistant: ChatMessage = { id: makeId('msg'), chatId, role: 'assistant', text: state.text, createdAt: new Date().toISOString(), providerId: model.providerId, model: model.modelId, usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens }, ...(recall.ids.length ? { memoryIds: recall.ids } : {}), ...(state.notice ? { notice: state.notice } : {}), ...(sources.length ? { sources: sources.map(({ n, title, url, origin }) => ({ n, title, url, origin })) } : {}), ...(extras.capabilities.length ? { capabilities: extras.capabilities } : {}), status: 'done' };
       await store.batch([
         { type: 'set', path: `chats/${chatId}/messages/${assistant.id}`, data: assistant as unknown as Record<string, unknown> },
         { type: 'update', path: `chats/${chatId}`, data: { lastMessageAt: assistant.createdAt, updatedAt: assistant.createdAt } },

@@ -18,6 +18,14 @@ const targets = {
   cohere: 'https://api.cohere.ai/compatibility/v1/chat/completions',
   'github-app-manifest': 'https://api.github.com/app-manifests/test/conversions',
   'fcm-registration': 'https://fcmregistrations.googleapis.com/v1/projects/x/registrations',
+  // Chat-Werkzeuge im Browser (Recherche, Transkription) – entscheidet, ob ohne Cloud-Worker möglich
+  'groq-stt': 'https://api.groq.com/openai/v1/audio/transcriptions',
+  'openai-compatible-stt (mistral)': 'https://api.mistral.ai/v1/audio/transcriptions',
+  tavily: 'https://api.tavily.com/search',
+  'brave-search': 'https://api.search.brave.com/res/v1/web/search?q=test',
+  'wikipedia (origin=*)': 'https://de.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srsearch=test',
+  'jina-reader': 'https://r.jina.ai/https://example.com',
+  'github-api': 'https://api.github.com/user/repos',
 };
 const rows = [];
 for (const [id, url] of Object.entries(targets)) {

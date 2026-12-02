@@ -1,13 +1,16 @@
 import { signal } from '@preact/signals';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { navigate, route, useMedia } from './hooks';
 import { authErrorMessage, completeGoogleRedirect, firebaseConfigured, googleRedirectUri, resetPassword, signInEmail, signInGoogle, signInGoogleRedirect, signOutUser } from './services/firebase';
 import { resumeStalledRuns } from './services/runs';
-import { chatLimit, loadMoreChats, chats, cloud, dataError, db, effectiveSettings, integrations, lockVault, online, runs, saveSettings, secrets, toast, toasts, user, vaultBlob } from './state';
+import { chatLimit, loadMoreChats, chats, cloud, dataError, db, effectiveSettings, integrations, lockVault, online, runs, saveSettings, secrets, dismissToast, toast, toasts, user, vaultBlob, type Toast } from './state';
 import type { Chat } from '../core/types';
 import { Icon } from './ui/icons';
 import { BootScreen } from './ui/boot';
-import { Button, Field, Menu, MenuItem, Sheet } from './ui/primitives';
+import { Button, Field, Menu, MenuItem, Sheet, useConfirm } from './ui/primitives';
+import { useLongPress } from './ui/longPress';
+import { deleteChat } from './services/chatAdmin';
+import { errorMessage } from '../core/util';
 import { SECTION_BY_PAGE, SettingsHome, SettingsShell, type SettingsSection } from './views/settingsShell';
 import { ChatView } from './views/chat';
 import { lazy, Suspense } from 'preact/compat';
@@ -54,21 +57,42 @@ function groupChats(list: Chat[], now = new Date()) {
   return [...groups.entries()];
 }
 
-function ChatItem({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen: () => void }) {
+function ChatItem({ chat, active, onOpen, onDelete }: { chat: Chat; active: boolean; onOpen: () => void; onDelete: (chat: Chat) => void }) {
   const [renaming, setRenaming] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const press = useLongPress(() => more.current?.click());
   const [title, setTitle] = useState(chat.title);
   const live = runs.value.some((run) => run.chatId === chat.id && run.status === 'running');
   const save = async () => { setRenaming(false); const next = title.trim().slice(0, 120); if (next && next !== chat.title) await db.value?.update(`chats/${chat.id}`, { title: next }); };
   if (renaming) return <form class="chat-item renaming" onSubmit={(event) => { event.preventDefault(); void save(); }}><input value={title} autoFocus aria-label="Chat umbenennen" onInput={(event) => setTitle((event.target as HTMLInputElement).value)} onBlur={() => void save()} onKeyDown={(event) => { if (event.key === 'Escape') { setTitle(chat.title); setRenaming(false); } }} /></form>;
   return (
     <div class={`chat-item ${active ? 'active' : ''}`}>
-      <button type="button" class="chat-open" onClick={onOpen} title={chat.title}>{live ? <span class="run-orb running" aria-label="Agent arbeitet" /> : null}<span class="clamp1">{chat.title}</span></button>
-      <Menu label={`Aktionen für ${chat.title}`} placement="bottom-end" class="chat-menu" trigger={({ open, toggle }) => <button type="button" class={`chat-more ${open ? 'open' : ''}`} aria-label={`Optionen für ${chat.title}`} onClick={toggle}><Icon name="more" size={16} /></button>}>
+      <button type="button" class="chat-open" onClick={() => { if (!press.consumed()) onOpen(); }} title={chat.title} onPointerDown={press.onPointerDown} onPointerMove={press.onPointerMove} onPointerUp={press.onPointerUp} onPointerCancel={press.onPointerCancel} onPointerLeave={press.onPointerLeave} onContextMenu={press.onContextMenu}>{live ? <span class="run-orb running" aria-label="Agent arbeitet" /> : null}<span class="clamp1">{chat.title}</span></button>
+      <Menu label={`Aktionen für ${chat.title}`} placement="bottom-end" class="chat-menu" trigger={({ open, toggle }) => <button type="button" ref={more} class={`chat-more ${open ? 'open' : ''}`} aria-label={`Optionen für ${chat.title}`} onClick={toggle}><Icon name="more" size={16} /></button>}>
         {(close) => <>
           <MenuItem icon="pen" onSelect={() => { close(); setTitle(chat.title); setRenaming(true); }}>Umbenennen</MenuItem>
           <MenuItem icon="archive" onSelect={() => { close(); void db.value?.update(`chats/${chat.id}`, { archived: true }).then(() => { toast('Chat archiviert.', 'success'); if (active) navigate('chat'); }); }}>Archivieren</MenuItem>
+          <MenuItem icon="trash" danger onSelect={() => { close(); onDelete(chat); }}>Löschen</MenuItem>
         </>}
       </Menu>
+    </div>
+  );
+}
+
+/** Meldung: kurzer Titel, eine Zeile Erklärung, Technisches aufklappbar (kopierbar). */
+function ToastView({ item }: { item: Toast }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  return (
+    <div class={`toast toast-${item.tone} ${item.text || item.details ? 'rich' : ''} ${open ? 'open' : ''}`} role={item.tone === 'error' ? 'alert' : undefined}>
+      <Icon name={item.tone === 'error' ? 'alert' : item.tone === 'success' ? 'check' : 'info'} size={15} />
+      <div class="toast-body">
+        <strong class="toast-title">{item.title}</strong>
+        {item.text ? <span class="toast-text">{item.text}</span> : null}
+        {item.details ? <button type="button" class="toast-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Weniger' : 'Details'}</button> : null}
+        {item.details && open ? <div class="toast-details"><p>{item.details}</p><button type="button" class="toast-more" onClick={() => void navigator.clipboard?.writeText(item.details!).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? 'Kopiert' : 'Kopieren'}</button></div> : null}
+      </div>
+      {item.tone === 'error' || open ? <button type="button" class="toast-close" aria-label="Meldung schließen" onClick={() => dismissToast(item.id)}><Icon name="close" size={13} /></button> : null}
     </div>
   );
 }
@@ -138,8 +162,20 @@ function Sidebar({ onNavigate, onSearch, onLogin, onVault, rail = false, onToggl
   const [query, setQuery] = useState('');
   const list = chats.value.filter((chat) => !chat.archived && String(chat.title ?? '').toLowerCase().includes(query.toLowerCase()));
   const go = (page: string, id?: string) => { navigate(page, id); onNavigate(); };
+  const { ask, dialog } = useConfirm();
+  const removeChat = async (chat: Chat) => {
+    const running = runs.value.some((run) => run.chatId === chat.id && ['running', 'ready', 'waiting'].includes(run.status));
+    const ok = await ask('Chat löschen?', `„${chat.title}“ und alle Nachrichten werden endgültig gelöscht.${running ? ' Ein laufender Agentenauftrag arbeitet weiter; sein Ergebnis bleibt unter „Aufträge“.' : ' Agentenaufträge bleiben unter „Aufträge“ erhalten.'} Projekte sind nicht betroffen.`, 'Endgültig löschen', true);
+    if (!ok) return;
+    try {
+      const { messages } = await deleteChat(chat.id);
+      toast(`Chat gelöscht (${messages} Nachricht${messages === 1 ? '' : 'en'}).`, 'success');
+      if (current.page === 'chat' && current.id === chat.id) navigate('chat');
+    } catch (error) { toast(`Löschen fehlgeschlagen: ${errorMessage(error)}`, 'error'); }
+  };
   return (
     <nav class={`sidebar ${rail ? 'rail' : ''}`} aria-label="Hauptnavigation">
+      {dialog}
       <div class="side-head">
         {rail ? <button type="button" class="brand-mark as-btn" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden" onClick={onToggleRail}><Icon name="logo" size={18} /></button>
           : <button type="button" class="brand" onClick={() => go('chat')} aria-label="Agentix – neuer Chat"><span class="brand-mark"><Icon name="logo" size={18} /></span><span class="brand-name">Agentix</span></button>}
@@ -166,7 +202,7 @@ function Sidebar({ onNavigate, onSearch, onLogin, onVault, rail = false, onToggl
             {list.length ? groupChats(list).map(([label, items]) => (
               <div class="chat-group" key={label}>
                 <div class="side-title">{label}</div>
-                {items.map((chat) => <ChatItem key={chat.id} chat={chat} active={current.page === 'chat' && current.id === chat.id} onOpen={() => go('chat', chat.id)} />)}
+                {items.map((chat) => <ChatItem key={chat.id} chat={chat} active={current.page === 'chat' && current.id === chat.id} onOpen={() => go('chat', chat.id)} onDelete={(item) => void removeChat(item)} />)}
               </div>
             )) : <p class="muted small pad">{query ? 'Keine Treffer.' : 'Deine Chats erscheinen hier.'}</p>}
             {chats.value.length >= chatLimit.value && !query ? <button type="button" class="link small pad" onClick={loadMoreChats}>Ältere Chats laden</button> : null}
@@ -267,7 +303,7 @@ export function App() {
           <Suspense fallback={<div class="content"><div class="page-skeleton"><i /><i /><i /></div></div>}>{inSettings ? <SettingsShell section={section}>{page}</SettingsShell> : page}</Suspense>
         </div>
       </main>
-      <div class="toasts" role="status" aria-live="polite">{toasts.value.slice(-2).map((item) => <div key={item.id} class={`toast toast-${item.tone}`}><Icon name={item.tone === 'error' ? 'alert' : item.tone === 'success' ? 'check' : 'info'} size={15} /><span>{item.text}</span></div>)}</div>
+      <div class="toasts" role="status" aria-live="polite">{toasts.value.slice(-2).map((item) => <ToastView key={item.id} item={item} />)}</div>
       <AuthSheet open={auth} onClose={() => setAuth(false)} />
       {palette ? <Suspense fallback={null}><CommandPalette open={palette} onClose={() => setPalette(false)} onVault={() => setVault(true)} /></Suspense> : null}
       <Sheet open={vault} title="Schlüsseltresor" onClose={() => setVault(false)}><VaultUnlock onDone={() => setVault(false)} /></Sheet>

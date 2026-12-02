@@ -91,6 +91,11 @@ export const VIZ_ANSWER = [
 
 export const mainScript: Script = (messages, { system }) => {
   if (messages.at(-1)?.role === 'user' && String(messages.at(-1)?.content).includes('Sparrechner')) return { text: VIZ_ANSWER };
+  // Fähigkeit @Websuche: Antwort nur, wenn Agentix Quellen in den Kontext gelegt hat (kein Tool Calling nötig).
+  if (messages.at(-1)?.role === 'user' && String(messages.at(-1)?.content).includes('Everest')) {
+    const all = messages.map((message) => String(message.content ?? '')).join('\n');
+    return { text: all.includes('<sources>') && all.includes('8848') ? 'Der Mount Everest ist 8848 m hoch [1].' : 'KEINE QUELLEN ERHALTEN' };
+  }
   if (system.includes('Testing Agent')) {
     const results = toolResults(messages);
     if (!results.some((result) => result.call?.name === 'run_python')) return { text: 'Ich führe die Auswertung aus.', calls: [{ name: 'run_python', args: { code: PNG_SCRIPT } }] };

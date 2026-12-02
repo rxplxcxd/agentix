@@ -86,14 +86,15 @@ beforeAll(async () => {
   git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git'); git(tmp, 'clone', '-q', 'origin.git', 'seed');
   await fs.writeFile(path.join(tmp, 'seed', 'README.md'), '# agentix-workspace\n'); git(path.join(tmp, 'seed'), 'add', '.'); git(path.join(tmp, 'seed'), 'commit', '-q', '-m', 'init'); git(path.join(tmp, 'seed'), 'push', '-q', 'origin', 'main');
   model = await startScriptedModel(mainScript, { delayMs: 150 });
-  browser = await chromium.launch();
+  // Simuliertes Mikrofon (Sinuston) für den Diktat-Test; Berechtigungsdialoge werden automatisch bestätigt.
+  browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   const context = await browser.newContext({ ...devices['iPhone 15 Pro'], deviceScaleFactor: 2, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
   page = await context.newPage();
   page.on('pageerror', (error: Error) => errors.push(`pageerror: ${error.message}`));
   page.on('console', (message: { type(): string; text(): string }) => { if (message.type() === 'error' && !/ERR_TUNNEL|Failed to load resource|ERR_NAME_NOT_RESOLVED/.test(message.text())) errors.push(message.text()); });
 
   // ── Test-Doppelgänger: GitHub-REST-API ──
-  await page.route('https://api.github.com/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.context().route('https://api.github.com/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
     const request = route.request(); const url = new URL(request.url()); const method = request.method();
     const json = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: body === null ? '' : JSON.stringify(body) });
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
@@ -126,7 +127,7 @@ beforeAll(async () => {
     return json(404, { message: `Test-Doppelgänger: ${method} ${p} nicht definiert` });
   });
   // ── Test-Doppelgänger: Modellanbieter (HTTPS-Endpunkt → lokaler Skript-Server) ──
-  await page.route('https://llm.e2e.test/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.context().route('https://llm.e2e.test/**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     // Eingestelltes Modell: Anbieter antwortet 404 (wie Google bei gemini-2.5-flash für neue Nutzer).
@@ -254,6 +255,124 @@ describe('Agentix im Browser (iPhone)', () => {
     await shot('06b-schreibmaschine');
   }, 60_000);
 
+  it('Fähigkeiten: @-Menü, Websuche im Chat ohne Agentenmodus mit Quellen, @Coding aktiviert und deaktiviert den Agentenmodus', async () => {
+    // Test-Doppelgänger für Wikipedia (CORS über origin=*), damit der Test nicht vom Internet abhängt.
+    await page.route('https://*.wikipedia.org/w/api.php**', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      const url = new URL(route.request().url());
+      const headers = { 'access-control-allow-origin': '*' };
+      if (url.searchParams.get('origin') !== '*') return route.fulfill({ status: 400, headers, json: { error: 'origin fehlt' } });
+      if (url.searchParams.get('list') === 'search') return route.fulfill({ headers, json: { query: { search: [{ title: 'Mount Everest' }] } } });
+      return route.fulfill({ headers, json: { query: { pages: { 1: { title: 'Mount Everest', extract: 'Der Mount Everest ist mit 8848 Metern der höchste Berg der Erde.' } } } } });
+    });
+    await page.goto(`${BASE}#/chat`);
+    const box = page.getByLabel('Nachricht', { exact: true });
+    await box.click();
+    await box.pressSequentially('@Web');
+    const menu = page.locator('.mention-menu');
+    await menu.waitFor();
+    expect(await menu.locator('.mention-item').first().innerText()).toContain('@Websuche');
+    await shot('06f-erwaehnung-menue');
+    await page.keyboard.press('Enter');
+    await page.locator('.cap-chip', { hasText: 'Websuche' }).waitFor();
+    expect(await box.inputValue()).toBe('');
+    expect(await page.locator('.agent-toggle').getAttribute('aria-pressed')).toBe('false');
+    const before = model.requests.length;
+    await box.fill('Wie hoch ist der Mount Everest?');
+    await page.getByRole('button', { name: 'Senden' }).click();
+    const answer = page.locator('.msg-assistant').last();
+    await answer.locator('.sources').waitFor({ timeout: 30_000 });
+    expect(await answer.locator('.sources').innerText()).toContain('Mount Everest');
+    await expect.poll(() => answer.locator('.prose').innerText(), { timeout: 20_000 }).toContain('8848 m hoch');
+    // Die Chat-Anfrage (nicht der nachgelagerte Gedächtnis-Aufruf) enthält die gesammelten Quellen.
+    const request = model.requests.slice(before).find((item) => JSON.stringify(item.messages.at(-1)).includes('Everest'))!;
+    expect(JSON.stringify(request.messages)).toContain('<sources>');
+    expect(request.tools).toEqual([]); // keine Werkzeuge nötig – auch schwache Modelle können das
+    await page.locator('.msg-user .cap-tag', { hasText: 'Websuche' }).last().waitFor();
+    // Agent-Fähigkeit schaltet den Agentenmodus ein – und beim Entfernen wieder aus
+    await box.click();
+    await box.pressSequentially('@Cod');
+    await page.locator('.mention-item', { hasText: '@Coding' }).click();
+    await page.locator('.toast', { hasText: 'Agentenmodus wurde aktiviert' }).waitFor();
+    expect(await page.locator('.agent-toggle').getAttribute('aria-pressed')).toBe('true');
+    await shot('06g-faehigkeit-agent');
+    await page.locator('.cap-chip', { hasText: 'Coding' }).click();
+    expect(await page.locator('.agent-toggle').getAttribute('aria-pressed')).toBe('false');
+    await page.locator('.cap-chip', { hasText: 'Websuche' }).click();
+    await page.unroute('https://*.wikipedia.org/w/api.php**');
+  }, 90_000);
+
+  it('Diktat ohne Live-Erkennung (wie iOS-Home-Bildschirm-App): Aufnahme mit echtem Pegel, Transkription, Fehler + Wiederholung, Berechtigung verweigert', async () => {
+    const tab = await page.context().newPage();
+    try {
+      // Wie in der iOS-PWA: keine nutzbare Web-Speech-Erkennung → Agentix muss aufnehmen und transkribieren.
+      await tab.addInitScript(() => { const w = window as unknown as Record<string, unknown>; delete w.SpeechRecognition; delete w.webkitSpeechRecognition; });
+      const uploads: Array<{ size: number; type: string; model: string | null; method: string }> = [];
+      const logs: string[] = [];
+      tab.on('console', (message: any) => logs.push(`${message.type()}: ${message.text()}`.slice(0, 200))); // eslint-disable-line @typescript-eslint/no-explicit-any
+      let failNext = true;
+      await tab.route('https://api.groq.com/openai/v1/audio/transcriptions', async (route: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+        const body: Buffer = route.request().postDataBuffer() ?? Buffer.alloc(0);
+        const text = body.toString('latin1');
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'POST' } });
+        uploads.push({ method: route.request().method(), size: body.length, type: /Content-Type: (audio\/[\w.+-]+)/.exec(text)?.[1] ?? '', model: /name="model"\r\n\r\n([^\r]+)/.exec(text)?.[1] ?? null });
+        if (failNext) { failNext = false; return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'überlastet' }); }
+        return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { text: 'Hallo von der Aufnahme' } });
+      });
+      await tab.goto(`${BASE}#/chat`);
+      const unlock = tab.getByRole('button', { name: 'Tresor entsperren' });
+      if (await unlock.isVisible().catch(() => false)) {
+        await unlock.click();
+        const vaultSheet = tab.locator('.sheet', { hasText: 'Schlüsseltresor' });
+        await vaultSheet.getByLabel('Passphrase', { exact: true }).fill('meine-tresor-passphrase');
+        await vaultSheet.getByRole('button', { name: 'Entsperren' }).click();
+        await vaultSheet.waitFor({ state: 'detached' });
+      }
+      // Ohne Transkriptionsdienst: ehrlicher Hinweis statt eines Mikrofons, das nichts tut.
+      const mic = tab.locator('button.mic');
+      await expect.poll(() => mic.getAttribute('class')).toContain('needs-setup');
+      await mic.click();
+      await tab.locator('.toast', { hasText: 'Transkriptionsdienst' }).waitFor();
+      // Groq einrichten (kostenlos, Browser-Aufrufe erlaubt)
+      await tab.goto(`${BASE}#/setup`);
+      const stepEl = tab.locator('.step').filter({ has: tab.locator('.step-head', { hasText: 'KI-Provider' }) });
+      if ((await stepEl.locator('.step-head').getAttribute('aria-expanded')) !== 'true') await stepEl.locator('.step-head').click();
+      // Neuer Tab: Tresor ist gesperrt – direkt im Schritt entsperren.
+      const pass = stepEl.getByLabel('Passphrase', { exact: true });
+      if (await pass.isVisible().catch(() => false)) { await pass.fill('meine-tresor-passphrase'); await stepEl.getByRole('button', { name: 'Entsperren' }).click(); }
+      await stepEl.locator('.provider-head', { hasText: 'Groq' }).click();
+      const form = stepEl.locator('.provider-form');
+      await form.locator('input[type=password]').fill('gsk_e2e_test');
+      if (await form.locator('label.confirm input').count()) await form.locator('label.confirm input').check();
+      await form.getByRole('button', { name: 'Speichern' }).click();
+      await form.getByText(/Gespeichert/).waitFor();
+      await tab.goto(`${BASE}#/chat`);
+      await expect.poll(() => mic.getAttribute('class')).not.toContain('needs-setup');
+      // Aufnahme 1: Dienst überlastet → Aufnahme bleibt erhalten
+      await mic.click();
+      await tab.getByRole('button', { name: 'Aufnahme beenden und transkribieren' }).waitFor();
+      await expect.poll(() => mic.evaluate((el: HTMLElement) => Number(el.style.getPropertyValue('--lvl'))), { timeout: 5000 }).toBeGreaterThan(0); // echter Pegel vom (simulierten) Mikrofon
+      await tab.waitForTimeout(1500);
+      await mic.click();
+      await tab.locator('.toast', { hasText: 'Die Aufnahme bleibt erhalten' }).waitFor({ timeout: 20_000 }).catch(async (error: unknown) => {
+        throw new Error(`${String(error).slice(0, 120)} | Meldungen: ${JSON.stringify(await tab.locator('.toast').allInnerTexts())} | Uploads: ${uploads.length} | Mikrofon: ${await mic.getAttribute('class')} ${await mic.getAttribute('aria-label')} | Uploads: ${JSON.stringify(uploads)} | Konsole: ${logs.slice(-8).join(' || ')}`);
+      });
+      // Erneut tippen: dieselbe Aufnahme wird gesendet, Text landet bearbeitbar im Feld
+      await mic.click();
+      await expect.poll(() => tab.getByLabel('Nachricht', { exact: true }).inputValue(), { timeout: 20_000 }).toBe('Hallo von der Aufnahme');
+      expect(uploads.length).toBe(2);
+      expect(uploads[0].size).toBeGreaterThan(1200);
+      expect(uploads[1].size).toBe(uploads[0].size);
+      expect(uploads[0].model).toBe('whisper-large-v3-turbo');
+      expect(uploads[0].type).toMatch(/^audio\//);
+      await tab.screenshot({ path: path.join(SHOTS, '06h-diktat.png') });
+      // Berechtigung verweigert → verständliche Meldung
+      await tab.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError')); });
+      await tab.getByLabel('Nachricht', { exact: true }).fill('');
+      await mic.click();
+      await tab.locator('.toast', { hasText: 'Mikrofonzugriff nicht erlaubt' }).waitFor();
+    } finally { await tab.close(); }
+  }, 120_000);
+
   it('Interaktive Darstellungen im Chat: Rechner mit Reglern, Tabelle sortieren, Zurücksetzen', async () => {
     await page.goto(`${BASE}#/chat`);
     await page.getByLabel('Nachricht').fill('Zeig mir einen Sparrechner und meine Kosten');
@@ -313,7 +432,7 @@ describe('Agentix im Browser (iPhone)', () => {
   it('Agentenauftrag: Live-Timeline, Worker-Abbruch, Recovery, Ergebnis', async () => {
     // Für den Runner zeigt der Endpunkt auf den lokalen Skript-Server (der Browser nutzt weiter die HTTPS-Adresse über den Test-Doppelgänger).
     await page.goto(`${BASE}#/chat`);
-    await page.getByRole('button', { name: 'Arbeitsmodus wählen' }).click();
+    await page.getByRole('button', { name: 'Fähigkeiten und Optionen' }).click();
     await page.getByText('Agentenmodus (Cloud-Worker)').click();
     await page.getByRole('button', { name: 'Fertig' }).click();
     const uidValue = await until(async () => {
@@ -591,7 +710,7 @@ describe('Agentix im Browser (iPhone)', () => {
       // Vorlage speichern und wiederverwenden
       await page.goto(`${BASE}#/chat`);
       await page.getByLabel('Nachricht').fill('Fasse die offenen Termine im Teamkalender zusammen.');
-      await page.getByRole('button', { name: 'Arbeitsmodus wählen' }).click();
+      await page.getByRole('button', { name: 'Fähigkeiten und Optionen' }).click();
       await page.getByRole('button', { name: 'Als Vorlage speichern' }).click();
       await page.getByText(/Vorlage „Fasse die offenen Termine/).first().waitFor();
       await page.getByLabel('Nachricht').fill('');

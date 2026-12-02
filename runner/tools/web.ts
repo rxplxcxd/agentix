@@ -124,3 +124,37 @@ export const webTools: ToolImplementation[] = [
     },
   },
 ];
+
+/**
+ * Quellen für eine Chat-Antwort sammeln (ohne Modell): Suche über alle verfügbaren Dienste, danach die besten Treffer
+ * vollständig lesen. Wird vom Worker genutzt, wenn ein Suchdienst im Browser per CORS gesperrt ist.
+ */
+export async function gatherWebSources(queries: string[], secrets: Record<string, string>, kind: 'web' | 'research', signal?: AbortSignal): Promise<{ docs: Array<{ title: string; url: string | null; text: string; origin: string }>; used: string[]; errors: string[] }> {
+  const hits: SearchHit[] = []; const used = new Set<string>(); const errors: string[] = [];
+  for (const query of queries.slice(0, kind === 'research' ? 3 : 1)) {
+    const attempts: Array<[string, () => Promise<SearchHit[]>]> = [];
+    if (secrets.TAVILY_API_KEY) attempts.push(['Tavily', () => searchTavily(query, 6, secrets.TAVILY_API_KEY)]);
+    if (secrets.BRAVE_API_KEY) attempts.push(['Brave', () => searchBrave(query, 6, secrets.BRAVE_API_KEY)]);
+    if (secrets.SEARXNG_URL) attempts.push(['SearXNG', () => searchSearxng(query, 6, secrets.SEARXNG_URL)]);
+    attempts.push(['Wikipedia', () => searchWikipedia(query, 3, /[äöüß]/i.test(query) ? 'de' : 'en')]);
+    for (const [name, attempt] of attempts) {
+      try { const result = await attempt(); hits.push(...result); used.add(name); if (name !== 'Wikipedia' && result.length) break; } catch (error) { errors.push(`${name}: ${(error as Error).message}`); }
+    }
+  }
+  const unique = [...new Map(hits.map((hit) => [hit.url, hit])).values()].slice(0, kind === 'research' ? 8 : 5);
+  const docs = await Promise.all(unique.map(async (hit) => {
+    try {
+      const url = await assertPublicUrl(hit.url, true);
+      const response = await fetch(url, { redirect: 'follow', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AgentixResearch/1.0)', Accept: 'text/html,text/plain;q=0.9,*/*;q=0.5' } });
+      await assertPublicUrl(response.url, true);
+      const type = response.headers.get('content-type') ?? '';
+      if (!response.ok || !/html|text|json/.test(type)) throw new Error(`HTTP ${response.status}`);
+      const body = (await response.text()).slice(0, 2_000_000);
+      const parsed = type.includes('html') ? htmlToText(body, response.url) : { title: '', text: body };
+      return { title: parsed.title || hit.title, url: response.url, text: parsed.text.slice(0, 20_000), origin: hit.source };
+    } catch {
+      return { title: hit.title, url: hit.url, text: hit.snippet, origin: `${hit.source} (nur Auszug)` };
+    }
+  }));
+  return { docs, used: [...used], errors };
+}

@@ -83,7 +83,7 @@ export interface SupervisorState {
 }
 
 /** Gespeicherte Arbeitsabläufe (Vorlagen) für wiederkehrende Aufträge. */
-export interface WorkflowTemplate { id: string; title: string; prompt: string; agent: boolean; modes: ModeId[]; projectId: string | null; modelPolicy: ModelPolicy | null; createdAt: string }
+export interface WorkflowTemplate { id: string; title: string; prompt: string; agent: boolean; modes: ModeId[]; capabilities?: string[]; projectId: string | null; modelPolicy: ModelPolicy | null; createdAt: string }
 
 /** Web-Push (keine Geheimwerte: VAPID-Schlüssel ist öffentlich; Service-Account liegt nur als Actions-Secret vor). */
 export interface PushSettings { vapidKey?: string | null; serviceAccount?: { clientEmail: string; projectId: string; uploadedAt: string } | null; testedAt?: string | null }
@@ -190,6 +190,12 @@ export interface ChatMessage {
   relay?: boolean;
   /** Kurzer Hinweis zur Antwort, z. B. automatischer Modellwechsel nach einem Ausfall. */
   notice?: string;
+  /** Aktive Fähigkeiten (@-Erwähnungen) dieser Nachricht. */
+  capabilities?: string[];
+  /** Belegte Quellen (Websuche, Repository, Dateien) – deterministisch gesammelt, nicht vom Modell erfunden. */
+  sources?: Array<{ n: number; title: string; url: string | null; origin: string }>;
+  /** Angehängte Dateien (nur Name und Größe; Inhalt wird nicht gespeichert). */
+  attachments?: Array<{ name: string; bytes: number }>;
 }
 
 export interface RunControl {
@@ -214,6 +220,8 @@ export interface Run {
   chatId: string | null;
   repo: RepoRef | null;
   modes: ModeId[];
+  /** Vom Nutzer aktivierte Fähigkeiten (@-Erwähnungen) – Werkzeuge werden vorab geladen. */
+  capabilities?: string[];
   status: TaskStatus;
   priority: number;
   preferredModel: string | null;
@@ -230,7 +238,7 @@ export interface Run {
   /** Folgeauftrag: setzt auf dem Ergebnis und Arbeitsbranch dieses Auftrags auf. */
   parentRunId?: string | null;
   /** Reine Chat-Antwort über den Worker (Anbieter ohne Browser-Zugriff): ein Modellaufruf, keine Werkzeuge. */
-  chatRelay?: { modelKey: string; messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> } | null;
+  chatRelay?: { modelKey: string; messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; gather?: { kind: 'web' | 'research'; queries: string[]; budgetChars: number } | null; capabilities?: string[] } | null;
   /** Letzter Abbruch eines Workers vor/bei der Übernahme (für die Anzeige in der App). */
   workerError?: { at: string; message: string; runUrl: string | null; workerId: string | null } | null;
   supervisor?: SupervisorState;
@@ -268,6 +276,8 @@ export interface TaskNode {
   error: string | null;
   log: Array<{ at: string; text: string }>;
   startedAt: string | null; endedAt: string | null; createdAt: string; updatedAt: string;
+  /** Von einem Modell ohne Werkzeuge vorbereitet (ungeprüft), bis ein Modell mit Werkzeugen es übernimmt. */
+  prepared?: { by: string; at: string; file: string; kind: 'analysis' | 'draft'; summary: string; validated: boolean; reviewed: boolean } | null;
 }
 
 export type EventKind = 'status' | 'message' | 'plan' | 'task' | 'tool' | 'file' | 'checkpoint' | 'subagent' | 'resource' | 'error' | 'approval' | 'artifact' | 'worker' | 'model' | 'handoff' | 'integration';

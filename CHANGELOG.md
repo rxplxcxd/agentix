@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.11.0 – 02.12.2026 (Runner 1.10.0)
+- **Fähigkeiten statt Zwang zum Agentenmodus:** zentrale Registry; Websuche, Deep Research, Repository lesen, Modelle vergleichen, exakt rechnen, Dateien analysieren, Visualisieren, Planen, Übersetzen und Zusammenfassen laufen direkt im Chat mit dem gewählten Modell – auch ohne Tool Calling. Agentix sammelt die Daten vorher selbst; Quellen erscheinen unter der Antwort.
+- **@-Erwähnungen:** „@“ im Eingabefeld öffnet die Fähigkeiten (Suche, Tastatur, Touch). Coding, Debugging, Blender & Co. schalten den Agentenmodus automatisch ein („Agentenmodus wurde aktiviert, da diese Funktion autonome Werkzeugausführung benötigt.“) und beim Entfernen wieder aus. Das gewählte Modell bleibt, wenn es Werkzeuge kann.
+- **Weiterarbeiten ohne Modell mit Werkzeugen:** Ist keines frei, bereitet ein Modell ohne Werkzeuge Analysen und Umsetzungsentwürfe vor (Agentix liest die Dateien selbst). Die Ergebnisse bleiben als „vorbereitet · ungeprüft“ markiert, bis ein Modell mit Werkzeugen sie prüft. Danach pausiert der Auftrag mit klarer Begründung bis zum nächsten Reset.
+- **Ehrliche Limits:** Sperren nach Anbieterantworten und Kontingent-Messwerte ergeben eine gemeinsame Anzeige. Limitarten werden getrennt angezeigt, jede Reset-Zeit nennt ihre Herkunft (Anbieter, Dokumentation, Agentix-Wartezeit oder Schätzung).
+- **Diktat in der iPhone-App:** Wo die Live-Erkennung gesperrt ist (Home-Bildschirm-App), nimmt Agentix echt auf und lässt kostenlos über Groq Whisper oder Gemini transkribieren. Die Pegelanzeige folgt dem echten Mikrofon, Fehler werden verständlich gemeldet, die Aufnahme bleibt bei Netzfehlern erhalten.
+- **Chats löschen** (mit Bestätigung), **langes Drücken** öffnet das Chat-Menü, **Profil bleibt unten** in der Seitenleiste fixiert.
+- **Dark Mode** matt und ruhig statt Neon. **Meldungen** mit kurzem Titel, Erklärung und aufklappbaren Details.
+
 ## 2.10.0 – 02.12.2026
 - **Ruhigeres Erscheinungsbild:** augenschonende Salbei-Palette (hell: warmes Grau-Grün, dunkel: tiefes Waldgrün) statt reinem Schwarz/Weiß; Serifenschrift der Startseite bleibt.
 - **Startseite lebendig, aber dezent:** Zeile mit Schreibmaschinen-Effekt zeigt wechselnde Beispielaufträge (antippen übernimmt den Auftrag), langsam rotierender Logo-Ring, sanft wandernder Farbschleier; bei „Bewegung reduzieren“ statisch.

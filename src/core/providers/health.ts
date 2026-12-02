@@ -27,7 +27,16 @@ export interface FailureAnalysis {
   /** Was der Nutzer tun muss (z. B. Schlüssel prüfen) – null, wenn nichts. */
   userAction: string | null;
   summary: string;
+  /** Woher die Sperrdauer stammt – nur so darf eine Reset-Zeit angezeigt werden. */
+  resetOrigin: ResetOrigin;
 }
+
+/**
+ * provider-header: Retry-After/Rate-Limit-Header des Anbieters · provider-doc: dokumentierter Tagesreset (z. B. 00:00 Pacific)
+ * agentix-backoff: eigene Wartezeit nach Fehlern (kein Anbieterwert) · agentix-rule: feste Regel (z. B. Modell entfernt)
+ * estimate: Tageslimit ohne bekannten Reset – Schätzung
+ */
+export type ResetOrigin = 'provider-header' | 'provider-doc' | 'agentix-backoff' | 'agentix-rule' | 'estimate';
 
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
 
@@ -47,12 +56,13 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
   const failures = Math.max(1, context.failures ?? 1);
   const at = (ms: number) => new Date(now + ms).toISOString();
   const make = (cls: FailureClass, scope: FailureAnalysis['scope'], blockMs: number | null, rest: Partial<FailureAnalysis> = {}): FailureAnalysis => ({
-    cls, scope, temporary: rest.temporary ?? true, blockedUntil: blockMs == null ? null : at(blockMs), switchModel: rest.switchModel ?? true, markModelStale: rest.markModelStale ?? false, userAction: rest.userAction ?? null, summary: rest.summary ?? cls,
+    cls, scope, temporary: rest.temporary ?? true, blockedUntil: blockMs == null ? null : at(blockMs), switchModel: rest.switchModel ?? true, markModelStale: rest.markModelStale ?? false, userAction: rest.userAction ?? null, summary: rest.summary ?? cls, resetOrigin: rest.resetOrigin ?? 'agentix-backoff',
   });
+  const dailyOrigin = (): ResetOrigin => (context.dailyResetTimeZone ? 'provider-doc' : retryMs != null ? 'provider-header' : 'estimate');
   if (error instanceof ResourceBlockedError) {
     // Eigene Schutzregel (Kontingent fast verbraucht): kein Fehler des Anbieters – Sperre bis zum gemeldeten Reset.
     const resume = error.decision.resumeAt ? Math.max(MIN, Date.parse(error.decision.resumeAt) - now) : null;
-    return make('resource-guard', 'model', resume, { summary: error.message });
+    return make('resource-guard', 'model', resume, { summary: error.message, resetOrigin: 'agentix-rule' });
   }
   if (!(error instanceof ProviderError)) return make('unknown', 'none', null, { switchModel: false, summary: error instanceof Error ? error.message : String(error) });
   const message = error.message;
@@ -64,24 +74,24 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
       const daily = error.rateLimit?.window === 'day' || (retryMs ?? 0) > 3 * HOUR || /per day|daily|rpd|requests per day/.test(lower);
       if (daily) {
         const until = context.dailyResetTimeZone ? Date.parse(nextMidnight(context.dailyResetTimeZone, now)) - now : retryMs ?? 6 * HOUR;
-        return make('quota-day', context.accountWideDaily ? 'provider' : 'model', Math.max(MIN, until), { summary: `Tageslimit erreicht${context.accountWideDaily ? ' (gilt für alle kostenlosen Modelle des Anbieters)' : ''}.` });
+        return make('quota-day', context.accountWideDaily ? 'provider' : 'model', Math.max(MIN, until), { summary: `Tageslimit erreicht${context.accountWideDaily ? ' (gilt für alle kostenlosen Modelle des Anbieters)' : ''}.`, resetOrigin: dailyOrigin() });
       }
-      return make('rate-limit', 'model', Math.max(15_000, retryMs ?? backoff(MIN, failures, 15 * MIN)), { summary: 'Minutenlimit erreicht – kurze Pause für dieses Modell.' });
+      return make('rate-limit', 'model', Math.max(15_000, retryMs ?? backoff(MIN, failures, 15 * MIN)), { summary: 'Minutenlimit erreicht – kurze Pause für dieses Modell.', resetOrigin: retryMs != null ? 'provider-header' : 'agentix-backoff' });
     }
     case 'quota': {
       // Nur echte Zahlungsaufforderungen. Google schreibt bei JEDEM Free-Tier-Limit „check your plan and billing details“ –
       // das ist ein Kontingent, keine Zahlungspflicht (früher fälschlich als „Guthaben nötig“ 24 h für alle Gemini-Modelle gesperrt).
       if (error.status === 402 || (/insufficient.?(balance|credits?|funds)|requires? (a )?(payment|credit card)|add (a )?payment method|purchase credits|top.?up|prepaid|pay.as.you.go only/.test(lower) && !/quota exceeded for metric|retry in|try again in|free.?tier/.test(lower))) {
-        return make('payment-required', 'provider', DAY, { temporary: false, summary: 'Der Anbieter verlangt Guthaben oder eine Zahlungsmethode – kostenlos nicht nutzbar.', userAction: 'Konto beim Anbieter prüfen. Agentix aktiviert nie kostenpflichtige Nutzung.' });
+        return make('payment-required', 'provider', DAY, { resetOrigin: 'agentix-rule', temporary: false, summary: 'Der Anbieter verlangt Guthaben oder eine Zahlungsmethode – kostenlos nicht nutzbar.', userAction: 'Konto beim Anbieter prüfen. Agentix aktiviert nie kostenpflichtige Nutzung.' });
       }
-      if (/month|monat/.test(lower)) return make('quota-month', 'provider', retryMs ?? 7 * DAY, { summary: 'Monatskontingent erschöpft.' });
+      if (/month|monat/.test(lower)) return make('quota-month', 'provider', retryMs ?? 7 * DAY, { summary: 'Monatskontingent erschöpft.', resetOrigin: retryMs != null ? 'provider-header' : 'estimate' });
       const until = context.dailyResetTimeZone ? Date.parse(nextMidnight(context.dailyResetTimeZone, now)) - now : retryMs ?? 6 * HOUR;
-      return make('quota-day', context.accountWideDaily ? 'provider' : 'model', Math.max(MIN, until), { summary: 'Kostenloses Kontingent für heute erschöpft.' });
+      return make('quota-day', context.accountWideDaily ? 'provider' : 'model', Math.max(MIN, until), { summary: 'Kostenloses Kontingent für heute erschöpft.', resetOrigin: dailyOrigin() });
     }
     case 'auth':
       return make('auth', 'provider', backoff(6 * HOUR, failures, 2 * DAY), { temporary: false, summary: 'Schlüssel abgelehnt (401/403).', userAction: 'API-Schlüssel des Anbieters prüfen oder erneuern.' });
     case 'not-found':
-      return make('model-gone', 'model', 7 * DAY, { temporary: false, markModelStale: true, summary: 'Modell-ID nicht mehr vorhanden (404) – Katalog wird aktualisiert.' });
+      return make('model-gone', 'model', 7 * DAY, { resetOrigin: 'agentix-rule', temporary: false, markModelStale: true, summary: 'Modell-ID nicht mehr vorhanden (404) – Katalog wird aktualisiert.' });
     case 'server': {
       const overloaded = error.status === 503 || /overload|unavailable|capacity|busy/.test(lower);
       return make('outage', overloaded ? 'model' : 'provider', backoff(2 * MIN, failures, HOUR), { summary: overloaded ? 'Modell vorübergehend überlastet (503).' : `Serverfehler beim Anbieter (${error.status ?? '5xx'}).` });
@@ -89,16 +99,16 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
     case 'timeout': return make('timeout', 'model', backoff(5 * MIN, failures, 2 * HOUR), { summary: 'Keine Antwort innerhalb der Zeitgrenze.' });
     case 'network': return make('network', 'provider', backoff(2 * MIN, failures, HOUR), { summary: 'Anbieter nicht erreichbar (Netzwerk).' });
     case 'unsupported':
-      if (/limit: 0\b/.test(lower)) return make('unsupported', 'model', 7 * DAY, { temporary: false, summary: 'Im kostenlosen Kontingent nicht enthalten (Limit 0) – wird nicht genutzt.' });
-      return make('unsupported', 'model', 7 * DAY, { temporary: false, summary: message });
+      if (/limit: 0\b/.test(lower)) return make('unsupported', 'model', 7 * DAY, { resetOrigin: 'agentix-rule', temporary: false, summary: 'Im kostenlosen Kontingent nicht enthalten (Limit 0) – wird nicht genutzt.' });
+      return make('unsupported', 'model', 7 * DAY, { resetOrigin: 'agentix-rule', temporary: false, summary: message });
     case 'too-large':
       // Anfrage größer als das Gratis-Token-Limit dieses Modells: Anfrage verkleinern; nur kurz meiden, nicht stundenlang sperren.
-      return make('too-large', 'model', 10 * MIN, { summary: `Anfrage zu groß für das Gratis-Limit${error.tokenLimit ? ` (${error.tokenLimit.toLocaleString('de-DE')} Tokens/Min.)` : ''} – wird verkleinert.` });
+      return make('too-large', 'model', 10 * MIN, { resetOrigin: 'agentix-rule', summary: `Anfrage zu groß für das Gratis-Limit${error.tokenLimit ? ` (${error.tokenLimit.toLocaleString('de-DE')} Tokens/Min.)` : ''} – wird verkleinert.` });
     case 'bad-request': {
       // HTTP 400 nach Inhalt einordnen – nicht pauschal als Ausfall.
       if (/context|too long|maximum.*tokens|token limit|prompt is too long|reduce the length/.test(lower)) return make('context', 'none', null, { summary: 'Kontextfenster überschritten.' });
-      if (/tool|function|schema|parameters|required\[|property is not defined|tool_choice|json schema/.test(lower)) return make('tool-schema', 'model', DAY, { summary: 'Das Modell lehnt die Werkzeugdefinitionen ab – für Agenten vorerst ungeeignet.' });
-      if (/not supported|does not support|unsupported|not available for|modality/.test(lower)) return make('unsupported', 'model', 7 * DAY, { temporary: false, summary: message.slice(0, 200) });
+      if (/tool|function|schema|parameters|required\[|property is not defined|tool_choice|json schema/.test(lower)) return make('tool-schema', 'model', DAY, { resetOrigin: 'agentix-rule', summary: 'Das Modell lehnt die Werkzeugdefinitionen ab – für Agenten vorerst ungeeignet.' });
+      if (/not supported|does not support|unsupported|not available for|modality/.test(lower)) return make('unsupported', 'model', 7 * DAY, { resetOrigin: 'agentix-rule', temporary: false, summary: message.slice(0, 200) });
       if (/safety|content policy|content_filter|blocked by|moderation/.test(lower)) return make('content-filter', 'none', null, { summary: 'Antwort vom Inhaltsfilter des Anbieters blockiert.' });
       return make('bad-request', 'model', backoff(HOUR, failures, DAY), { summary: message.slice(0, 200) });
     }
@@ -106,7 +116,7 @@ export function analyzeFailure(error: unknown, context: { dailyResetTimeZone?: s
   return make('unknown', 'none', null, { switchModel: false, summary: message });
 }
 
-export interface HealthEntry { until: string | null; cls: FailureClass; reason: string; failures: number; lastFailureAt: string; lastOkAt: string | null; userAction: string | null; v?: number }
+export interface HealthEntry { until: string | null; cls: FailureClass; reason: string; failures: number; lastFailureAt: string; lastOkAt: string | null; userAction: string | null; v?: number; resetOrigin?: ResetOrigin }
 
 /** Einträge vor Version 2 konnten Gemini-Minutenlimits fälschlich als „Zahlung nötig“ (24 h, ganzer Anbieter) führen – ignorieren. */
 const live = (entry: HealthEntry | undefined, now: number): entry is HealthEntry => Boolean(entry?.until && Date.parse(entry.until) > now && !(entry.cls === 'payment-required' && !entry.v));
@@ -146,7 +156,7 @@ export class HealthBook {
     if (analysis.scope === 'none' || !analysis.blockedUntil) return null;
     const key = healthKey(analysis.scope, analysis.scope === 'provider' ? providerId : modelKey);
     const previous = this.entries[key];
-    this.entries[key] = { until: analysis.blockedUntil, cls: analysis.cls, reason: analysis.summary.slice(0, 300), failures: (previous?.failures ?? 0) + 1, lastFailureAt: new Date(now).toISOString(), lastOkAt: previous?.lastOkAt ?? null, userAction: analysis.userAction, v: 2 };
+    this.entries[key] = { until: analysis.blockedUntil, cls: analysis.cls, reason: analysis.summary.slice(0, 300), failures: (previous?.failures ?? 0) + 1, lastFailureAt: new Date(now).toISOString(), lastOkAt: previous?.lastOkAt ?? null, userAction: analysis.userAction, v: 2, resetOrigin: analysis.resetOrigin };
     this.dirty.add(key);
     return key;
   }

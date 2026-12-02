@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { personalizationPrompt } from '../../src/core/personalization';
-import { joinSpeech, sessionTranscript } from '../../src/web/services/speech';
+import { joinSpeech, sessionTranscript } from '../../src/web/services/speechText';
 import { groupEvents } from '../../src/core/events';
 import type { AgentEvent } from '../../src/core/types';
 
