@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.15.0 – 02.12.2026 (Runner 1.14.0)
+- **OpenAI als optionaler kostenpflichtiger Anbieter:** Schlüssel im Tresor speichern (Einrichtung → KI-Provider → OpenAI). „Modelle abrufen (ohne Kosten)“ lädt nur die Modellliste, ohne Chat-Aufruf. Angeboten werden nur Text-Chatmodelle, alle starten **deaktiviert**. Anfragen nutzen `max_completion_tokens`; Reasoning-Modelle (o-Serie, GPT‑5) bekommen keinen `temperature`-Wert, dafür `reasoning_effort`.
+- **Budget (Einstellungen → Limits):** Höchstbetrag 1 / 5 / 10 / 25 € oder eigener Betrag. Angezeigt werden Restbudget, Verbrauch und Kosten je Auftrag; „Neuen Zeitraum beginnen“ setzt den Verbrauch zurück.
+  - Vor jedem kostenpflichtigen Aufruf prüft Agentix die Höchstkosten; reicht das Budget nicht, wird nicht gesendet.
+  - Ohne Budget, ohne bekannten Preis oder im Zero-Cost-Modus (Standard) bleibt alles gesperrt.
+  - Kostenpflichtige Modelle werden nie automatisch gewählt, auch nicht als Ersatz. Keine Aufladung.
+- Kosten sind eine Schätzung: gemeldete Tokens × Listenpreis (Agentix-Preisliste, Stand 06/2026) × Kurs 0,92 €/$.
+- **Nicht praktisch verifiziert:** Es wurde kein echter OpenAI-Aufruf ausgeführt. Anfrageformat, Authentifizierung und Fehlerbehandlung sind nur gegen abgefangene Antworten getestet.
+
 ## 2.14.0 – 02.12.2026 (Runner 1.13.0)
 - **Anbieterbibliothek:** Für jeden Anbieter siehst du vor dem Verbinden die Zugangsart (ohne Konto, kostenloses Konto, nur Testguthaben, kostenpflichtig), ob eine Kreditkarte nötig ist, ob kommerzielle Nutzung erlaubt ist, wie verlässlich die Angaben sind und wann sie geprüft wurden. Widersprüchliche Quellen werden als solche angezeigt.
 - **Neu beobachtet:** Pollinations und SiliconFlow. Beide sind als unbestätigt markiert und erst nach deiner Kosten-Bestätigung und einem erfolgreichen Verbindungstest nutzbar.

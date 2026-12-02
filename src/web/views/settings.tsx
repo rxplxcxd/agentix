@@ -7,10 +7,11 @@ import { DEFAULT_RESOURCE_PROTECTION } from '../../core/types';
 import { navigate } from '../hooks';
 import { currentRefreshToken, firebaseConfig, signOutUser } from '../services/firebase';
 import { maskSecret } from '../services/vault';
-import { chats, createPassphraseSafe, memory, openPassphraseSafe, recoveryBlob, removePassphraseSafe, resetVault, vaultPassphraseKnown, cloud, db, effectiveSettings, lockVault, saveSettings, secrets, setSecret, toast, unlockVault, user, vaultBlob } from '../state';
+import { chats, createPassphraseSafe, memory, openPassphraseSafe, recoveryBlob, removePassphraseSafe, resetVault, vaultPassphraseKnown, cloud, db, effectiveSettings, lockVault, saveSettings, secrets, setSecret, toast, unlockVault, user, vaultBlob, budgetDoc, models, runs } from '../state';
+import { isZeroCost } from '../../core/costPolicy';
 import { Icon } from '../ui/icons';
 import { copyText } from '../ui/markdown';
-import { Button, Card, Field, IconButton, PageHeader, Pill, Toggle, useConfirm } from '../ui/primitives';
+import { Button, Card, Field, IconButton, Meter, PageHeader, Pill, Toggle, useConfirm } from '../ui/primitives';
 
 /** Passphrasen-Safe anlegen (nur bei entsperrtem Tresor) oder ändern. */
 function SafeSetup() {
@@ -240,6 +241,7 @@ export function SettingsView({ onLogin, section = 'general' }: { onLogin: () => 
           await saveSettings({ costPolicy: { ...settings.costPolicy, zeroCostMode: value, policy: value ? 'FREE_ONLY' : 'ALLOW_PAID', paidServicesAllowed: !value, automaticPaidFallback: false } });
         }} />
       </Card>
+      <BudgetCard />
       </> : null}
       {section === 'limits' ? <>
       <Card title="Resource Protection">
@@ -353,5 +355,45 @@ export function SettingsView({ onLogin, section = 'general' }: { onLogin: () => 
       </> : null}
       {dialog}
     </div>
+  );
+}
+
+/** Budget für kostenpflichtige Modelle: Voreinstellungen, eigener Betrag, Verbrauch, Kosten je Auftrag. */
+function BudgetCard() {
+  const settings = effectiveSettings.value;
+  const policy = settings.costPolicy;
+  const spent = budgetDoc.value?.spentEur ?? 0;
+  const limit = policy.budgetEur ?? null;
+  const [custom, setCustom] = useState('');
+  const paidOn = !isZeroCost(policy);
+  const ratio = limit ? Math.min(1, spent / limit) : 0;
+  const setLimit = (value: number | null) => void saveSettings({ costPolicy: { ...policy, budgetEur: value } });
+  const byRun = Object.entries(budgetDoc.value?.byRun ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const paidModels = models.value.filter((model) => model.costClass === 'paid' && !model.stale);
+  const euro = (value: number) => `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 })} €`;
+  return (
+    <Card title={<span>Budget für kostenpflichtige Modelle <Pill tone={!paidOn ? 'neutral' : limit && spent < limit ? 'green' : 'red'} dot>{!paidOn ? 'aus' : !limit ? 'kein Budget – gesperrt' : spent >= limit ? 'Budget erreicht' : 'aktiv'}</Pill></span>}>
+      <div class="budget-hero">
+        <div class="budget-amount"><strong>{euro(Math.max(0, (limit ?? 0) - spent))}</strong><span class="muted small">übrig von {limit ? euro(limit) : '–'}</span></div>
+        <Meter ratio={ratio} label="Budgetverbrauch" />
+        <span class="muted small">Verbraucht: {euro(spent)}{budgetDoc.value?.since ? ` seit ${new Date(budgetDoc.value.since).toLocaleDateString('de-DE')}` : ''}</span>
+      </div>
+      <div class="budget-presets" role="radiogroup" aria-label="Höchstbudget">
+        {[1, 5, 10, 25].map((value) => <button type="button" role="radio" aria-checked={limit === value} key={value} class={`chip ${limit === value ? 'active' : ''}`} onClick={() => setLimit(value)}>{value} €</button>)}
+        <form class="budget-custom" onSubmit={(event) => { event.preventDefault(); const value = Number(custom.replace(',', '.')); if (value > 0 && value <= 10_000) { setLimit(Math.round(value * 100) / 100); setCustom(''); } else toast('Bitte einen Betrag zwischen 0,01 € und 10.000 € eingeben.', 'error'); }}>
+          <input inputMode="decimal" placeholder="Eigener Betrag" aria-label="Eigener Betrag in Euro" value={custom} onInput={(event) => setCustom((event.target as HTMLInputElement).value)} /><Button size="sm" type="submit">Setzen</Button>
+        </form>
+        {limit ? <button type="button" class="link small" onClick={() => setLimit(null)}>Budget entfernen</button> : null}
+      </div>
+      <ul class="small budget-rules">
+        <li>{paidOn ? 'Kostenpflichtige Modelle sind erlaubt' : 'Kostenpflichtige Modelle sind aus (Zero-Cost-Modus oben)'} – sie werden nur genutzt, wenn du ein solches Modell ausdrücklich wählst, nie als automatischer Ersatz.</li>
+        <li>Vor jedem Aufruf prüft Agentix die Höchstkosten; reicht das Restbudget nicht, wird nicht gesendet. Keine Aufladung, nichts wird gekauft.</li>
+        <li>Kosten = vom Anbieter gemeldete Tokens × Listenpreis × Kurs {(policy.usdToEur ?? 0.92).toLocaleString('de-DE')} €/$ – eine Schätzung; maßgeblich ist die Abrechnung des Anbieters. Setze dort zusätzlich ein Limit.</li>
+      </ul>
+      {byRun.length ? <><h3 class="notify-h">Kosten je Auftrag</h3><dl class="kv small">{byRun.map(([runId, value]) => <><dt>{runs.value.find((run) => run.id === runId)?.title ?? runId}</dt><dd>{euro(value)}</dd></>)}</dl></> : null}
+      <h3 class="notify-h">Kostenpflichtige Modelle ({paidModels.filter((model) => model.enabled).length} aktiv)</h3>
+      {paidModels.length ? <p class="muted small">{paidModels.slice(0, 6).map((model) => `${model.modelId}${model.pricing?.inputPerMTok != null ? ` (${model.pricing.inputPerMTok}/${model.pricing.outputPerMTok} $ je 1 Mio. Tokens)` : ' (Preis unbekannt – gesperrt)'}`).join(' · ')}{paidModels.length > 6 ? ' …' : ''} – einzeln aktivieren unter Modelle.</p> : <p class="muted small">Noch keine. OpenAI-Schlüssel unter Einrichtung → KI-Provider → OpenAI speichern, dann „Modelle abrufen (ohne Kosten)“.</p>}
+      {spent > 0 ? <Button size="sm" variant="ghost" onClick={async () => { await db.value!.set('meta/budget', { spentEur: 0, byRun: {}, since: new Date().toISOString() }); toast('Verbrauch zurückgesetzt (neuer Zeitraum).', 'success'); }}>Neuen Zeitraum beginnen</Button> : null}
+    </Card>
   );
 }

@@ -1,4 +1,4 @@
-# MISSION_STATUS – Master Evolution Mission (Stand 02.12.2026, Version 2.14.0)
+# MISSION_STATUS – Master Evolution Mission (Stand 02.12.2026, Version 2.15.0)
 
 Legende: ✅ umgesetzt und getestet · 🟡 teilweise · ⛔ offen · 🔒 braucht externe Voraussetzung. Testebenen: L = Unit/Integration (echter Worker-Prozess, Test-Doppelgänger als Modell), E = Firebase-Emulator + Browser-E2E (Chromium, iPhone-Viewport), O = CI mit Internet, P = Produktion auf echten Geräten/Konten (**noch nicht durchgeführt**, wenn nicht genannt).
 
@@ -22,6 +22,8 @@ Legende: ✅ umgesetzt und getestet · 🟡 teilweise · ⛔ offen · 🔒 brauc
 
 
 **Online-Nachweise (CI auf echtem GitHub-Runner, 02.12.2026, Commit 7fd82f6):** ffmpeg automatisch aus geprüftem Build installiert (SHA-256, Encoder libx264/libx265/vp9/aac/mp3/opus) · pypdf 4.3.1 per Hash installiert · poppler per apt · .NET SDK 11.0.100 erkannt, Compilerfehler `Program.cs:1:23 CS1002` korrekt ausgewertet · Godot geladen (SHA-512), Syntaxfehler in `kaputt.gd` gefunden, Lauf ohne Bildschirm ok · CORS gemessen: Groq-Transkription **JA** (Diktat im Browser möglich), Tavily **JA**, Wikipedia **JA**, Jina Reader **JA**, Brave **NEIN** (wird im Browser nicht genutzt), GitHub-API **JA**.
+
+**OpenAI + Budget (2.15.0):** Schlüssel im Tresor, Modellliste ohne Kosten, Modelle standardmäßig aus, Budget mit Höchstkosten-Prüfung vor jedem Aufruf (Browser und Worker), Verbrauch gesamt und je Auftrag (`meta/budget`, `runs.costEur`), kostenpflichtig nie automatisch oder als Ersatz. · L: openai-budget.test.ts (abgefangenes `fetch`: URL, Bearer, `max_completion_tokens`, Reasoning-Parameter, 401/429) · E: Regression 19/19. **⚠ Echte OpenAI-Verbindung nicht praktisch verifiziert** (bewusst kein API-Aufruf); Preise aus Agentix-Liste (Stand 06/2026) – vor Nutzung auf openai.com/api/pricing prüfen; Kosten sind Schätzungen, nicht die OpenAI-Rechnung. Browser-Aufruf (CORS) von api.openai.com ungemessen – sonst übernimmt der Cloud-Worker.
 
 ---
 

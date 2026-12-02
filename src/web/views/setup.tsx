@@ -1,3 +1,4 @@
+import { isOpenAIChatModel, isOpenAIReasoning, OPENAI_PRICES_CHECKED, priceFor } from '../../core/budget';
 import { ACCESS_LABEL, accessFor } from '../../core/providers/library';
 import { useEffect, useState } from 'preact/hooks';
 import { chat } from '../../core/providers/chat';
@@ -204,6 +205,16 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
     const config = providers.value.find((item) => item.id === providerId);
     if (!config) { setResult('Zuerst speichern.'); return; }
     setBusy(true);
+    if (template.defaultCostClass === 'paid' && template.id !== 'openrouter' && template.id !== 'zai') {
+      // Kostenpflichtig: nur die Modellliste abrufen (kostet keine Tokens), KEIN Testaufruf. Modelle starten deaktiviert.
+      try {
+        const listed = (await providerCatalog(config)).filter((entry) => template.id !== 'openai' || isOpenAIChatModel(entry.modelId));
+        const records = listed.slice(0, 60).map((entry) => ({ ...recordFromCatalog({ ...entry, capabilities: template.id === 'openai' ? ['chat', 'tools', 'json', 'streaming', ...(/^(gpt-4o|gpt-4\.1|gpt-5|o3|o4)/.test(entry.modelId) ? ['vision' as const] : []), ...(isOpenAIReasoning(entry.modelId) ? ['reasoning' as const] : [])] : entry.capabilities }, providerId), enabled: false, costClass: 'paid' as const, pricing: { ...(priceFor(template.id, entry.modelId, entry.pricing) ?? { inputPerMTok: null, outputPerMTok: null }), source: entry.pricing ? 'Anbieter' : `Agentix-Preisliste (${OPENAI_PRICES_CHECKED})` } }));
+        await db.value!.batch(records.map((record) => ({ type: 'set' as const, path: `models/${modelDocId(record.id)}`, data: record as unknown as Record<string, unknown> })));
+        setResult(`${records.length} Modelle abgerufen und deaktiviert registriert. Unter Einstellungen → Budget ein Limit festlegen und einzelne Modelle im Modell-Hub aktivieren. Es wurde kein kostenpflichtiger Aufruf ausgeführt.`);
+      } catch (error) { setResult(`Modellliste nicht abrufbar: ${errorMessage(error)}`); } finally { setBusy(false); }
+      return;
+    }
     try {
       const listed = await providerCatalog(config);
       const candidates = listed.filter((entry) => entry.costClass !== 'paid');
@@ -236,10 +247,10 @@ function ProviderForm({ template, existing }: { template: ProviderTemplate; exis
           <input type="password" autoComplete="off" placeholder={hasKey ? 'gespeichert – zum Ersetzen neu eingeben' : 'Schlüssel einfügen'} value={key} onInput={(event) => setKey((event.target as HTMLInputElement).value)} />
         </Field>
       ) : null}
-      {template.defaultCostClass === 'paid' ? <p class="run-note error"><Icon name="shield" size={14} /> Kostenpflichtig – im Zero-Cost-Modus blockiert. Speichern ist möglich, Aufrufe bleiben gesperrt.</p> : template.freeRequiresConfirmation ? (
+      {template.defaultCostClass === 'paid' ? <p class="run-note error"><Icon name="shield" size={14} /> Kostenpflichtig – gesperrt, bis du unter Einstellungen → Budget kostenpflichtige Modelle erlaubst und ein Höchstbudget festlegst. Nie automatischer Ersatz, keine Aufladung.</p> : template.freeRequiresConfirmation ? (
         <label class="check confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed((event.target as HTMLInputElement).checked)} /> Ich bestätige: Bei {template.label} ist <strong>keine Zahlungsmethode hinterlegt bzw. kein Paid-Opt-in aktiv</strong>. Überschreitungen führen dann zu einer Ablehnung (429) statt zu Kosten.</label>
       ) : null}
-      <div class="row-wrap"><Button variant="primary" loading={busy} onClick={() => void save()}>Speichern</Button><Button loading={busy} onClick={() => void test()} disabled={!existing}>Testen & Modelle registrieren</Button></div>
+      <div class="row-wrap"><Button variant="primary" loading={busy} onClick={() => void save()}>Speichern</Button><Button loading={busy} onClick={() => void test()} disabled={!existing}>{template.defaultCostClass === 'paid' && template.id !== 'openrouter' && template.id !== 'zai' ? 'Modelle abrufen (ohne Kosten)' : 'Testen & Modelle registrieren'}</Button></div>
       {existing?.lastTest ? <p class={`small ${existing.lastTest.ok ? '' : 'text-red'}`}>Letzter Test {relTime(existing.lastTest.at)}: {existing.lastTest.message}</p> : null}
       {result ? <p class="run-note">{result}</p> : null}
     </div>

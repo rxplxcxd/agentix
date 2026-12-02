@@ -41,7 +41,7 @@ describe('Kostenpolitik (ZERO_COST / FREE_ONLY)', () => {
     expect(evaluateCost(DEFAULT_COST_POLICY, provider('ollama-runner'), 'qwen3:4b').allowed).toBe(true);
   });
   it('lässt nie einen kostenpflichtigen automatischen Ersatz zu', () => {
-    const paidPolicy = { zeroCostMode: false, policy: 'ALLOW_PAID' as const, paidServicesAllowed: true, automaticPaidFallback: false };
+    const paidPolicy = { zeroCostMode: false, policy: 'ALLOW_PAID' as const, paidServicesAllowed: true, automaticPaidFallback: false, budgetEur: 5, spentEur: 0 };
     const decision = evaluateCost(paidPolicy, provider('openai'), 'gpt-5');
     expect(decision.allowed).toBe(true);
     expect(fallbackAllowed(paidPolicy, decision)).toBe(false);

@@ -1920,3 +1920,10 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px color-mix(in s
 .wf-step .wf-step-head .wf-step-title { border: 0; background: transparent; box-shadow: none; min-height: 0; padding: 4px 2px; font-weight: 600; font-size: 14.5px; border-radius: 6px; }
 .wf-step .wf-step-head .wf-step-title:focus { background: var(--surface-2); }
 .wf-step .wf-step-head .icon-btn { width: 32px; height: 32px; min-height: 32px; }
+.budget-hero { display: grid; gap: 6px; margin-bottom: 12px; }
+.budget-amount { display: flex; align-items: baseline; gap: 8px; }
+.budget-amount strong { font-family: var(--font-display); font-size: 30px; font-weight: 600; letter-spacing: -.01em; }
+.budget-presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.budget-custom { display: flex; gap: 6px; align-items: center; }
+.budget-custom input { width: 130px; }
+.budget-rules { margin: 6px 0 10px; padding-left: 18px; color: var(--text-2); display: grid; gap: 4px; }

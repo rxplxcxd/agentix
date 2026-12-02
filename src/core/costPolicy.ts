@@ -1,5 +1,6 @@
 import type { CostClass, CostPolicy, ProviderConfig } from './types';
 import { modelCostClass, providerTemplate } from './providers/registry';
+import { budgetAllows, priceFor } from './budget';
 
 export interface CostDecision {
   allowed: boolean;
@@ -23,7 +24,13 @@ export function evaluateCost(policy: CostPolicy, provider: Pick<ProviderConfig, 
   if (template.retired) return { allowed: false, costClass: 'unknown', reason: `${template.label}: Dienst am ${template.retired.at} eingestellt.`, code: 'provider-disabled' };
   if (!provider.enabled) return { allowed: false, costClass: modelCostClass(provider.templateId, model, pricing), reason: `${template.label} ist deaktiviert.`, code: 'provider-disabled' };
   const costClass = modelCostClass(provider.templateId, model, pricing);
-  if (!isZeroCost(policy)) return { allowed: true, costClass, reason: 'Kostenpflichtige Dienste sind ausdrücklich erlaubt.', code: 'ok' };
+  if (!isZeroCost(policy)) {
+    if (costClass !== 'paid') return { allowed: true, costClass, reason: 'Kostenpflichtige Dienste sind ausdrücklich erlaubt.', code: 'ok' };
+    // Kostenpflichtig nur mit festem Budget, Restbetrag und bekanntem Preis (sonst nicht kontrollierbar).
+    const price = priceFor(provider.templateId, model, pricing);
+    const budget = budgetAllows({ limitEur: policy.budgetEur ?? null, usdToEur: policy.usdToEur ?? 0.92 }, policy.spentEur ?? 0, price ? 0 : null);
+    return budget.allowed ? { allowed: true, costClass, reason: budget.reason, code: 'ok' } : { allowed: false, costClass, reason: budget.reason, code: 'paid-blocked' };
+  }
   switch (costClass) {
     case 'local':
       return { allowed: true, costClass, reason: 'Lokale Ausführung ohne API-Kosten.', code: 'ok' };

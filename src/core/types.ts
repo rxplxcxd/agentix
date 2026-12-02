@@ -18,6 +18,11 @@ export interface CostPolicy {
   policy: 'FREE_ONLY' | 'ALLOW_PAID';
   paidServicesAllowed: boolean;
   automaticPaidFallback: boolean;
+  /** Höchstbetrag für kostenpflichtige Modelle in Euro (null = keiner → gesperrt). */
+  budgetEur?: number | null;
+  usdToEur?: number;
+  /** Laufzeitwert (aus meta/budget), nicht gespeichert. */
+  spentEur?: number;
 }
 
 export const DEFAULT_COST_POLICY: CostPolicy = { zeroCostMode: true, policy: 'FREE_ONLY', paidServicesAllowed: false, automaticPaidFallback: false };

@@ -209,7 +209,7 @@ function ModelChoices({ preferred, setPreferred }: { preferred: string | null; s
           {group.items.map(({ model, state, reason, until }) => {
             const disabled = state === 'blocked' || state === 'unavailable';
             const active = preferred === model.id;
-            const sub = state === 'blocked' ? `${reason ?? 'pausiert'}${until ? ` · wieder ab ${time(until)}` : ''}` : state === 'unavailable' ? reason : `${model.providerId}${model.capabilities.includes('reasoning') ? ' · Reasoning' : ''}${state === 'relay' ? ' · über Worker' : ''}`;
+            const sub = state === 'blocked' ? `${reason ?? 'pausiert'}${until ? ` · wieder ab ${time(until)}` : ''}` : state === 'unavailable' ? reason : `${model.costClass === 'paid' ? 'kostenpflichtig · zählt aufs Budget · ' : ''}${model.providerId}${model.capabilities.includes('reasoning') ? ' · Reasoning' : ''}${state === 'relay' ? ' · über Worker' : ''}`;
             return <button type="button" role="radio" aria-checked={active} aria-disabled={disabled} disabled={disabled} key={model.id} class={`model-option ${active ? 'active' : ''} ${disabled ? 'is-off' : ''}`} onClick={() => !disabled && pick(model.id)}><span><strong>{model.label.split('/').pop()}</strong><small class="muted">{sub}</small></span>{active ? <Icon name="check" size={16} /> : state === 'relay' ? <Icon name="cloud" size={15} /> : null}</button>;
           })}
         </div>

@@ -8,6 +8,8 @@ import { createRun } from '../../core/runs';
 import { VIZ_PROMPT, wantsViz } from '../../core/viz';
 import { modelDocId, type ChatMessage, type ModelRecord, type ProviderConfig, type RepoChoice } from '../../core/types';
 import { makeId } from '../../core/util';
+import { budgetAllows, costEur, DEFAULT_BUDGET, priceFor } from '../../core/budget';
+import { isZeroCost } from '../../core/costPolicy';
 import type { ExecutionPlan } from '../../core/capabilities';
 import type { NumberedSource } from '../../core/chatContext';
 import { gatherChatContext, workerReady, type Attachment, type GatherResult } from './chatTools';
@@ -16,7 +18,7 @@ import { gatherChatContext, workerReady, type Attachment, type GatherResult } fr
 export interface ChatExtras { plan: ExecutionPlan | null; capabilities: string[]; attachments: Attachment[] }
 const NO_EXTRAS: ChatExtras = { plan: null, capabilities: [], attachments: [] };
 const userMeta = (extras: ChatExtras) => ({ ...(extras.capabilities.length ? { capabilities: extras.capabilities } : {}), ...(extras.attachments.length ? { attachments: extras.attachments.map((file) => ({ name: file.name, bytes: file.bytes })) } : {}) });
-import { db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
+import { budgetDoc, costPolicyNow, db, effectiveSettings, models, providerHealth, providers, resources, secrets } from '../state';
 import { analyzeFailure, HealthBook, type FailureClass } from '../../core/providers/health';
 
 export function browserEndpoint(provider: ProviderConfig) {
@@ -57,10 +59,10 @@ export type ChatAvailability = { model: ModelRecord; state: 'direct' | 'relay' |
 /** Status jedes Modells für die Modellauswahl – vor dem Senden bekannt, nicht erst nach einem Fehler. */
 export function chatModelOptions(): ChatAvailability[] {
   const book = new HealthBook(providerHealth.value);
-  const policy = effectiveSettings.value.costPolicy;
+  const policy = costPolicyNow();
   const result: ChatAvailability[] = [];
   for (const model of models.value) {
-    if (!model.enabled || model.stale || model.costClass === 'paid') continue;
+    if (!model.enabled || model.stale || (model.costClass === 'paid' && isZeroCost(policy))) continue;
     if (policy.zeroCostMode && model.costClass !== 'free' && model.costClass !== 'local' && model.costClass !== 'unknown') continue;
     const provider = providers.value.find((item) => item.id === model.providerId);
     if (!provider) continue;
@@ -95,7 +97,7 @@ export async function chooseChatModel(preferredKey: string | null, exclude: stri
   const usable = providers.value.map((provider) => ({ ...provider, hasBrowserSecret: Boolean(secrets.value && (secrets.value[provider.secretName ?? ''] || (provider.templateId === 'github-models' && secrets.value.GITHUB_PAT))) }));
   const book = new HealthBook(providerHealth.value);
   const cors = corsMemory();
-  return routeModel(models.value, usable, effectiveSettings.value.costPolicy, resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser', exclude,
+  return routeModel(models.value, usable, costPolicyNow(), resources, { required: [], preferQuality: false, preferSpeed: true, preferredKey, environment: 'browser', exclude,
     blocked: (providerId, modelKey) => {
       const provider = usable.find((item) => item.id === providerId);
       const template = provider ? providerTemplate(provider.templateId) : null;
@@ -261,8 +263,16 @@ export async function sendDirectMessage(chatId: string, history: ChatMessage[], 
     onUpdate({ ...state });
     try {
       const estimate = { inputTokens: Math.ceil(JSON.stringify(messages).length / 3.5), outputTokens: 1500 };
+      // Kostenpflichtiges Modell: Höchstkosten müssen ins Restbudget passen; danach Verbrauch buchen.
+      const paidPrice = model.costClass === 'paid' ? priceFor(provider.templateId, model.modelId, model.pricing) : null;
+      const rate = effectiveSettings.value.costPolicy.usdToEur ?? DEFAULT_BUDGET.usdToEur;
+      if (model.costClass === 'paid') {
+        const check = budgetAllows({ limitEur: effectiveSettings.value.costPolicy.budgetEur ?? null, usdToEur: rate }, budgetDoc.value?.spentEur ?? 0, paidPrice ? costEur({ inputTokens: estimate.inputTokens, outputTokens: 4000 }, paidPrice, rate) : null);
+        if (isZeroCost(effectiveSettings.value.costPolicy) || !check.allowed) return finish({ ...state, error: isZeroCost(effectiveSettings.value.costPolicy) ? 'Kostenpflichtige Modelle sind ausgeschaltet (Einstellungen → Budget).' : check.reason, done: true }, model, 'blocked');
+      }
       const response = await resources.guard({ providerId: model.providerId, model: model.modelId, estimate, purpose: 'chat', holder: `chat:${chatId}` }, () => chat(browserEndpoint(provider), { model: model.modelId, messages, stream: true, signal, maxTokens: 4000, onDelta: (delta) => { state.text += delta; state.phase = 'streaming'; onUpdate({ ...state }); } }));
       state.text = response.text || state.text;
+      if (paidPrice) void db.value?.increment('meta/budget', { updatedAt: new Date().toISOString() }, { spentEur: costEur(response.usage, paidPrice, rate) }).catch(() => undefined);
       // Eine leere Antwort ist kein Ergebnis – sichtbar melden statt einer leeren Sprechblase.
       if (!state.text.trim()) throw new Error(response.toolCalls?.length ? 'Das Modell wollte Werkzeuge aufrufen statt zu antworten. Für Recherche @Websuche nutzen, für Arbeit mit Dateien den Agentenmodus.' : `Das Modell hat keine Antwort geliefert${response.finishReason ? ` (Abschlussgrund: ${response.finishReason})` : ''}. Bitte erneut senden oder ein anderes Modell wählen.`);
       if (template && template.browserCors !== true) rememberCors(template.id, 'ok');

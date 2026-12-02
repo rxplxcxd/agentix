@@ -26,6 +26,8 @@ export const chats = signal<Chat[]>([]);
 export const collections = signal<import('../core/collections').CollectionsDoc | null>(null);
 /** Gemeinsames Sperrbuch für Provider/Modelle (meta/providerHealth). */
 export const providerHealth = signal<import('../core/providers/health').HealthDoc | null>(null);
+/** Verbrauch kostenpflichtiger Modelle (meta/budget). */
+export const budgetDoc = signal<import('../core/budget').BudgetDoc | null>(null);
 /** Gedächtnis über Chats hinweg (meta/memory). */
 export const memory = signal<import('../core/memory').MemoryStore | null>(null);
 export const projects = signal<Project[]>([]);
@@ -132,6 +134,7 @@ async function attach(store: DocDB) {
   unsubs.push(store.watchDoc<VaultBlob>('vault/recovery', (value) => { recoveryBlob.value = value; }));
   unsubs.push(store.watchDoc<import('../core/memory').MemoryStore>('meta/memory', (value) => { memory.value = value; }));
   unsubs.push(store.watchDoc<import('../core/providers/health').HealthDoc>('meta/providerHealth', (value) => { providerHealth.value = value; }));
+  unsubs.push(store.watchDoc<import('../core/budget').BudgetDoc>('meta/budget', (value) => { budgetDoc.value = value; }));
   unsubs.push(store.watchDoc<import('../core/collections').CollectionsDoc>('meta/collections', (value) => { collections.value = value; }));
   watch<ProviderConfig>('providers', {}, providers);
   watch<ModelRecord>('models', {}, models);
@@ -259,3 +262,6 @@ export function applyTheme(theme: Settings['theme']) {
   try { localStorage.setItem('agentix-theme', theme); } catch { /* privater Modus */ }
 }
 effect(() => { if (typeof document !== 'undefined') applyTheme(settings.value.theme ?? 'system'); });
+
+/** Kostenregel inkl. aktuellem Verbrauch – für jede Modellwahl im Browser. */
+export const costPolicyNow = () => ({ ...effectiveSettings.value.costPolicy, spentEur: budgetDoc.value?.spentEur ?? 0 });

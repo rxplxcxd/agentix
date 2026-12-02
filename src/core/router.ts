@@ -65,6 +65,8 @@ export async function routeModel(models: ModelRecord[], providers: ProviderConfi
         const cost = evaluateCost(policy, provider, model.modelId, model.pricing);
         if (!cost.allowed) rejected = cost.reason;
         else if (request.isFallback && !fallbackAllowed(policy, cost)) rejected = 'Kostenpflichtiger automatischer Ersatz ist deaktiviert.';
+        // Kostenpflichtige Modelle nie automatisch wählen – nur wenn ausdrücklich gewählt bzw. festgelegt.
+        else if (cost.costClass === 'paid' && request.preferredKey !== model.id && !request.only?.includes(model.id)) rejected = 'Kostenpflichtig – wird nur genutzt, wenn du es ausdrücklich wählst.';
         else rejected = providerReachable(provider, request.environment);
       }
     }

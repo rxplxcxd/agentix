@@ -1,3 +1,7 @@
+import { modelCostClass } from '../src/core/providers/registry';
+import { ResourceBlockedError } from '../src/core/resources/manager';
+import { budgetAllows, costEur, DEFAULT_BUDGET, priceFor, type BudgetDoc } from '../src/core/budget';
+import { isZeroCost } from '../src/core/costPolicy';
 import { chat, likelyToolModel, listModels, type ChatMsg, type ChatResponse, type Endpoint, type ToolSchema } from '../src/core/providers/chat';
 import { providerTemplate } from '../src/core/providers/registry';
 import { modelRecordFromListing } from '../src/core/providers/tiers';
@@ -48,6 +52,7 @@ export class ModelHub {
     this.policy = { ...DEFAULT_COST_POLICY, ...(settings?.costPolicy ?? {}) };
     // Zero-Cost-Grundeinstellungen sind nicht abschaltbar, solange zeroCostMode aktiv ist.
     if (this.policy.zeroCostMode) Object.assign(this.policy, { policy: 'FREE_ONLY', paidServicesAllowed: false, automaticPaidFallback: false });
+    this.policy.spentEur = (await this.repo.store.get<BudgetDoc>(this.repo.path('meta', 'budget')).catch(() => null))?.data.spentEur ?? 0;
     this.protection = { ...DEFAULT_RESOURCE_PROTECTION, ...(settings?.resourceProtection ?? {}), thresholds: { ...DEFAULT_RESOURCE_PROTECTION.thresholds, ...(settings?.resourceProtection?.thresholds ?? {}) } };
     this.providers = providers.filter((provider) => this.endpointReason(provider) === null);
     // Ältere Einträge (vor 2.5, ohne Fähigkeitsnachweis) kennen Tool Calling bei Groq/Mistral/NVIDIA usw. nicht –
@@ -173,12 +178,29 @@ export class ModelHub {
     if (provider.templateId === 'ollama-runner' && input.tools?.length && !model.capabilities.includes('tools')) {
       throw new ProviderError(`${model.label} unterstützt laut Ollama kein Tool Calling.`, 'unsupported');
     }
+    // Kostenpflichtig: Höchstkosten dieses Aufrufs müssen ins Restbudget passen (sonst kein Aufruf).
+    const paid = modelCostClass(provider.templateId, model.modelId, model.pricing) === 'paid';
+    const price = paid ? priceFor(provider.templateId, model.modelId, model.pricing) : null;
+    const rate = this.policy.usdToEur ?? DEFAULT_BUDGET.usdToEur;
+    if (paid) {
+      const worst = price ? costEur({ inputTokens: guard.estimate.inputTokens, outputTokens: input.maxTokens ?? guard.estimate.outputTokens }, price, rate) : null;
+      const check = budgetAllows({ limitEur: this.policy.budgetEur ?? null, usdToEur: rate }, this.policy.spentEur ?? 0, worst);
+      if (isZeroCost(this.policy) || !check.allowed) throw new ResourceBlockedError({ allowed: false, level: 'blocked', code: 'budget', reasons: [isZeroCost(this.policy) ? 'Kostenpflichtige Modelle sind ausgeschaltet.' : check.reason], cost: null, snapshots: [], resumeAt: null } as never);
+    }
     try {
       const response = await this.resources.guard({ providerId: model.providerId, model: model.modelId, estimate: guard.estimate, purpose: guard.purpose, holder: guard.holder }, () => chat(endpoint, {
         model: model.modelId, messages: input.messages, tools: input.tools, maxTokens: input.maxTokens, temperature: input.temperature, reasoningEffort: input.reasoningEffort ?? undefined, signal: input.signal,
       }));
       this.health.success(model.providerId, model.id);
       void this.saveHealth();
+      if (paid && price) {
+        // Verbrauch buchen: gesamt und je Auftrag (Auftrags-ID aus dem Halter, z. B. „relay:run_…“).
+        const eur = costEur(response.usage, price, rate);
+        this.policy.spentEur = (this.policy.spentEur ?? 0) + eur;
+        const runId = guard.holder.match(/run_[\w-]+/)?.[0];
+        await this.repo.store.commit([{ type: 'update', path: this.repo.path('meta', 'budget'), data: { updatedAt: new Date().toISOString() }, increments: { spentEur: eur, ...(runId ? { [`byRun.${runId}`]: eur } : {}) } }]).catch(() => undefined);
+        if (runId) await this.repo.store.commit([{ type: 'update', path: this.repo.path('runs', runId), data: {}, increments: { costEur: eur } }]).catch(() => undefined);
+      }
       // Groq & Co. melden die Token-Grenze pro Minute im Header – merken, damit Anfragen von vornherein passen.
       if (response.rateLimit?.limitTokens && response.rateLimit.limitTokens < 200_000) void this.learnTokenBudget(model, response.rateLimit.limitTokens, 'x-ratelimit-limit-tokens');
       return response;

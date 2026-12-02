@@ -1,3 +1,4 @@
+import { isOpenAIReasoning } from '../budget';
 import type { RateLimitSnapshot } from '../types';
 import type { ProviderTemplate } from './registry';
 
@@ -179,8 +180,10 @@ export async function chatOpenAICompatible(endpoint: Endpoint, request: ChatRequ
     model: request.model,
     messages: toOpenAIMessages(request.messages),
     ...(request.tools?.length ? { tools: request.tools.map((tool) => ({ type: 'function', function: tool })), tool_choice: 'auto' } : {}),
-    ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
-    ...(request.temperature != null ? { temperature: request.temperature } : {}),
+    // OpenAI: max_completion_tokens; Reasoning-Modelle (o*, gpt-5) lehnen temperature ab und nehmen reasoning_effort.
+    ...(request.maxTokens ? (endpoint.template.id === 'openai' ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }) : {}),
+    ...(request.temperature != null && !(endpoint.template.id === 'openai' && isOpenAIReasoning(request.model)) ? { temperature: request.temperature } : {}),
+    ...(request.reasoningEffort && endpoint.template.id === 'openai' && isOpenAIReasoning(request.model) ? { reasoning_effort: request.reasoningEffort } : {}),
     ...(request.reasoningEffort && endpoint.template.id === 'openrouter' ? { reasoning: { effort: request.reasoningEffort } } : {}),
     stream,
     ...(stream && endpoint.template.id !== 'github-models' ? { stream_options: { include_usage: true } } : {}),
