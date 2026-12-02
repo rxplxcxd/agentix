@@ -16,7 +16,7 @@ export class Interrupt extends Error {
 export interface AgentHost {
   checkControl(agentId: string): Promise<void>;
   selectModel(agent: AgentInstance, request: Omit<RouteRequest, 'environment'>, exclude: string[]): Promise<ModelRecord>;
-  callModel(agent: AgentInstance, model: ModelRecord, messages: ChatMsg[], tools: ToolSpec[], purpose: 'agent-step' | 'subagent', options?: { maxTokens?: number }): Promise<import('../src/core/providers/chat').ChatResponse>;
+  callModel(agent: AgentInstance, model: ModelRecord, messages: ChatMsg[], tools: ToolSpec[], purpose: 'agent-step' | 'subagent', options?: { maxTokens?: number; rawContextTokens?: number }): Promise<import('../src/core/providers/chat').ChatResponse>;
   executeTool(agent: AgentInstance, call: ToolCall): Promise<string>;
   onAssistantText(agent: AgentInstance, text: string, final: boolean): void;
   progressMarker(): number;
@@ -41,6 +41,8 @@ export interface SwitchOutcome { model: ModelRecord; history: ChatMsg[] | null }
 export interface AgentOptions {
   systemPrompt: string;
   tools: ToolSpec[];
+  /** Progressive Tool Disclosure: aktive Werkzeuge (Namen) – Schemata frisch aus der Registry. Ohne toolset: options.tools. */
+  toolset?: import('./toolset').ActiveToolset;
   route: Omit<RouteRequest, 'environment'>;
   maxTurns: number;
   noProgressTurns: number;
@@ -77,6 +79,39 @@ export function selectToolsForBudget(tools: ToolSpec[], budgetTokens: number, re
     chosen.push(tool); used += cost;
   }
   return chosen;
+}
+
+const REPEATABLE_READS = new Set(['read_file', 'list_files', 'search_files', 'file_info', 'git_status', 'git_diff', 'git_log', 'archive_list']);
+const AGED = '\n[Ältere Ausgabe gekürzt – bei Bedarf erneut abrufen]';
+const SUPERSEDED = '[Veraltet: dieselbe Abfrage wurde später erneut ausgeführt – siehe neueres Ergebnis]';
+
+/**
+ * Verlauf ohne Informationsverlust verschlanken (deterministisch, idempotent):
+ * - Wiederholte lesende Abfragen (gleiches Werkzeug, gleiche Argumente): ältere Ergebnisse durch einen Verweis ersetzen.
+ * - Große Ausgaben älterer Werkzeugaufrufe (außer den letzten keepRecent) auf Anfang + Ende kürzen – in 4er-Blöcken,
+ *   damit sich der Anfang der Anfrage nur selten ändert (Präfix-Caching der Anbieter bleibt wirksam).
+ * Nachrichten des Agenten, Aufträge und Entscheidungen bleiben unverändert.
+ */
+export function optimizeHistory(messages: ChatMsg[], keepRecent = 8, agedChars = 1200): ChatMsg[] {
+  const keyOf = new Map<string, string>();
+  for (const message of messages) if (message.role === 'assistant') for (const call of message.toolCalls ?? []) if (REPEATABLE_READS.has(call.name)) keyOf.set(call.id, `${call.name}:${JSON.stringify(call.arguments ?? {})}`);
+  const toolIndexes: number[] = []; const lastByKey = new Map<string, number>();
+  messages.forEach((message, index) => { if (message.role !== 'tool') return; toolIndexes.push(index); const key = keyOf.get(message.toolCallId ?? ''); if (key) lastByKey.set(key, index); });
+  const ageCount = Math.floor(Math.max(0, toolIndexes.length - keepRecent) / 4) * 4;
+  const aged = new Set(toolIndexes.slice(0, ageCount));
+  let changed = false;
+  const result = messages.map((message, index) => {
+    if (message.role !== 'tool' || message.content === SUPERSEDED) return message;
+    const key = keyOf.get(message.toolCallId ?? '');
+    if (key && (lastByKey.get(key) ?? index) > index) { changed = true; return { ...message, content: SUPERSEDED }; }
+    if (aged.has(index) && message.content.length > agedChars + AGED.length && !message.content.endsWith(AGED)) {
+      changed = true;
+      const half = Math.floor(agedChars / 2);
+      return { ...message, content: `${message.content.slice(0, half)}\n…\n${message.content.slice(-half)}${AGED}` };
+    }
+    return message;
+  });
+  return changed ? result : messages;
 }
 
 /**
@@ -121,13 +156,16 @@ export class AgentLoop {
   private contextRetried = false;
   private transientRetries = 0;
   private shrunk = new Set<string>();
+  /** Geschätzte Größe des ungekürzten Verlaufs (Vergleichsbasis für die Ersparnis-Statistik). */
+  rawTokens = 0;
 
   constructor(private host: AgentHost, public agent: AgentInstance, public options: AgentOptions) {
     this.history = options.initialMessages?.length ? [{ role: 'system', content: options.systemPrompt }, ...options.initialMessages] : [{ role: 'system', content: options.systemPrompt }];
     this.model = options.initialModel ?? null;
   }
 
-  get tools() { return this.options.tools; }
+  get tools() { return this.options.toolset ? this.options.toolset.specs() : this.options.tools; }
+  get toolset() { return this.options.toolset ?? null; }
   get route() { return this.options.route; }
 
   applySwitch(outcome: SwitchOutcome) { this.apply(outcome); }
@@ -149,6 +187,7 @@ export class AgentLoop {
   async run(task: string): Promise<string> {
     this.task = task;
     if (this.history.length === 1) this.history.push({ role: 'user', content: task });
+    if (!this.rawTokens) this.rawTokens = estimateTokens(this.history);
     let turns = 0; let empty = 0; let followUps = 0;
     let lastProgress = this.host.progressMarker(); let lastProgressTurn = 0;
     await this.host.updateAgent(this.agent, { status: 'running' });
@@ -172,14 +211,16 @@ export class AgentLoop {
       let contextBudget = Math.floor(Math.min(model.contextWindow ?? 32_000, limit ?? Number.POSITIVE_INFINITY) * 0.82);
       if (perMinute) contextBudget = Math.max(1800, Math.min(contextBudget, Math.floor(perMinute * 0.9) - (maxOutput ?? 0)));
       const tight = perMinute != null && perMinute < 40_000;
-      const budgeted = selectToolsForBudget(tight ? this.options.tools.map(compactToolSpec) : this.options.tools, Math.floor(contextBudget * (tight ? 0.4 : 0.35)));
+      const active = this.tools;
+      const budgeted = selectToolsForBudget(tight ? active.map(compactToolSpec) : active, Math.floor(contextBudget * (tight ? 0.4 : 0.35)));
       const tools = this.host.toolsForTurn ? this.host.toolsForTurn(this.agent, budgeted) : budgeted;
       const toolTokens = estimateTokens(toolSchemas(tools));
+      this.history = optimizeHistory(this.history);
       const messages = compactHistory(this.history, Math.max(1500, contextBudget - toolTokens - 600), limit && limit < 16_000 ? 2500 : 12_000);
       if (messages !== this.history && messages.length < this.history.length) this.history = messages;
       let response;
       try {
-        response = await this.host.callModel(this.agent, model, messages, tools, this.agent.parentId ? 'subagent' : 'agent-step', maxOutput ? { maxTokens: maxOutput } : undefined);
+        response = await this.host.callModel(this.agent, model, messages, tools, this.agent.parentId ? 'subagent' : 'agent-step', { ...(maxOutput ? { maxTokens: maxOutput } : {}), rawContextTokens: this.rawTokens });
       } catch (error) {
         // Anfrage zu groß für das Gratis-Limit: Grenze merken und einmal verkleinert am selben Modell wiederholen.
         if (error instanceof ProviderError && error.kind === 'too-large' && !this.shrunk.has(model.id)) {
@@ -232,6 +273,7 @@ export class AgentLoop {
         continue;
       }
       this.history.push({ role: 'assistant', content: text, toolCalls: calls.length ? calls : undefined, providerData: response.providerData });
+      this.rawTokens += estimateTokens({ text, calls });
       if (text) this.host.onAssistantText(this.agent, text, calls.length === 0);
       if (!calls.length) {
         if (!text) { empty += 1; if (empty >= 2) throw new Error('Das Modell hat zweimal keine Antwort geliefert.'); this.history.push({ role: 'user', content: 'Bitte setze die Arbeit fort oder antworte mit dem Ergebnis.' }); continue; }
@@ -254,7 +296,8 @@ export class AgentLoop {
           else { if (item.reason instanceof Interrupt && !interrupt) interrupt = item.reason; results.set(parallel[index].id, `Fehler: ${errorMessage(item.reason)}`); }
         });
       }
-      for (const call of calls) this.history.push({ role: 'tool', toolCallId: call.id, name: call.name, content: results.get(call.id) ?? 'Nicht ausgeführt.' });
+      for (const call of calls) { const content = results.get(call.id) ?? 'Nicht ausgeführt.'; this.history.push({ role: 'tool', toolCallId: call.id, name: call.name, content }); this.rawTokens += estimateTokens(content); this.options.toolset?.touch(call.name); }
+      this.options.toolset?.tick();
       this.toolCallsDone += calls.filter((call) => !String(results.get(call.id) ?? '').startsWith('Fehler')).length;
       if (interrupt) throw interrupt;
       if (turns % 3 === 0) await this.host.updateAgent(this.agent, { turns });

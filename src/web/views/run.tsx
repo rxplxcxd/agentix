@@ -5,7 +5,7 @@ import { buildTree, progressOf, type TaskTreeNode } from '../../core/tasks';
 import type { AgentEvent, AgentInstance, Artifact, Checkpoint, FileOp, HandoffRecord, ModelPolicy, Run, TaskNode } from '../../core/types';
 import { RATING_LABEL } from '../../core/supervisor/compat';
 import { TRIGGER_LABEL } from '../../core/supervisor/switch';
-import { formatBytes, formatDuration } from '../../core/util';
+import { formatBytes, formatDuration, formatNumber } from '../../core/util';
 import { clock, relTime, useNow, useQuery } from '../hooks';
 import { answerApproval, buildRunReport, buildRunTranscript, cancelRun, chooseModelSwitch, continueRun, dispatches, downloadText, githubClient, pauseRun, requestModelSwitch, resumeRun, sendInstruction, setRunModelPolicy, setRunPriority } from '../services/runs';
 import { db, effectiveSettings, models, toast, workers } from '../state';
@@ -470,12 +470,45 @@ export function CheckpointsPanel({ runId }: { runId: string }) {
   );
 }
 
-export function RunResources({ run }: { run: Run }) {
+/** Token-Analyse eines Auftrags: gemeldete Werte (Anbieter), gemessene Request-Bytes, geschätzte Aufschlüsselung. */
+function TokenAnalysis({ run, events }: { run: Run; events: AgentEvent[] }) {
+  const t = run.tokenStats ?? {};
+  const calls = events.filter((event) => event.kind === 'model' && event.status === 'ok' && event.data?.tokens).slice(-30).reverse();
+  const saved = (t.savedTools ?? 0) + (t.savedContext ?? 0);
+  const estimated = t.estimatedInput ?? 0;
+  const parts = [{ key: 'system', label: 'System', value: t.system ?? 0 }, { key: 'tools', label: 'Werkzeugschemata', value: t.toolSchemas ?? 0 }, { key: 'context', label: 'Verlauf & Ergebnisse', value: t.context ?? 0 }];
+  const total = parts.reduce((sum, part) => sum + part.value, 0) || 1;
+  if (!run.stats.modelCalls) return <p class="muted small">Noch keine Modellaufrufe.</p>;
+  return (
+    <section class="token-analysis" aria-label="Token-Analyse">
+      <div class="token-kpis">
+        <div><small>Modellaufrufe</small><strong>{formatNumber(run.stats.modelCalls)}</strong></div>
+        <div><small>Input</small><strong>{formatNumber(run.stats.inputTokens)}</strong><QualityBadge quality={t.reportedCalls ? 'PROVIDER_CONFIRMED' : 'LOCALLY_ESTIMATED'} /></div>
+        <div><small>Output</small><strong>{formatNumber(run.stats.outputTokens)}</strong><QualityBadge quality={t.reportedCalls ? 'PROVIDER_CONFIRMED' : 'LOCALLY_ESTIMATED'} /></div>
+        <div><small>Aus Cache</small><strong>{t.cached ? formatNumber(t.cached) : '–'}</strong><QualityBadge quality={t.cached ? 'PROVIDER_CONFIRMED' : 'UNKNOWN'} /></div>
+        <div><small>Gesendet</small><strong>{formatBytes(t.requestBytes ?? 0)}</strong><QualityBadge quality="DIRECTLY_MEASURED" /></div>
+        <div><small>Eingespart</small><strong>{saved ? `≈ ${formatNumber(saved)} (${Math.round((saved / (estimated + saved || 1)) * 100)} %)` : '–'}</strong><QualityBadge quality="LOCALLY_ESTIMATED" /></div>
+      </div>
+      <div class="token-bar" role="img" aria-label="Aufschlüsselung der gesendeten Tokens (geschätzt)">{parts.map((part) => <i key={part.key} class={`tb-${part.key}`} style={{ width: `${(part.value / total) * 100}%` }} />)}</div>
+      <div class="token-legend">{parts.map((part) => <span key={part.key}><i class={`tb-${part.key}`} />{part.label} {Math.round((part.value / total) * 100)} %</span>)}</div>
+      <details class="token-calls"><summary>Einzelne Aufrufe ({calls.length})</summary>
+        <div class="token-call-list">{calls.map((event) => {
+          const tokens = event.data!.tokens as Record<string, number | null>;
+          return <div class="token-call" key={event.seq}><strong class="clamp1">{String(event.data?.model ?? '')}</strong><span>{formatNumber(Number(event.data?.inputTokens ?? 0))} → {formatNumber(Number(event.data?.outputTokens ?? 0))}{event.data?.reported ? '' : ' (geschätzt)'}</span><small class="muted">{tokens.toolCount} Werkzeuge · Schemata ≈ {formatNumber(tokens.toolSchemas ?? 0)} · {formatBytes(tokens.requestBytes ?? 0)}{tokens.cached ? ` · Cache ${formatNumber(tokens.cached)}` : ''}</small></div>;
+        })}</div>
+      </details>
+      <p class="muted small">Input/Output: vom Anbieter gemeldet, sonst geschätzt. „Gesendet“: gemessene Größe der Requests. Aufschlüsselung und Ersparnis (gegenüber dem Senden aller Werkzeuge und des ungekürzten Verlaufs): geschätzt mit ≈ 3,5 Zeichen je Token.</p>
+    </section>
+  );
+}
+
+export function RunResources({ run, events = [] }: { run: Run; events?: AgentEvent[] }) {
   const now = useNow(5000);
   const worker = workers.value.find((item) => item.id === run.lease?.workerId);
   const snapshots = worker ? workerSnapshots(worker, now, effectiveSettings.value.resourceProtection.thresholds) : [];
   return (
     <div class="res-list">
+      <TokenAnalysis run={run} events={events} />
       <div class="res-row"><span>Worker</span><strong>{worker ? worker.label : run.lease ? run.lease.workerId : 'keiner aktiv'}</strong></div>
       {snapshots.map((snapshot) => (
         <div class="res-row" key={snapshot.resourceId}>
@@ -721,7 +754,7 @@ export function WorkspacePanel({ run, tab, onTab, deckColumn = false }: { run: R
         {tab === 'files' ? <FilesPanel events={data.events} onOpenFile={setFile} /> : null}
         {tab === 'results' ? <Gallery artifacts={data.artifacts} /> : null}
         {tab === 'checkpoints' ? <CheckpointsPanel runId={run.id} /> : null}
-        {tab === 'resources' ? <RunResources run={run} /> : null}
+        {tab === 'resources' ? <RunResources run={run} events={data.events} /> : null}
       </div>
       <Sheet open={Boolean(file)} title="Datei" onClose={() => setFile(null)} wide>{file ? <FileDetail path={file} events={data.events} artifacts={data.artifacts} run={run} /> : null}</Sheet>
     </div>

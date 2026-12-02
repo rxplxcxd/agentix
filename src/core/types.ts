@@ -232,6 +232,8 @@ export interface Run {
   lastCheckpointAt: string | null;
   chain: { count: number; sessions: number; runtimeMs: number; lastWorkerKind: string | null };
   stats: RunStats;
+  /** Token-Analyse aller Modellaufrufe (geschätzte Aufschlüsselung, gemessene Request-Bytes, gemeldete Cache-Tokens). */
+  tokenStats?: { estimatedInput?: number; system?: number; context?: number; toolSchemas?: number; cached?: number; requestBytes?: number; savedTools?: number; savedContext?: number; reportedCalls?: number };
   currentActivity: string | null;
   result: string | null;
   error: string | null;

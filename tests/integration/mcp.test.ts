@@ -141,7 +141,7 @@ describe('Integration Hub – MCP, API und Registry im Agentenlauf', () => {
     expect(integrationEvents.some((event) => event.title === 'Projekt-Notizen MCP verbunden – 7 Werkzeuge')).toBe(true);
     expect(integrationEvents.some((event) => event.title.startsWith('Teamkalender MCP verbunden') && String(event.detail).includes('2026-07-28'))).toBe(true);
     expect(integrationEvents.some((event) => event.title === 'Projekt-Notizen: create_note' && event.status === 'ok' && event.durationMs != null && String(event.data?.input).includes('Wetter'))).toBe(true);
-    expect(integrationEvents.some((event) => event.title.startsWith('Werkzeuge freigeschaltet'))).toBe(true);
+    expect(integrationEvents.some((event) => event.title.startsWith('Werkzeuge geladen'))).toBe(true);
     expect(integrationEvents.some((event) => event.title.startsWith('Gesperrt: Projekt-Notizen: grant_admin'))).toBe(true);
     expect(JSON.stringify(events)).not.toContain(SECRET);
     // Bildergebnis eines MCP-Werkzeugs landet in der Galerie

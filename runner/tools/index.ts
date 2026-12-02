@@ -19,7 +19,7 @@ const planningTools: ToolImplementation[] = [
   { name: 'fail_task', permission: 'read', available: () => null, run: (args, ctx) => ctx.planning.failTask(str(args, 'taskId'), str(args, 'error', { max: 8000 }), ctx.agentId) },
   { name: 'report_status', permission: 'read', available: () => null, run: (args, ctx) => ctx.planning.report(str(args, 'message', { max: 500 }), ctx.agentId) },
   { name: 'save_note', permission: 'read', available: () => null, run: (args, ctx) => ctx.planning.saveNote(str(args, 'note', { max: 4000 }), ctx.agentId) },
-  { name: 'discover_tools', permission: 'read', available: () => null, run: (args, ctx) => ctx.discoverTools(str(args, 'query', { max: 300 }), args.activate !== false) },
+  { name: 'discover_tools', permission: 'read', available: () => null, run: (args, ctx) => ctx.discoverTools(typeof args.query === 'string' ? args.query.slice(0, 300) : '', args.activate !== false, Array.isArray(args.names) ? args.names.filter((name): name is string => typeof name === 'string').slice(0, 20) : []) },
   { name: 'spawn_subagent', permission: 'execute', available: () => null, run: (args, ctx) => ctx.spawnSubagent({ role: str(args, 'role', { max: 40 }), taskId: str(args, 'taskId', { optional: true }) || undefined, instructions: str(args, 'instructions', { max: 20_000 }), files: strList(args, 'files') }) },
 ];
 

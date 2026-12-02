@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0 – 02.12.2026
+### Token-Effizienz (Details: TOKEN_EFFICIENCY.md)
+- Progressive Tool Disclosure: Kernwerkzeuge + Katalog statt aller Schemata; `discover_tools` sucht nativ, MCP und API per Freitext oder Namen und lädt Treffer; aktive Werkzeugliste mit Invalidierung und Entladen ungenutzter Werkzeuge.
+- Zentrale Parameterprüfung gegen das Registry-Schema vor jeder Ausführung; Subagents strikt auf ihre Rollenwerkzeuge begrenzt.
+- Verlauf: veraltete Wiederholungs-Lesezugriffe und große ältere Ausgaben verdichtet (cache-freundlich in Blöcken).
+- Token-Analyse je Auftrag (gemeldet/gemessen/geschätzt) im Arbeitsbereich → Ressourcen.
+- Gemessen: 49–56 % weniger übertragene Daten je Aufruf bei identischem Ergebnis.
+
 ## 2.6.1 – 02.12.2026
 ### Behoben (aus deinem echten Auftrag „2D-Plattformer“)
 - **Gemini fälschlich 24 h gesperrt:** Google schreibt bei jedem Gratis-Limit „check your plan and billing details“. Agentix las „billing“ als „Zahlung nötig“ und sperrte *alle* Gemini-Modelle bis zum nächsten Abend. Jetzt werden Googles strukturierte Angaben ausgewertet (Minute/Tag, Wartezeit „retry in 33s“, „limit: 0“ = Modell nicht im Gratis-Kontingent). Bestehende falsche Sperren werden automatisch ignoriert.

@@ -26,7 +26,7 @@ export interface ChatRequest {
   timeoutMs?: number;
 }
 export interface ChatUsage { inputTokens: number; outputTokens: number; cachedTokens: number; reasoningTokens: number; reported: boolean }
-export interface ChatResponse { text: string; toolCalls: ToolCall[]; usage: ChatUsage; finishReason: string | null; rateLimit: RateLimitSnapshot | null; providerData?: unknown; latencyMs: number }
+export interface ChatResponse { text: string; toolCalls: ToolCall[]; usage: ChatUsage; finishReason: string | null; rateLimit: RateLimitSnapshot | null; providerData?: unknown; latencyMs: number; /** Tatsächlich gesendete Bytes des Request-Bodys (gemessen). */ requestBytes?: number }
 export interface Endpoint { template: ProviderTemplate; baseUrl: string; apiKey: string | null; extraHeaders?: Record<string, string> }
 
 export type ProviderErrorKind = 'rate-limit' | 'quota' | 'auth' | 'bad-request' | 'not-found' | 'server' | 'network' | 'timeout' | 'blocked' | 'unsupported' | 'too-large';
@@ -171,6 +171,7 @@ function toOpenAIMessages(messages: ChatMsg[]) {
 
 export async function chatOpenAICompatible(endpoint: Endpoint, request: ChatRequest): Promise<ChatResponse> {
   const started = Date.now();
+  let bodyText = '';
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(endpoint.extraHeaders ?? {}) };
   if (endpoint.apiKey) headers.Authorization = `Bearer ${endpoint.apiKey}`;
   const stream = Boolean(request.stream && request.onDelta);
@@ -184,7 +185,7 @@ export async function chatOpenAICompatible(endpoint: Endpoint, request: ChatRequ
     stream,
     ...(stream && endpoint.template.id !== 'github-models' ? { stream_options: { include_usage: true } } : {}),
   };
-  const response = await httpJson(`${endpoint.baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body) }, request.timeoutMs ?? 240_000, request.signal);
+  const response = await httpJson(`${endpoint.baseUrl}/chat/completions`, { method: 'POST', headers, body: (bodyText = JSON.stringify(body)) }, request.timeoutMs ?? 240_000, request.signal);
   const rateLimit = parseRateLimitHeaders(response.headers);
   if (!response.ok) await failFromResponse(response, rateLimit);
   if (!stream) {
@@ -194,7 +195,7 @@ export async function chatOpenAICompatible(endpoint: Endpoint, request: ChatRequ
     return {
       text: typeof message.content === 'string' ? message.content : Array.isArray(message.content) ? message.content.map((part: { text?: string }) => part.text ?? '').join('') : '',
       toolCalls: (message.tool_calls ?? []).map((call: { id?: string; function: { name: string; arguments: unknown } }, index: number) => ({ id: call.id || `call_${started}_${index}`, name: call.function.name, arguments: parseArgs(call.function.arguments) })),
-      usage: usageFromOpenAI(data.usage), finishReason: data.choices?.[0]?.finish_reason ?? null, rateLimit, latencyMs: Date.now() - started,
+      usage: usageFromOpenAI(data.usage), finishReason: data.choices?.[0]?.finish_reason ?? null, rateLimit, latencyMs: Date.now() - started, requestBytes: bodyText.length,
     };
   }
   // Server-Sent Events: echte Token-Deltas
@@ -229,7 +230,7 @@ export async function chatOpenAICompatible(endpoint: Endpoint, request: ChatRequ
     }
     if (done) break;
   }
-  return { text, toolCalls: [...calls.values()].filter((call) => call.name).map((call) => ({ id: call.id, name: call.name, arguments: parseArgs(call.args) })), usage, finishReason, rateLimit, latencyMs: Date.now() - started };
+  return { text, toolCalls: [...calls.values()].filter((call) => call.name).map((call) => ({ id: call.id, name: call.name, arguments: parseArgs(call.args) })), usage, finishReason, rateLimit, latencyMs: Date.now() - started, requestBytes: bodyText.length };
 }
 
 function usageFromOpenAI(raw: any): ChatUsage {
@@ -307,6 +308,7 @@ function toGeminiContents(messages: ChatMsg[]) {
 
 export async function chatGemini(endpoint: Endpoint, request: ChatRequest): Promise<ChatResponse> {
   const started = Date.now();
+  let bodyText = '';
   const system = request.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n\n');
   const thinkingBudget = request.reasoningEffort === 'high' ? 8192 : request.reasoningEffort === 'medium' ? 2048 : undefined;
   const payload = {
@@ -317,7 +319,7 @@ export async function chatGemini(endpoint: Endpoint, request: ChatRequest): Prom
   };
   const stream = Boolean(request.stream && request.onDelta);
   const url = `${endpoint.baseUrl}/models/${encodeURIComponent(request.model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
-  const response = await httpJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': endpoint.apiKey ?? '' }, body: JSON.stringify(payload) }, request.timeoutMs ?? 240_000, request.signal);
+  const response = await httpJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': endpoint.apiKey ?? '' }, body: (bodyText = JSON.stringify(payload)) }, request.timeoutMs ?? 240_000, request.signal);
   if (!response.ok) await failFromResponse(response, null);
   const chunks: any[] = [];
   if (stream) {
@@ -345,7 +347,7 @@ export async function chatGemini(endpoint: Endpoint, request: ChatRequest): Prom
   return {
     text, toolCalls, providerData: { parts },
     usage: meta ? { inputTokens: meta.promptTokenCount ?? 0, outputTokens: meta.candidatesTokenCount ?? 0, cachedTokens: meta.cachedContentTokenCount ?? 0, reasoningTokens: meta.thoughtsTokenCount ?? 0, reported: true } : { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, reported: false },
-    finishReason: chunks.at(-1)?.candidates?.[0]?.finishReason ?? null, rateLimit: null, latencyMs: Date.now() - started,
+    finishReason: chunks.at(-1)?.candidates?.[0]?.finishReason ?? null, rateLimit: null, latencyMs: Date.now() - started, requestBytes: bodyText.length,
   };
 }
 
