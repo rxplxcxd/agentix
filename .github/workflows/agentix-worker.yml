@@ -63,6 +63,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Nur ausdrücklich benötigte Secrets (Anbieter-Schlüssel, Integrations-Secrets) – keine pauschale Weitergabe.
           # Der Runner entfernt sie sofort aus seiner Umgebung (Kindprozesse erben sie nicht).
+          AGENTIX_SECRET_INT_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN: ${{ secrets.AGENTIX_SECRET_INT_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
