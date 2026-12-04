@@ -12,6 +12,8 @@ import { SECTION_BY_PAGE, SettingsHome, SettingsShell, type SettingsSection } fr
 import { ChatView } from './views/chat';
 import { lazy, Suspense } from 'preact/compat';
 import { SettingsView, VaultUnlock } from './views/settings';
+import { ShoppingList } from './components/ShoppingList';
+import { shoppingListStyles } from './components/ShoppingList';
 
 // Selten genutzte Bereiche werden erst bei Bedarf geladen (schnellerer Start auf dem iPhone).
 const pages = () => import('./views/pages');
@@ -179,7 +181,7 @@ function Sidebar({ onNavigate, onSearch, onLogin, onVault, rail = false, onToggl
   );
 }
 
-const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Neuer Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Agenten', hub: 'Modelle', tools: 'Werkzeuge', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung', welcome: 'Willkommen' };
+const TITLES: Record<string, string> = { integrations: 'Integrationen', chat: 'Neuer Chat', projects: 'Projekte', agents: 'Agenten', tasks: 'Agenten', hub: 'Modelle', tools: 'Werkzeuge', files: 'Dateien', resources: 'Ressourcen', automations: 'Automatisierungen', settings: 'Einstellungen', setup: 'Einrichtung', welcome: 'Willkommen', shopping: 'Einkaufsliste' };
 
 export function App() {
   const [drawer, setDrawer] = useState(false);
